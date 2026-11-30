@@ -4,6 +4,11 @@ The app's version is in [`VERSION`](VERSION) and shows next to the title in the 
 Bump it with every change you push: **major** for changes that break existing sites or configs,
 **minor** for new features, **patch** for fixes and docs.
 
+## 1.7.0
+- **UI languages**: English, 简体中文, 繁體中文 and Bahasa Indonesia, with a language picker in the top bar. The choice is
+  kept in the browser and switching needs no reload. Config keys, commands, console output, messages from the server
+  and the PowerPoint / Word reports stay in English. Translations are in `static/i18n.js`.
+
 ## 1.6.0
 - **vperfcheck** (tab ②, **Presets → Vast**): VAST's profile-driven elbencho wrapper, run from one client (the
   coordinator) against all the ticked clients together, for the file system and S3.

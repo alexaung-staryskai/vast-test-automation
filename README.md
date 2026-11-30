@@ -88,6 +88,8 @@ export VMS_API_TOKEN=... SSH_PASSWORD=...
 
 Theme: the ◐ button in the header cycles through Auto, Light and Dark.
 
+Language: the picker in the header switches between English, 简体中文, 繁體中文 and Bahasa Indonesia. New UI text is written in English in `app.js` / `index.html`; add its translations as a row in `static/i18n.js` (text without a row shows in English).
+
 ## Consoles survive page reloads
 
 SSH consoles live on the server, not in the page. Reloading or closing the page only detaches it, and the page shows every open console again on load: with its output (the last ~2 MB is kept on the server), status, ✓ selection and any run still in progress. Several pages can show the same console. **⏏ Disconnect** closes the SSH connection but keeps the console and its output; **✕** closes it for good. A console that no page has shown for `ssh.idle_close_minutes` (default 60, 0 = never) is closed automatically, unless a preset is running on it. Restarting the server ends all consoles.

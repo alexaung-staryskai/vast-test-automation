@@ -496,7 +496,7 @@ function renderVip() {
     ${d.truncated ? '<div class="muted small">Map shows the first 8 /24 subnets (2048 IPs).</div>' : ""}
     <div class="blocks">Free blocks ≥ ${d.ip_count}: ${blocks || "none"}${d.free_blocks.length > 12 ? " …" : ""}</div>
     <details class="small"><summary class="muted">IP holders on the cluster (${d.holders.length})</summary>
-      ${d.holders.map((h) => `<div>${esc(h.kind)} <b>${esc(h.name)}</b>: <span class="mono">${esc(h.ranges.map((r) => r.join("–")).join(", "))}</span></div>`).join("")}</details>`;
+      ${d.holders.map((h) => `<div>${esc(h.kind)} <b translate="no">${esc(h.name)}</b>: <span class="mono">${esc(h.ranges.map((r) => r.join("–")).join(", "))}</span></div>`).join("")}</details>`;
 }
 $("#vipCheck").onclick = (e) => busy(e.target, async () => { vipData = await api("POST", "/api/vip/check"); renderVip(); renderVipPick(); });
 $("#vipClear").onclick = (e) => busy(e.target, async () => {
@@ -844,7 +844,7 @@ function renderClientList() {
   }
   box.innerHTML = `<table class="clienttable small"><thead><tr><th>Saved clients</th><th>Connection</th><th>Password</th><th></th></tr></thead><tbody>
     ${CFG.clients.map((c) => `<tr>
-      <td><b>${esc(c.name)}</b></td>
+      <td><b translate="no">${esc(c.name)}</b></td>
       <td class="mono">${esc(c.username)}@${esc(c.host)}${c.port && c.port !== 22 ? ":" + c.port : ""}</td>
       <td class="muted">${c.password_saved ? "🔑 saved" : "from config"}</td>
       <td class="acts"><button class="btn sm" data-connect="${esc(c.name)}">Connect</button>
@@ -2581,7 +2581,7 @@ async function renderSites() {
       </tr></thead><tbody>${shown.map((s) => {
         const isCur = cur && s.path === cur.path;
         return `<tr class="${isCur ? "current" : ""}" title="${esc(s.path)}">
-          <td><b>${esc(s.name)}</b> ${isCur ? '<span class="pill passed">open</span>' : s.path === siteData.last ? '<span class="tag">last used</span>' : ""}
+          <td><b translate="no">${esc(s.name)}</b> ${isCur ? '<span class="pill passed">open</span>' : s.path === siteData.last ? '<span class="tag">last used</span>' : ""}
             ${s.status === "vms record deleted" ? `<span class="pill vmsdel" title="Tenant and assets deleted from the VMS${s.vms_deleted_at ? " on " + esc(fmtDate(s.vms_deleted_at)) : ""}. Local records and test results are kept.">VMS record deleted</span>` : ""}
             ${s.description ? `<div class="small muted">${esc(s.description)}</div>` : ""}</td>
           <td class="mono small">${esc(s.vms || "—")}</td>
