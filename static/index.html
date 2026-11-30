@@ -32,9 +32,12 @@
     <div class="btn-row">
       <button class="btn ghost" id="siteBack" title="Close this test site and go back to the list of test sites">⇠ All sites</button>
       <button class="btn site-btn" id="siteBtn" title="Switch or create a test site">📁 <span id="siteName">no site</span></button>
-      <button class="btn ghost" id="themeBtn" title="Switch theme">◐ Auto</button>
       <button class="btn ghost" id="reloadCfg" title="Re-read the config file">↻ Reload</button>
       <button class="btn ghost" id="restartBtn" title="Restart the app (loads new code) and reload this page">🔄 Restart app</button>
+    </div>
+    <div class="btn-row topbar-end">
+      <button class="btn ghost" id="themeBtn" title="Switch theme">◐ Auto</button>
+      <select id="langSel" class="lang-sel" translate="no" aria-label="Language" title="Language · 语言 · 語言 · Bahasa"></select>
     </div>
   </header>
 
@@ -448,6 +451,7 @@
   <script src="/static/vendor/xterm.min.js"></script>
   <script src="/static/vendor/addon-fit.min.js"></script>
   <script src="/static/vendor/addon-webgl.min.js"></script>
+  <script src="/static/i18n.js"></script>
   <script src="/static/app.js"></script>
   <script src="/static/chart.js"></script>
 </body>

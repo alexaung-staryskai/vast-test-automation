@@ -88,6 +88,8 @@ export VMS_API_TOKEN=... SSH_PASSWORD=...
 
 Theme: the ◐ button in the header cycles through Auto, Light and Dark.
 
+Language: the picker in the header switches between English, 简体中文, 繁體中文 and Bahasa Indonesia. New UI text is written in English in `app.js` / `index.html`; add its translations as a row in `static/i18n.js` (text without a row shows in English).
+
 ## Consoles survive page reloads
 
 SSH consoles live on the server, not in the page. Reloading or closing the page only detaches it, and the page shows every open console again on load: with its output (the last ~2 MB is kept on the server), status, ✓ selection and any run still in progress. Several pages can show the same console. **⏏ Disconnect** closes the SSH connection but keeps the console and its output; **✕** closes it for good. A console that no page has shown for `ssh.idle_close_minutes` (default 60, 0 = never) is closed automatically, unless a preset is running on it. Restarting the server ends all consoles.
@@ -115,6 +117,7 @@ Preset and package commands run on a PTY. When a command prints something that l
 - `vip_pool`: the candidate `ranges`, plus `ip_count` (minimum 5), subnet, gateway, VLAN and role. The check treats every VIP pool and compute-cluster IP (including the kube VIP) as used, and you can ping candidates too (`ping_check`).
 - `mount`: the mount point, the export path and the mount `options`. It also holds the full mount `command` and the read-ahead settings. `vip: auto` spreads clients round-robin over the tenant VIP pool.
 - `elbencho`: benchmark size (threads, files, file size, block size), the commands, and `idle_before_read_seconds`: how long **Elbencho Auto Write/Read** idles between the write and the read (0 = no idle). A preset's `commands` can include an idle step anywhere as `- wait: <seconds>` (optional `label:`); the app waits, nothing runs on the client.
+- `elbencho_s3`: what the **Elbencho S3 Write / Read** dialog starts with (endpoint, bucket, threads, block and object size, object names). The first ticked console is the master; the app starts and stops an elbencho service on every ticked client (port 1617 between the clients). Ctrl+C in the master's console stops a run.
 - `packages`: the packages to check and install on the clients.
   - `required`: each has a check command, per-distro package names and an optional custom install (elbencho comes from its GitHub static build).
   - `system`: plain OS package names (`curl`, `numactl`, `sysstat`, …), checked in the client's package database (`dpkg-query` / `rpm -q`) and installed with its package manager. Write `{ name: nfs, package: { apt: nfs-common, dnf: nfs-utils } }` when the name differs per distribution. In ⚙ Configuration it is a one-per-line list.
