@@ -1390,6 +1390,7 @@ const PRESET_MENUS = ["Client Cmds", "Connection", "File System", "Performance T
 const DEFAULT_MENU = { precheck: "Client Cmds", client_info: "Client Cmds", ping_vip: "Connection",
   mount: "File System", mount_status: "File System", readahead: "File System", unmount: "File System",
   elbencho_write: "Performance Test", elbencho_read: "Performance Test", elbencho: "Performance Test",
+  elbencho_s3_write: "Performance Test", elbencho_s3_read: "Performance Test",
   elbencho_delete: "Utilities", drop_caches: "Utilities" };
 // Client Cmds also carries the package actions: Check / Install missing / Update, then the config's
 // `section: packages` groups (e.g. Check VAST driver version) unless they name another menu.
@@ -1497,6 +1498,7 @@ $("#presets").addEventListener("click", async (e) => {
   const gid = e.target.closest(".pmenu-item")?.dataset.group;
   if (!gid) return;
   const g = CFG.groups.find((x) => x.id === gid);
+  if (g.type === "elbencho_s3") return s3RunDialog(g);
   if (!(await confirmGroup(g))) return;
   try { await startRun("/api/runs", { group: gid, session_ids: selectedIds() }, g.label); } catch (err) { alert(err.message); }
 });
@@ -3770,4 +3772,75 @@ async function vpcMenu(act, menuBtn) {
     const a = Object.assign(document.createElement("a"), { href: URL.createObjectURL(await r.blob()), download: name });
     document.body.appendChild(a); a.click(); a.remove();
   });
+}
+
+/* ---- Elbencho S3 Write / Read: settings and command line first, then run (first ticked console = master) ---- */
+const S3_FIELDS = [["endpoint", "S3 endpoint"], ["bucket", "S3 bucket"], ["objects", "Objects"], ["object_size", "Object size"],
+  ["block_size", "Block size"], ["threads", "Threads per client"], ["flags", "Extra flags"]];
+async function s3RunDialog(g) {
+  const ids = selectedIds();
+  if (!ids.length) return toast("No connected console is ticked ✓");
+  const key = `es3:${g.id}:${CFG.site?.path || ""}`;
+  let saved = {};
+  try { saved = JSON.parse(store.get(key) || "{}"); } catch {}
+  const ask = (values) => api("POST", "/api/elbencho-s3/plan", { group: g.id, session_ids: ids, values });
+  let d;
+  try { d = await ask(saved); } catch (err) { return toast(err.message); }
+  const wrap = document.createElement("div");
+  wrap.className = "modal-backdrop";
+  wrap.innerHTML = `<div class="modal modal-mid" role="dialog" aria-modal="true" aria-labelledby="s3Title">
+    <h3 id="s3Title">${esc(g.label)}</h3>
+    <div class="modal-body"><p class="small muted">The first ticked console runs elbencho; all the ticked clients do the I/O together.</p>
+      <form class="f-grid" onsubmit="return false">${S3_FIELDS.map(([k, l]) =>
+        `<label class="f-field">${l}<input name="${k}" class="mono" spellcheck="false" autocomplete="off" value="${esc(d.values[k])}"></label>`).join("")}</form>
+      <div class="small" id="s3Info" aria-live="polite"></div><pre class="vpc-cmd" id="s3Cmd"></pre></div>
+    <div class="btn-row modal-actions"><button class="btn ghost" data-a="defaults">Use defaults</button>
+      <button class="btn ghost" data-a="cancel">Cancel</button><button class="btn primary" data-a="run">▶ Run</button></div></div>`;
+  const go = $("[data-a=run]", wrap);
+  const values = () => Object.fromEntries(S3_FIELDS.map(([k]) => [k, $(`[name=${k}]`, wrap).value.trim()]));
+  const changed = () => Object.fromEntries(Object.entries(values()).filter(([k, v]) => v !== base[k]));
+  let base = saved && Object.keys(saved).length ? null : d.values, seq = 0, timer;
+  const show = (r) => {
+    const p = r.plan;
+    go.disabled = !p || !r.have_keys;
+    $("#s3Cmd", wrap).textContent = p ? p.command : "";
+    $("#s3Info", wrap).innerHTML = (r.error ? `<div class="err">${esc(r.error)}</div>` : "") +
+      (r.have_keys ? "" : `<div class="err">No S3 keys: run onboarding (it creates the S3 user and keys)</div>`) +
+      (p ? `<div><b>${(p.total / 1024 ** 4).toFixed(2)} TiB</b> <span class="muted" translate="no">(${p.objects} × ${esc(values().object_size)})</span> · <span translate="no">${esc(r.clients.join(", "))}</span></div>` +
+        p.warnings.map((w) => `<div class="warnc">⚠ ${esc(w)}</div>`).join("") : "") +
+      (g.id.endsWith("_write") ? `<div class="warnc">Existing objects with these names in the bucket are overwritten.</div>` : "");
+  };
+  const update = async () => {
+    const n = ++seq;
+    go.disabled = true;
+    try { const r = await ask(values()); if (n === seq) show(r); }
+    catch (err) { if (n === seq) $("#s3Info", wrap).innerHTML = `<div class="err">${esc(err.message)}</div>`; }
+  };
+  const close = () => { clearTimeout(timer); wrap.remove(); document.removeEventListener("keydown", onKey); };
+  const onKey = (e) => { if (e.key === "Escape") close(); };
+  wrap.addEventListener("input", () => { go.disabled = true; clearTimeout(timer); timer = setTimeout(update, 250); });
+  wrap.addEventListener("click", async (e) => {
+    const a = e.target.closest("[data-a]")?.dataset.a;
+    if (a === "cancel") close();
+    if (a === "defaults") {
+      try { const r = await ask({}); base = r.values; seq++; for (const [k] of S3_FIELDS) $(`[name=${k}]`, wrap).value = r.values[k]; show(r); }
+      catch (err) { toast(err.message); }
+    }
+    if (a === "run" && !go.disabled) {
+      go.disabled = true;
+      try {
+        const r = await api("POST", "/api/elbencho-s3/run", { group: g.id, session_ids: ids, values: values() });
+        // only edits are remembered, so a new tenant's bucket and VIPs are still picked up
+        if (!base) base = (await ask({}).catch(() => null))?.values || {};
+        store.set(key, JSON.stringify(changed()));
+        close();
+        trackRun(r.run_id, g.label);
+      } catch (err) { toast(err.message); go.disabled = false; }
+    }
+  });
+  document.addEventListener("keydown", onKey);
+  document.body.appendChild(wrap);
+  show(d);
+  if (!base) base = (await ask({}).catch(() => null))?.values || null;
+  $("[name=objects]", wrap)?.focus();
 }

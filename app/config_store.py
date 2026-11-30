@@ -157,7 +157,8 @@ def save_data(path: Path, data: dict) -> dict:
 # built-in presets and show under Presets → Customs. A group counts as custom when it says menu: Customs,
 # or has no menu: and is not one of the built-in presets.
 BUILTIN_GROUPS = {"precheck", "client_info", "vastnfs_version", "ping_vip", "mount", "mount_status", "readahead",
-                  "unmount", "elbencho_write", "elbencho_read", "elbencho", "elbencho_delete", "drop_caches"}
+                  "unmount", "elbencho_write", "elbencho_read", "elbencho",
+                  "elbencho_s3_write", "elbencho_s3_read", "elbencho_delete", "drop_caches"}
 
 
 def is_custom_group(g: Any) -> bool:

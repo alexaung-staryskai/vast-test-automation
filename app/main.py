@@ -1,6 +1,7 @@
 """FastAPI app: REST endpoints for the UI, WebSocket terminals, static frontend."""
 from __future__ import annotations
 
+import asyncio
 import copy
 import json
 import os
@@ -17,6 +18,7 @@ from pydantic import BaseModel
 from . import config, config_store, packages, results, sites
 from . import vperfcheck as vpc
 from .tenants import SecretVault, TenantStore, build_record
+from . import elbencho_s3 as es3
 from .config import ROOT, NoSiteError, TemplateError, _expand_env, coerce_var, config_path, load_config, render
 from .ssh import Session, SessionManager
 from .vms import Provisioner, VMSClient, now_iso
@@ -560,6 +562,7 @@ def get_config() -> dict:
         "groups": [{"id": g["id"], "label": g.get("label", g["id"]), "results": bool(g.get("results")),
                     "section": g.get("section", "presets"),   # "packages" puts it in Client Cmds, under Packages
                     "menu": g.get("menu"),                     # Presets dropdown it sits in (none -> Customs)
+                    "type": g.get("type"),                     # elbencho_s3: its own dialog and endpoint
                     "confirm": g.get("confirm"),               # ask before running (e.g. deletes)
                     "commands": g.get("commands", []),
                     "delay": g.get("delay_between_commands_seconds",
@@ -1755,6 +1758,8 @@ class RunIn(BaseModel):
 
 @app.post("/api/runs")
 async def start_run(body: RunIn) -> dict:
+    if _group(body.group).get("type") == "elbencho_s3":
+        raise HTTPException(400, "Reload the page: this preset opens a dialog first")
     return _start(_group(body.group), body.session_ids)
 
 
@@ -1859,6 +1864,114 @@ async def packages_action(body: PkgActionIn) -> dict:
     label = f"{body.action.capitalize()} {body.package}"
     group = {"id": f"packages-{body.action}", "label": label, "per_session": per_session}
     return _start(group, list(per_session))
+
+
+# ---------------------------------------------------------------- Elbencho S3 Write / Read
+
+class S3RunIn(BaseModel):
+    group: str
+    session_ids: list[str]
+    values: dict[str, str] = {}      # dialog edits; empty = the elbencho_s3 config section
+
+
+def _es3_prepare(b: S3RunIn) -> dict:
+    g = _group(b.group)
+    if g.get("type") != "elbencho_s3":
+        raise HTTPException(400, "Not an S3 preset")
+    ss = [_session(i) for i in dict.fromkeys(b.session_ids)]
+    if not ss:
+        raise HTTPException(400, "No connected console is ticked ✓")
+    for s in ss:
+        if s.status != "connected":
+            raise HTTPException(400, f"{s.client['name']} is not connected")
+        if s.busy:
+            raise HTTPException(409, f"{s.client['name']} is running something - wait for it to finish")
+    hosts = [s.client["host"] for s in ss]
+    if len(set(hosts)) != len(hosts):
+        raise HTTPException(400, "The same client is ticked in two consoles - tick one console per client")
+    cfg, ctx = state.cfg["elbencho_s3"], _ctx_for(ss[0], 0)
+    out = state.provisioner.outputs
+    obj = lambda k: out.get(k) if isinstance(out.get(k), dict) else {}  # noqa: E731
+    v = {k: str(cfg[k] if cfg[k] is not None else "") for k in es3.DEFAULTS if k not in ("write_objects", "read_objects")}
+    v["objects"] = str(cfg[f"{g['op']}_objects"])
+    v.update({k: str(x).strip() for k, x in b.values.items()
+              if k in ("endpoint", "bucket", "threads", "block_size", "object_size", "objects", "flags")})
+    if not b.values.get("bucket") and obj("view").get("bucket"):
+        v["bucket"] = obj("view")["bucket"]
+    if v["endpoint"] in ("", "auto"):
+        v["endpoint"] = vpc.bracket_endpoint(state.provisioner.vip_ips())
+    try:
+        v = {k: str(render(x, ctx)) for k, x in v.items()}
+    except TemplateError as e:
+        raise HTTPException(400, f"elbencho_s3: {e}")
+    quota = obj("quota").get("hard_limit")
+    keys = obj("s3_keys")
+    res = {"g": g, "sessions": ss, "values": v, "keys": keys, "have_keys": bool(keys.get("access_key") and keys.get("secret_key")),
+           "timeout": int(cfg["timeout_seconds"]), "plan": None, "error": ""}
+    try:
+        res["plan"] = es3.plan(g["op"], v, hosts, int(quota) if isinstance(quota, (int, float)) and quota > 0 else None)
+    except ValueError as e:
+        res["error"] = str(e)
+    return res
+
+
+@app.post("/api/elbencho-s3/plan")
+def elbencho_s3_plan(b: S3RunIn) -> dict:
+    r = _es3_prepare(b)
+    return {"values": r["values"], "plan": r["plan"], "error": r["error"], "have_keys": r["have_keys"],
+            "clients": [s.client["name"] for s in r["sessions"]]}
+
+
+@app.post("/api/elbencho-s3/run")
+async def elbencho_s3_run(b: S3RunIn) -> dict:
+    r = _es3_prepare(b)
+    if r["error"]:
+        raise HTTPException(400, r["error"])
+    if not r["have_keys"]:
+        raise HTTPException(400, "No S3 keys: run onboarding (it creates the S3 user and keys)")
+    ss, p, secret, access = r["sessions"], r["plan"], r["keys"]["secret_key"], r["keys"]["access_key"]
+    master, names = ss[0], [s.client["name"] for s in ss]
+    for s in ss:                       # nothing else may start on these consoles while the services run
+        s.busy = True
+    master.extra_secrets.add(secret)
+
+    async def stop_all() -> None:
+        try:
+            await asyncio.gather(*(vpc._sh(s, es3.quit_cmd(p["port"]), timeout=30) for s in ss))
+            await vpc._sh(master, es3.cleanup_cmd(), timeout=30)
+        finally:
+            master.extra_secrets.discard(secret)
+            for s in ss[1:]:
+                s.busy = False
+
+    async def post(run: dict) -> None:
+        try:
+            for row in run.get("summary") or []:
+                row["clients"] = names     # one result for all the clients: elbencho has already added them up
+            run["elbencho_s3"] = {"master": names[0], "clients": names, "command": p["command"],
+                                  "endpoint": r["values"]["endpoint"], "bucket": r["values"]["bucket"]}
+        finally:
+            await stop_all()
+
+    try:
+        started = await asyncio.gather(*(vpc._sh(s, es3.service_cmd(p["port"]), timeout=30) for s in ss))
+        bad = [f"{s.client['name']}: {out or 'exit ' + str(rc)}" for s, (rc, out) in zip(ss, started) if rc != 0]
+        if bad:
+            raise HTTPException(400, "The elbencho service did not start (is elbencho installed, is port "
+                                     f"{p['port']} free?) - " + "; ".join(bad))
+        for path, text in ((es3.HOSTS, "".join(f"{h}:{p['port']}\n" for h in p["hosts"])), (es3.ENV, es3.env_file(access, secret))):
+            rc, out = await vpc._sh(master, es3.write_file_cmd(path), input=text)
+            if rc != 0:
+                raise HTTPException(500, f"Could not write a file on {names[0]}: {out}")
+        group = {**r["g"], "label": r["g"]["label"], "sudo": False, "delay_between_commands_seconds": 0,
+                 "command_timeout_seconds": r["timeout"], "post": post,
+                 "per_session": {master.id: [{"run": es3.run_cmd(p["command"]), "display": p["command"]}]}}
+        master.busy = False            # start_run claims it again
+        return _start(group, [master.id])
+    except BaseException:
+        master.busy = False
+        await stop_all()
+        raise
 
 
 # ---------------------------------------------------------------- vperfcheck

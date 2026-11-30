@@ -1163,7 +1163,20 @@ const I18N_TABLE = [
   ["Copies the configuration only (not tenants or results).", "仅复制配置（不含租户或结果）。", "僅複製設定（不含租戶或結果）。", "Hanya menyalin konfigurasi (bukan tenant atau hasil)."],
   ["Generic example - fill in the VMS, VIP ranges and clients.", "通用示例 - 请填写 VMS、VIP 范围和客户端。", "通用示例 - 請填寫 VMS、VIP 範圍和用戶端。", "Contoh umum - isi VMS, rentang VIP, dan klien."],
   ["Set read-ahead", "设置预读", "設定預讀", "Atur read-ahead"],
-  ["Mount NFSv3", "挂载 NFSv3", "掛載 NFSv3", "Mount NFSv3"],];
+  ["Mount NFSv3", "挂载 NFSv3", "掛載 NFSv3", "Mount NFSv3"],
+  ["Elbencho S3 Write", "Elbencho S3 写入", "Elbencho S3 寫入", "Elbencho S3 Tulis"],
+  ["Elbencho S3 Read", "Elbencho S3 读取", "Elbencho S3 讀取", "Elbencho S3 Baca"],
+  ["Objects", "对象", "物件", "Objek"],
+  ["Object size", "对象大小", "物件大小", "Ukuran objek"],
+  ["Block size", "块大小", "區塊大小", "Ukuran blok"],
+  ["Threads per client", "每客户端线程数", "每用戶端執行緒數", "Thread per klien"],
+  ["Extra flags", "额外参数", "額外參數", "Flag tambahan"],
+  ["Use defaults", "使用默认值", "使用預設值", "Gunakan default"],
+  ["The first ticked console runs elbencho; all the ticked clients do the I/O together.", "第一个勾选的控制台运行 elbencho；所有勾选的客户端共同执行 I/O。", "第一個勾選的主控台執行 elbencho；所有勾選的用戶端共同執行 I/O。", "Konsol pertama yang dicentang menjalankan elbencho; semua klien yang dicentang melakukan I/O bersama."],
+  ["Existing objects with these names in the bucket are overwritten.", "存储桶中同名的现有对象会被覆盖。", "儲存桶中同名的現有物件會被覆寫。", "Objek dengan nama yang sama di bucket akan ditimpa."],
+  ["No S3 keys: run onboarding (it creates the S3 user and keys)", "没有 S3 密钥：请运行开通（会创建 S3 用户和密钥）", "沒有 S3 金鑰：請執行開通（會建立 S3 使用者和金鑰）", "Tidak ada kunci S3: jalankan onboarding (membuat pengguna dan kunci S3)"],
+  ["This writes {0}, more than the tenant's hard quota of {1}: the write would fail. Use fewer or smaller objects", "将写入 {0}，超过租户硬配额 {1}：写入会失败。请使用更少或更小的对象", "將寫入 {0}，超過租戶硬配額 {1}：寫入會失敗。請使用更少或更小的物件", "Ini menulis {0}, melebihi kuota keras tenant {1}: penulisan akan gagal. Gunakan objek lebih sedikit atau lebih kecil"],
+  ["{0} objects don't divide evenly over {1} clients: clients can't share the upload of one object", "{0} 个对象无法平均分配给 {1} 个客户端：客户端不能共享同一对象的上传", "{0} 個物件無法平均分配給 {1} 個用戶端：用戶端不能共用同一物件的上傳", "{0} objek tidak terbagi rata ke {1} klien: klien tidak dapat berbagi unggahan satu objek"],];
 const I18N = (() => {
   const LANGS = [["en", "English"], ["zh-CN", "简体中文"], ["zh-TW", "繁體中文"], ["id", "Bahasa Indonesia"]];
   const ATTRS = ["title", "placeholder", "aria-label"];

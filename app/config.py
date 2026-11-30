@@ -84,6 +84,14 @@ def load_config(path: Path | None = None) -> tuple[dict, list[str]]:
         warnings.append("packages.system must be a list of package names. Fix it in ⚙ Configuration (packages → system).")
         cfg["packages"]["system"] = []
     cfg.setdefault("tenant_admin", {})
+    # built-in S3 presets: also there in sites created before they existed (not written to config.yaml)
+    from . import elbencho_s3
+    groups = cfg["command_groups"]
+    at = next((i + 1 for i, g in enumerate(groups) if g.get("id") == "elbencho"), len(groups))
+    have = {g.get("id") for g in groups}
+    groups[at:at] = [copy.deepcopy(g) for g in elbencho_s3.GROUPS if g["id"] not in have]
+    raw_s3 = cfg.get("elbencho_s3")
+    cfg["elbencho_s3"] = {**elbencho_s3.DEFAULTS, **(raw_s3 if isinstance(raw_s3, dict) else {})}
     cfg["_path"] = str(path)
     cfg["_dir"] = str(path.parent)  # the test site folder; relative paths resolve against it
     return cfg, warnings

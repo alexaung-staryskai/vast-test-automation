@@ -4,6 +4,12 @@ The app's version is in [`VERSION`](VERSION) and shows next to the title in the 
 Bump it with every change you push: **major** for changes that break existing sites or configs,
 **minor** for new features, **patch** for fixes and docs.
 
+## 1.8.0
+- **Elbencho S3 Write / Elbencho S3 Read** (tab ②, Presets → Performance Test), in every site: elbencho in distributed
+  mode over all the ticked clients, with the onboarded S3 user's keys, the tenant VIPs and the view's bucket. A dialog
+  shows the settings, the total size and the command line first, and warns when a write is larger than the quota. The
+  keys are never on a command line or in a log. Defaults: new `elbencho_s3` config section. Needs an app restart.
+
 ## 1.7.0
 - **UI languages**: English, 简体中文, 繁體中文 and Bahasa Indonesia, with a language picker in the top bar. The choice is
   kept in the browser and switching needs no reload. Config keys, commands, console output, messages from the server

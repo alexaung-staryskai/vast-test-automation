@@ -333,6 +333,23 @@ elbencho:
   drop_caches_command: 'echo "before:"; free -h | head -2; sync && echo 3 > /proc/sys/vm/drop_caches && echo "page cache, dentries and inodes dropped"; echo "after:"; free -h | head -2'
 
 # ---------------------------------------------------------------------
+# Elbencho S3 Write / S3 Read (Presets -> Performance Test): all the ticked clients together (elbencho distributed mode).
+# These are the values the dialog starts with. Defaults total 2048 x 16 GiB = 32 TiB for the write: lower them if the
+# tenant's quota is smaller. The S3 keys are the ones onboarding created; never put keys here.
+# ---------------------------------------------------------------------
+elbencho_s3:
+  endpoint: auto                    # auto = the tenant VIP pool, e.g. http://10.0.0.[11-18]
+  bucket: "${vars.bucket_name}"
+  threads: 256                      # -t  per client
+  block_size: 64m                   # -b  multipart part size
+  object_size: 16g                  # -s
+  write_objects: "file[1-2048]"
+  read_objects: "file[1-1024]"      # must have been written before
+  flags: "--direct"
+  port: 1617                        # the elbencho services' port; the clients must reach each other on it
+  timeout_seconds: 14400
+
+# ---------------------------------------------------------------------
 # vperfcheck (Tab 2 -> Presets -> Vast): VAST's profile-driven elbencho wrapper. One client (the coordinator) runs it and
 # drives all the benchmark clients together over passwordless SSH (🔑 Set up SSH trust does that for you).
 # https://docs.vastdata.com/docs/vperfcheck-automated-performance-testing
