@@ -158,7 +158,8 @@ def save_data(path: Path, data: dict) -> dict:
 # or has no menu: and is not one of the built-in presets.
 BUILTIN_GROUPS = {"precheck", "client_info", "vastnfs_version", "ping_vip", "mount", "mount_status", "readahead",
                   "unmount", "elbencho_write", "elbencho_read", "elbencho",
-                  "elbencho_s3_write", "elbencho_s3_read", "elbencho_delete", "drop_caches"}
+                  "elbencho_s3_write", "elbencho_s3_read", "elbencho_nfs4_write", "elbencho_nfs4_read", "elbencho_nfs4",
+                  "elbencho_nfs4_delete", "mount_nfs4", "mount_status_nfs4", "readahead_nfs4", "unmount_nfs4", "elbencho_delete", "drop_caches"}
 
 
 def is_custom_group(g: Any) -> bool:

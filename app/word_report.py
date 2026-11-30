@@ -498,7 +498,7 @@ def build(runs: list[dict], out: Path, *, site: str, unit: str = "GB", vms: str 
 
     # ---- overview
     w.h("Overview", 1)
-    proto = ", ".join(pr._mount_summary((mount or {}).get("options", ""))[:1]) or "NFS"
+    proto = (mount or {}).get("proto_label") or ", ".join(pr._mount_summary((mount or {}).get("options", ""))[:1]) or "NFS"
     w.p(("Objective: ", {"bold": True}), f"Measure the read and write throughput, IOPS and latency of tenant "
         f"{values['tenant']} on the VAST cluster {info.get('name') or vms or ''} from {len(all_clients)} test client"
         f"{'s' if len(all_clients) != 1 else ''}.")
@@ -520,7 +520,7 @@ def build(runs: list[dict], out: Path, *, site: str, unit: str = "GB", vms: str 
                                           f"{model} DBox x {hw.get('dboxes') or info.get('dboxes') or '?'}"] if x)
     code_v = ".".join(str(info.get("version") or "").split(".")[:4]) or "-"
     client_cfg = "; ".join(f"{c.get('name')} ({c.get('host', '')})" for c in used_cl[:8])
-    mopt = pr._mount_summary((mount or {}).get("options", ""))
+    mopt = [mount["proto_label"]] if (mount or {}).get("proto_label") else pr._mount_summary((mount or {}).get("options", ""))
     w.table(["VAST Config", "Code", "Client", "Client Config"],
             [(vast_cfg, code_v, f"{len(all_clients)} Host{'s' if len(all_clients) != 1 else ''}",
               client_cfg + (f". {', '.join(mopt[:2])}" if mopt else ""))], widths=[1.6, 0.9, 0.9, 3.6], num_from=99)

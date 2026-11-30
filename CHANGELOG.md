@@ -4,6 +4,45 @@ The app's version is in [`VERSION`](VERSION) and shows next to the title in the 
 Bump it with every change you push: **major** for changes that break existing sites or configs,
 **minor** for new features, **patch** for fixes and docs.
 
+## 1.14.0
+- **Delete forever** for sites in **VMS Record Deleted Sites**: after typing the site name, moves the site's folder to the
+  Recycle Bin (Windows) or Trash (macOS, Linux). It is never deleted directly; when the bin can't be used, nothing is
+  deleted. Recorded in the delete log. New package `Send2Trash`: stop the app and start it with the run script once.
+- The **VMS record deleted** tag is on one line.
+- README and tester manual updated for 1.7 to 1.14.
+
+## 1.13.0
+- ⚙ Configuration: **Mount NFSv3** (the `mount` section) and **Mount NFSv4** (`mount_nfs4`) cards, each with its own mount
+  point, options, command and read-ahead, and its own Save / Revert. The elbencho NFSv4 card holds the benchmark only.
+- **File System** is grouped under NFSv3 and NFSv4, and lists a protocol only when it is enabled on the site's view. Unmount
+  is always listed. The existing commands are now called Mount NFSv3, Mount Status NFSv3, Set Read-ahead NFSv3 and Unmount
+  NFSv3 (existing config files are not changed). Restart the app for the new names.
+
+## 1.12.0
+- **Check availability** next to the tenant name (tab ①): asks the VMS, read-only, whether the tenant name and every name
+  built from it are free, with the bucket and a local provider left over from an earlier delete. Needs an app restart.
+
+## 1.11.0
+- ⚙ Configuration: three **elbencho cards, NFSv3, NFSv4 and S3**, in the form after `mount`, with every setting and command
+  and their own Save / Revert. They replace the Elbencho settings card and the form's `elbencho` section. Needs an app restart.
+
+## 1.10.0
+- **Performance Test** lists NFSv3, NFSv4 and S3 only when the protocol is enabled on the site's view, and names the ones
+  it leaves out. Live from the VMS, else as recorded at onboarding; everything is listed when that isn't known.
+- **Consoles** and **Performance results** (tab ②) fold to their title bar, like Presets. Remembered in the browser.
+- **Tenants tab**: the View box shows the protocols enabled on the view, read live from the VMS (NFSv3, NFSv4, S3, SMB and
+  any other), and says when they differ from what was recorded at onboarding. Needs an app restart.
+
+## 1.9.0
+- **Separate elbencho settings for NFSv3, NFSv4 and S3**: ⚙ Configuration → Elbencho settings, one tab per protocol.
+  NFSv3 stays in the `elbencho` section, NFSv4 is `mount_nfs4` + `elbencho_nfs4`, S3 is `elbencho_s3`. Existing sites get
+  the NFSv4 and S3 defaults built in; a save writes only the values that changed.
+- **NFSv4**: Mount / Mount Status / Set Read-ahead / Unmount NFSv4 (own mount point, `/mnt/vast-nfs4`), Elbencho NFSv4
+  Write / Read / Auto Write/Read and Delete Elbencho NFSv4 Files. The benchmarks refuse to run on anything but an NFSv4 mount.
+- **Performance Test** is grouped under NFSv3, NFSv4 and S3 headings.
+- View box: **NFS4** protocol checkbox, off by default. Views already on the VMS are not changed.
+- Runs record their protocol, and the reports name it. README updated for 1.7 to 1.9. Needs an app restart.
+
 ## 1.8.0
 - **Elbencho S3 Write / Elbencho S3 Read** (tab ②, Presets → Performance Test), in every site: elbencho in distributed
   mode over all the ticked clients, with the onboarded S3 user's keys, the tenant VIPs and the view's bucket. A dialog

@@ -354,6 +354,7 @@ class SessionManager:
                 "input_idle_seconds": float(ex.get("input_idle_seconds", 3)),
             },
             "waiting": {},
+            "protocol": group.get("proto") or ("s3" if group.get("type") == "elbencho_s3" else "nfs3" if group.get("results") else None),
             "clients": [],
         }
         self.runs[run_id] = run
@@ -410,7 +411,7 @@ class SessionManager:
         cmds = group.get("per_session", {}).get(s.id, group.get("commands", []))
         # config sections that commands use as ${mount.…} / ${elbencho.…}; elbencho refers to mount, so mount first
         mount_err = None
-        for section in ("mount", "elbencho"):
+        for section in ("mount", "elbencho", "mount_nfs4", "elbencho_nfs4"):
             try:
                 ctx = {**ctx, section: render_section(ctx.get("cfg", {}).get(section, {}), ctx, section)}
             except TemplateError as e:
@@ -453,7 +454,7 @@ class SessionManager:
                 msg = str(e)
                 if "client.vip" in msg:
                     msg += " - run the VIP check / provisioning first, or set mount.vip to a fixed IP"
-                elif ("mount." in msg or "elbencho." in msg) and mount_err:
+                elif any(x in msg for x in ("mount.", "elbencho.", "mount_nfs4.", "elbencho_nfs4.")) and mount_err:
                     msg += f" ({mount_err})"
                 rec["commands"].append({"command": tpl, "exit_code": None, "error": msg, "output": ""})
                 rec["status"] = "failed"

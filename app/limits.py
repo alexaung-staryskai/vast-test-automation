@@ -68,6 +68,12 @@ async def read(client, rec: dict) -> dict:
             out[kind] = {**await fn(client, rec), "saved": ((rec.get("limits") or {}).get(kind) or {}).get("saved")}
         except (ValueError, RuntimeError) as e:
             out[kind] = {"error": str(e)}
+    try:                              # the protocols enabled on the view right now (Tenants tab)
+        view = await _get(client, f"/views/{_id(rec, 'view')}/")
+        protos = view.get("protocols")
+        out["view"] = {"protocols": protos} if isinstance(protos, list) else {"error": "The VMS returned no protocols"}
+    except (ValueError, RuntimeError) as e:
+        out["view"] = {"error": str(e)}
     return out
 
 

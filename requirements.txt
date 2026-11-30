@@ -7,3 +7,4 @@ ruamel.yaml>=0.18
 python-pptx>=1.0
 python-docx>=1.1
 matplotlib>=3.8
+Send2Trash>=1.8.3,<3

@@ -725,6 +725,8 @@ def build(runs: list[dict], out: Path, *, site: str, unit: str = "GB", vms: str 
     ax = L + Inches(2.75)
     _arrow(s, ax, mid - Inches(0.2), Inches(1.55), Inches(0.4), "Arrow clients to VIPs")
     net = _mount_summary((mount or {}).get("options", "")) or ["NFS"]
+    if (mount or {}).get("proto_label"):
+        net = [mount["proto_label"]]
     _text(s, ax - Inches(0.05), mid - Inches(1.25), Inches(1.7), Inches(1.0), [[(x, {"size": 10})] for x in net[:2]], size=10,
           color=NAVY, align=PP_ALIGN.CENTER, name="Network label")
     if len(net) > 2:

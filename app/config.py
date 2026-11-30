@@ -21,6 +21,12 @@ REF_RE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+)+)\}")
 SECRET_KEYS = {"password", "api_token", "secret_key"}   # masked in step results, reports and logs
 
 
+# built-in NFSv3 presets: shown label, then the older labels it replaces (in memory only, config.yaml isn't changed)
+NFS3_LABELS = {"mount": ("Mount NFSv3", "Mount NFS"), "mount_status": ("Mount Status NFSv3", "Mount Status"),
+               "readahead": ("Set Read-ahead NFSv3", "Set Read-ahead", "Set read-ahead"),
+               "unmount": ("Unmount NFSv3", "Unmount")}
+
+
 class TemplateError(Exception):
     pass
 
@@ -84,12 +90,18 @@ def load_config(path: Path | None = None) -> tuple[dict, list[str]]:
         warnings.append("packages.system must be a list of package names. Fix it in ⚙ Configuration (packages → system).")
         cfg["packages"]["system"] = []
     cfg.setdefault("tenant_admin", {})
-    # built-in S3 presets: also there in sites created before they existed (not written to config.yaml)
-    from . import elbencho_s3
+    # built-in NFSv4 and S3 presets: also there in sites created before they existed (not written to config.yaml)
+    from . import elbencho_nfs4, elbencho_s3
     groups = cfg["command_groups"]
     at = next((i + 1 for i, g in enumerate(groups) if g.get("id") == "elbencho"), len(groups))
     have = {g.get("id") for g in groups}
-    groups[at:at] = [copy.deepcopy(g) for g in elbencho_s3.GROUPS if g["id"] not in have]
+    groups[at:at] = [copy.deepcopy(g) for g in elbencho_nfs4.GROUPS + elbencho_s3.GROUPS if g["id"] not in have]
+    for sec, dflt in (("mount_nfs4", elbencho_nfs4.MOUNT), ("elbencho_nfs4", elbencho_nfs4.ELBENCHO)):
+        cfg[sec] = {**dflt, **(cfg[sec] if isinstance(cfg.get(sec), dict) else {})}
+    # the older built-in labels don't say which protocol they are for (a label the user chose is kept)
+    for g in groups:
+        if g.get("label") in NFS3_LABELS.get(g.get("id"), ()):
+            g["label"] = NFS3_LABELS[g["id"]][0]
     raw_s3 = cfg.get("elbencho_s3")
     cfg["elbencho_s3"] = {**elbencho_s3.DEFAULTS, **(raw_s3 if isinstance(raw_s3, dict) else {})}
     cfg["_path"] = str(path)

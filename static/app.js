@@ -115,7 +115,9 @@ function showTab(id) {
   if (id === "t3" && !cfgEdit.loaded) loadRawConfig();
   if (id === "t3" && !cc.loaded) loadCustomCmds();
   if (id === "t3") loadReportTemplate();
+  if (id === "t3") loadElbenchoSettings();
   if (id === "t0") renderSites();
+  if (id === "t4") $$("#tenantList .tenant").forEach((card) => { if ($("[data-limits]", card)) refreshLimits(card); });
   if (id === "t5") { loadResults(); requestAnimationFrame(fitLogsSplit); }
   if (id === "t6" && typeof openChartTab === "function") openChartTab();
   store.set("tab", id);
@@ -264,7 +266,7 @@ const VAR_LABELS = {   // short: the card title already says what object it is
 };
 // view policy security flavors: VMS API value -> label shown in the VMS UI (same order as VMS)
 const FLAVORS = { NFS: "NFS", SMB: "SMB", S3_NATIVE: "S3 Native", BLOCK: "Block", MIXED_LAST_WINS: "Mixed Last Wins" };
-const PROTOCOLS = ["NFS", "S3"];
+const PROTOCOLS = ["NFS", "NFS4", "S3"];   // NFS = NFSv3
 
 // Short help shown next to a label (instead of conversion text under every field)
 const VAR_NOTES = {
@@ -330,6 +332,47 @@ function varField(k, v) {
   return row;
 }
 
+/* Check availability: asks the VMS (read-only) whether the names this tenant name produces are still free */
+const AV_WHAT = { tenant: "Tenant", admin_role: "Admin role", tenant_admin: "Tenant admin", vippool: "VIP pool", quota: "Quota", qos: "QoS policy",
+  s3_user: "S3 user", view_policy: "View policy", view: "View", bucket: "S3 bucket", local_provider: "Local provider" };
+const AV_STATE = { free: ["ok", "available"], in_use: ["bad", "in use"], leftover: ["bad", "left over from an earlier delete"],
+  mine: ["none", "created by this site"], error: ["bad", "could not be checked"] };
+function addAvailability(box, input) {
+  if (!input) return;
+  const btn = document.createElement("button"), out = document.createElement("div");
+  btn.type = "button"; btn.className = "btn"; btn.id = "avCheck"; btn.textContent = "Check availability";
+  btn.title = "Ask the VMS whether this tenant name and the names built from it are free. Nothing is changed.";
+  out.id = "avResult"; out.className = "small"; out.setAttribute("aria-live", "polite");
+  input.after(btn);
+  box.appendChild(out);
+  let seq = 0;
+  input.addEventListener("input", () => { seq++; out.innerHTML = ""; });     // an answer is only for the name it was asked for
+  btn.onclick = async () => {
+    const n = ++seq, name = input.value.trim();
+    btn.disabled = true;
+    out.innerHTML = `<span class="muted"><span class="spin"></span> Checking the VMS…</span>`;
+    try {
+      const r = await api("POST", "/api/vars/availability", { tenant_name: name });
+      if (n === seq) out.innerHTML = availabilityHtml(r);
+    } catch (err) {
+      if (n === seq) out.innerHTML = `<span class="err">✕ ${esc(err.message)}</span>`;
+    } finally { btn.disabled = false; }
+  };
+}
+function availabilityHtml(r) {
+  const nm = `<b class="mono" translate="no">${esc(r.tenant_name)}</b>`;
+  const head = r.status === "available" ? `<span class="okmsg">✓ ${nm} <span>is available</span></span>`
+    : r.status === "mine" ? `<span class="muted">${nm} <span>was already created by this site</span></span>`
+    : r.status === "in_use" ? (r.reuse && !r.items.some((i) => i.state === "leftover")
+      ? `<span class="warnc">⚠ ${nm} <span>is in use - onboarding would reuse the existing objects (on_existing: reuse)</span></span>`
+      : `<span class="err">✕ ${nm} <span>is not available</span></span>`)
+    : `<span class="err">✕ <span>Availability could not be confirmed</span></span>`;
+  const rows = (list) => `<table class="av-table"><tbody>${list.map((i) => { const [cls, text] = AV_STATE[i.state] || AV_STATE.error;
+    return `<tr><td>${esc(AV_WHAT[i.what] || i.what)}</td><td class="mono" translate="no">${esc(i.name)}</td><td><span class="status-chip ${cls}">${text}</span>` +
+      `${i.id != null ? ` <span class="muted" translate="no">id ${esc(i.id)}</span>` : ""}${i.msg ? `<div class="err">${esc(i.msg)}</div>` : ""}</td></tr>`; }).join("")}</tbody></table>`;
+  const bad = r.items.filter((i) => ["in_use", "leftover", "error"].includes(i.state)), rest = r.items.filter((i) => !bad.includes(i));
+  return head + (bad.length ? rows(bad) : "") + (rest.length ? `<details><summary class="muted">Names checked: ${rest.length}</summary>${rows(rest)}</details>` : "");
+}
 function renderVars() {
   const box = $("#vars");
   $("#vipHolder").append($("#vipSettings"), $("#vipPick"), $("#vipSettingsMsg")); // keep the VIP form alive across re-renders
@@ -345,6 +388,7 @@ function renderVars() {
     const f = varField("tenant_name", CFG.vars.tenant_name);
     f.classList.add("hero-field");
     hero.querySelector(".hero-main").appendChild(f);
+    addAvailability(hero.querySelector(".hero-main"), f.querySelector("input"));
     box.appendChild(hero);
   }
   // 2) one card per object, in onboarding order
@@ -724,6 +768,7 @@ async function refreshProvision() {
   const st = await api("GET", "/api/provision/state");
   provResults = st.results;
   renderSteps();
+  applyProtoMenu();
   loadVipCurrent();
 }
 
@@ -1391,10 +1436,49 @@ const DEFAULT_MENU = { precheck: "Client Cmds", client_info: "Client Cmds", ping
   mount: "File System", mount_status: "File System", readahead: "File System", unmount: "File System",
   elbencho_write: "Performance Test", elbencho_read: "Performance Test", elbencho: "Performance Test",
   elbencho_s3_write: "Performance Test", elbencho_s3_read: "Performance Test",
-  elbencho_delete: "Utilities", drop_caches: "Utilities" };
+  elbencho_nfs4_delete: "Utilities", elbencho_delete: "Utilities", drop_caches: "Utilities" };
 // Client Cmds also carries the package actions: Check / Install missing / Update, then the config's
 // `section: packages` groups (e.g. Check VAST driver version) unless they name another menu.
 const PKG_ITEMS = [["check", "Check packages"], ["show", "Show last check"], ["missing", "Install missing"], ["update", "Update packages…"]];
+// Performance Test and File System: one heading per protocol
+const FS_PROTO = { mount: "NFSv3", mount_status: "NFSv3", readahead: "NFSv3", unmount: "NFSv3",
+  mount_nfs4: "NFSv4", mount_status_nfs4: "NFSv4", readahead_nfs4: "NFSv4", unmount_nfs4: "NFSv4" };
+const FS_KEEP = new Set(["unmount", "unmount_nfs4"]);   // always there: a mount left over from before must stay removable
+const groupProto = (g) => FS_PROTO[g.id] || (g.type === "elbencho_s3" ? "S3" : g.proto === "nfs4" ? "NFSv4"
+  : ["elbencho_write", "elbencho_read", "elbencho"].includes(g.id) ? "NFSv3" : "Other");
+const protoMenuHtml = (gs, item) => ["NFSv3", "NFSv4", "S3", "Other"].map((p) => [p, gs.filter((g) => groupProto(g) === p)])
+  .filter(([, x]) => x.length).map(([p, x]) => `<div class="pmenu-proto" data-proto="${p}"><div class="pmenu-sep" role="separator">${p}</div>${x.map(item).join("")}</div>`).join("") +
+  `<div class="pmenu-empty pmenu-hidden" hidden></div>`;
+/* Performance Test and File System list a protocol only when it is enabled on this site's view: live from the VMS, else as recorded at
+   onboarding. When the view's protocols aren't known (no tenant yet, or not clear which one), everything is listed. */
+const PROTO_KEYS = { NFSv3: "NFS", NFSv4: "NFS4", S3: "S3" };
+const liveProtos = new Map();      // tenant key -> protocols, as last read from the VMS
+function siteTenant() {
+  const act = (tenantData?.tenants || []).filter((t) => !tGone(t));
+  const id = provResults.view?.response?.body?.id;
+  const byId = id != null ? act.filter((t) => String(t.view?.id) === String(id)) : [];
+  if (byId.length === 1) return byId[0];
+  const byName = act.filter((t) => t.name === CFG?.resolved_vars?.tenant_name);
+  return byName.length === 1 ? byName[0] : act.length === 1 ? act[0] : null;
+}
+function applyProtoMenu() {
+  const t = siteTenant(), live = t && liveProtos.get(t.key);
+  const list = live || (t?.view?.protocols?.length ? t.view.protocols : null);
+  const on = list && list.map((x) => String(x).toUpperCase());
+  $$("#presets .pmenu-list").forEach((menu) => {
+    const off = [];
+    $$(".pmenu-proto", menu).forEach((g) => {
+      const k = PROTO_KEYS[g.dataset.proto], hide = !!(on && k && !on.includes(k));
+      if (hide) off.push(g.dataset.proto);
+      $$(".pmenu-item", g).forEach((x) => { x.hidden = hide && !FS_KEEP.has(x.dataset.group); });
+      g.hidden = $$(".pmenu-item", g).every((x) => x.hidden);
+    });
+    const note = $(".pmenu-hidden", menu);
+    if (!note) return;
+    note.hidden = !off.length;
+    note.textContent = off.length ? `Not enabled on the view: ${off.join(", ")}${live ? "" : " · recorded at onboarding"}` : "";
+  });
+}
 function presetMenus(groups) {
   const menus = new Map(PRESET_MENUS.map((m) => [m, []]));
   const pkgGroups = groups.filter((g) => g.section === "packages" && !g.menu);
@@ -1424,6 +1508,8 @@ function presetMenus(groups) {
         ? gs.map(item).join("") + pkgHtml
         : m === "Vast"
         ? gs.map(item).join("") + vastHtml
+        : m === "Performance Test" || m === "File System"
+        ? protoMenuHtml(gs, item)
         : gs.length
         ? gs.map(item).join("")
         : `<div class="pmenu-empty">No custom commands yet.<br><a href="#" data-goto-cc>Add one in ⚙ Configuration → Custom Linux commands</a></div>`}</div>
@@ -1443,7 +1529,12 @@ $("#presets").addEventListener("click", (e) => {
     closePresetMenus(m);
     l.hidden = !l.hidden;
     b.setAttribute("aria-expanded", String(!l.hidden));
-    if (!l.hidden) $(".pmenu-item", l)?.focus();
+    if (!l.hidden) {
+      $$(".pmenu-item", l).find((x) => x.offsetParent)?.focus();
+      const t = $(".pmenu-proto", l) && siteTenant();       // read the view's protocols again
+      const card = t && $$("#tenantList .tenant").find((c) => c.dataset.key === t.key);
+      if (card) refreshLimits(card);
+    }
     return;
   }
   if (e.target.closest(".pmenu-item")) closePresetMenus();
@@ -1460,7 +1551,7 @@ document.addEventListener("keydown", (e) => {
   const item = e.target.closest?.(".pmenu-item");
   if (item && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
     e.preventDefault();
-    const its = $$(".pmenu-item", item.parentElement), i = its.indexOf(item);
+    const its = $$(".pmenu-item", item.closest(".pmenu-list")).filter((x) => x.offsetParent), i = its.indexOf(item);
     its[(i + (e.key === "ArrowDown" ? 1 : its.length - 1)) % its.length].focus();
   }
 });
@@ -1469,8 +1560,9 @@ function renderPresets() {
   $("#mountInfo").innerHTML = `<b>Mount point</b><span class="mono">${esc(m.mount_point)}</span>
     <b>VIP</b><span>${esc(String(m.vip).toLowerCase() === "auto" ? "auto — clients spread over the tenant VIP pool" : m.vip)}</span>
     <b>Options</b><span class="mono">${esc(m.options)}</span><b>Read-ahead</b><span>${esc(m.read_ahead_kb)} KB</span>` +
-    elbenchoInfo(CFG.elbencho || {});
+    `<b>NFSv4</b><span class="mono">${esc(CFG.mount_nfs4?.mount_point || "")}</span>` + elbenchoInfo(CFG.elbencho || {});
   $("#presets").innerHTML = presetMenus(CFG.groups);
+  applyProtoMenu();
   $("#cmdList").innerHTML = CFG.groups
     .map((g) => `<div><b>${esc(g.label)}</b> <span class="muted small">· delay ${g.delay}s${g.results ? " · results exported" : ""}</span>
       <ol>${g.commands.map((c) => `<li>${esc(typeof c === "string" ? c : c.wait !== undefined ? `⏸ idle ${c.wait}s${c.label ? ` (${c.label})` : ""}` : c.run)}</li>`).join("")}</ol></div>`)
@@ -1931,7 +2023,9 @@ const copyBtn = (text) => text ? `<button class="btn sm ghost copy" data-copy="$
 async function loadTenants() {
   secretCache.clear();
   tenantData = await api("GET", "/api/tenants").catch(() => ({ tenants: [], path: "" }));
+  liveProtos.clear();
   renderTenants();
+  applyProtoMenu();
   return tenantData;
 }
 function renderTenants() {
@@ -1983,7 +2077,7 @@ function renderTenants() {
           ${row("Subnet CIDR", t.vip_pool?.subnet_cidr != null ? "/" + t.vip_pool.subnet_cidr : null)}${row("VLAN", t.vip_pool?.vlan != null ? (t.vip_pool.vlan || "none (0)") : null)}
           ${row("Gateway", t.vip_pool?.gateway)}${row("ID", t.vip_pool?.id)}</div></div>
         <div class="tbox"><h3>View</h3><div class="kv small">
-          ${row("Name", t.view?.name)}${row("Path", t.view?.path, true, true)}${row("Protocols", (t.view?.protocols || []).join(" + "))}${row("Policy", t.view_policy?.name)}${row("Flavor", FLAVORS[t.view_policy?.flavor] || t.view_policy?.flavor)}</div></div>
+          ${row("Name", t.view?.name)}${row("Path", t.view?.path, true, true)}<b>Protocols</b><span class="protos" data-protos="${esc(JSON.stringify(t.view?.protocols || []))}">${protoBadges(t.view?.protocols, tGone(t) ? "" : "checking…")}</span>${row("Policy", t.view_policy?.name)}${row("Flavor", FLAVORS[t.view_policy?.flavor] || t.view_policy?.flavor)}</div></div>
         <div class="tbox"><h3>QoS &amp; quota</h3><div class="kv small">
           ${row("Read limit", t.qos?.read)}${row("Write limit", t.qos?.write)}${row("Hard limit", t.quota?.hard_limit)}${row("Soft limit", t.quota?.soft_limit && !/^0(\.0+)?\s/.test(t.quota.soft_limit) ? t.quota.soft_limit : "none")}</div>
           ${!tGone(t) ? `<div class="limit-switches" data-limits>
@@ -2019,6 +2113,26 @@ function limitText(kind, s) {
   return s.enabled ? `<b class="ok">ON</b> · ${hard(s)}`
     : `<b>OFF</b> · no limit${s.saved?.hard_limit ? ` <span class="muted">(saved: ${hard(s.saved)})</span>` : ""}`;
 }
+// Protocols of the view as badges: the enabled ones in green, the other file / object ones crossed out
+const PROTO_NAMES = { NFS: "NFSv3", NFS4: "NFSv4", S3: "S3", SMB: "SMB" };
+function protoBadges(list, note = "", title = "") {
+  const on = (Array.isArray(list) ? list : []).map((x) => String(x).toUpperCase());
+  const all = [...Object.keys(PROTO_NAMES), ...on.filter((x) => !(x in PROTO_NAMES))];
+  return all.map((p) => { const y = on.includes(p);
+    return `<span class="proto ${y ? "on" : "off"}" title="${y ? "Enabled on the view" : "Not enabled on the view"}"><span translate="no">${esc(PROTO_NAMES[p] || p)}</span></span>`; }).join("") +
+    (note ? `<small class="muted" title="${esc(title)}">${esc(note)}</small>` : "");
+}
+function showProtocols(card, v, err = "") {
+  const box = $("[data-protos]", card);
+  if (!box) return;
+  const recorded = JSON.parse(box.dataset.protos || "[]");
+  if (Array.isArray(v?.protocols)) liveProtos.set(card.dataset.key, v.protocols);
+  applyProtoMenu();
+  if (Array.isArray(v?.protocols)) {
+    const key = (x) => x.map((p) => String(p).toUpperCase()).sort().join();
+    box.innerHTML = protoBadges(v.protocols, key(v.protocols) === key(recorded) ? "live" : "live · changed since onboarding", `Recorded at onboarding: ${recorded.join(" + ") || "none"}`);
+  } else box.innerHTML = protoBadges(recorded, "recorded at onboarding", v?.error || err);
+}
 function showLimit(card, kind, s) {
   const lab = $(`.switch[data-kind="${kind}"]`, card), cb = $("input", lab);
   cb.checked = !!s.enabled && !s.error;
@@ -2030,9 +2144,11 @@ async function refreshLimits(card) {
   try {
     const st = await api("GET", `/api/tenants/limits?key=${encodeURIComponent(card.dataset.key)}`);
     for (const k of ["qos", "quota"]) showLimit(card, k, st[k] || { error: "not available" });
+    showProtocols(card, st.view);
   } catch (err) {
     $$(".switch input", card).forEach((cb) => (cb.disabled = true));
     $$(".lim-state", card).forEach((x) => (x.innerHTML = `<span class="err">${esc(err.message)}</span>`));
+    showProtocols(card, null, err.message);
   }
 }
 $("#tenantList").addEventListener("change", async (e) => {
@@ -2254,9 +2370,12 @@ function listOfObjects(key, list, path) {
 
 function renderForm() {
   const root = $("#cfgForm");
-  const openState = new Set($$("details.sec[open]", root).map((d) => d.dataset.key));
+  const openState = new Set($$("details.sec[open]:not([data-es])", root).map((d) => d.dataset.key));
   root.innerHTML = "";
-  for (const [k, v] of Object.entries(cfgEdit.data || {})) {
+  const data = cfgEdit.data || {};
+  const esAfter = "mount" in data ? "mount" : Object.keys(data).pop();
+  for (const [k, v] of Object.entries(data)) {
+    if (ES_SECTIONS.includes(k)) { if (k === esAfter) root.appendChild(es.box); continue; }    // they have their own cards
     const det = document.createElement("details");
     det.className = "sec";
     det.dataset.key = k;
@@ -2269,14 +2388,16 @@ function renderForm() {
     else body.appendChild(fieldFor(k, v, [k], true));
     det.appendChild(body);
     root.appendChild(det);
+    if (k === esAfter) root.appendChild(es.box);
   }
 }
+const ES_SECTIONS = ["mount", "elbencho", "mount_nfs4", "elbencho_nfs4", "elbencho_s3"];
 
-$$(".seg-btn").forEach((b) => (b.onclick = async () => {
+$$(".seg-btn[data-mode]").forEach((b) => (b.onclick = async () => {
   const mode = b.dataset.mode;
   if (mode === cfgEdit.mode) return;
   if (cfgEdit.dirty && !(await uiConfirm({ title: "Discard unsaved changes?", ok: "Switch view", html: "Switching views discards unsaved changes in this view." }))) return;
-  $$(".seg-btn").forEach((x) => x.classList.toggle("active", x === b));
+  $$(".seg-btn[data-mode]").forEach((x) => x.classList.toggle("active", x === b));
   cfgEdit.mode = mode;
   await loadRawConfig();
   $("#cfgForm").hidden = mode !== "form";
@@ -2305,6 +2426,7 @@ $("#cfgSave").onclick = (e) => busy(e.target, async () => {
     cfgMsg(`✓ Saved and reloaded.${r.backup ? ` Previous version backed up to <code>${esc(r.backup)}</code>` : ""}` +
       envNotes(r.warnings), "okmsg");
     if (!cc.dirty) loadCustomCmds();
+    await loadElbenchoSettings();
   } catch (err) {
     cfgMsg("Not saved: " + (err.errors || [err.message]).map(esc).join("<br>"), "err");
   }
@@ -2433,7 +2555,7 @@ $("#ccSave").onclick = (e) => busy(e.target, async () => {
   try {
     const r = await api("PUT", "/api/custom-commands", { commands: ccPayload(), base_mtime: cc.mtime });
     cc.mtime = r.mtime; cc.list = r.commands; ccSetDirty(false); renderCustomCmds();
-    await loadConfig();                                        // Presets → Customs picks them up at once
+    await loadConfig(); loadElbenchoSettings();                                        // Presets → Customs picks them up at once
     if (!cfgEdit.dirty) await loadRawConfig();                 // keep the full editor in step with the file
     else cfgMsg("config.yaml changed (custom commands saved). Your unsaved edits above would overwrite it - click Revert first.", "err");
     ccMsg(`✓ Saved ${r.commands.length} custom command${r.commands.length === 1 ? "" : "s"} - they are in Presets → Customs (tab ②).` +
@@ -2584,7 +2706,7 @@ async function renderSites() {
         const isCur = cur && s.path === cur.path;
         return `<tr class="${isCur ? "current" : ""}" title="${esc(s.path)}">
           <td><b translate="no">${esc(s.name)}</b> ${isCur ? '<span class="pill passed">open</span>' : s.path === siteData.last ? '<span class="tag">last used</span>' : ""}
-            ${s.status === "vms record deleted" ? `<span class="pill vmsdel" title="Tenant and assets deleted from the VMS${s.vms_deleted_at ? " on " + esc(fmtDate(s.vms_deleted_at)) : ""}. Local records and test results are kept.">VMS record deleted</span>` : ""}
+            ${s.status === "vms record deleted" ? `<div><span class="vmsdel-tag" title="Tenant and assets deleted from the VMS${s.vms_deleted_at ? " on " + esc(fmtDate(s.vms_deleted_at)) : ""}. Local records and test results are kept.">VMS record deleted</span></div>` : ""}
             ${s.description ? `<div class="small muted">${esc(s.description)}</div>` : ""}</td>
           <td class="mono small">${esc(s.vms || "—")}</td>
           <td class="num">${s.tenants}</td>
@@ -2595,7 +2717,9 @@ async function renderSites() {
             : `<button class="btn sm ${s.path === siteData.last ? "primary" : ""}" data-open="${esc(s.path)}">Open site</button>`}
             <button class="btn sm ghost" data-export="${esc(s.path)}" data-name="${esc(s.name)}" title="Export this site's configuration (no logs)">⤓ Config</button>
             ${s.status === "vms record deleted" ? `<button class="btn sm ghost" data-del="${esc(s.path)}" data-name="${esc(s.name)}"
-              title="Look on the VMS for anything the earlier delete left behind (e.g. the tenant's local provider) and delete it">🧹 Check VMS for leftovers</button>` : `<button class="btn sm ghost danger" data-del="${esc(s.path)}" data-name="${esc(s.name)}"
+              title="Look on the VMS for anything the earlier delete left behind (e.g. the tenant's local provider) and delete it">🧹 Check VMS for leftovers</button>
+              <button class="btn sm ghost danger" data-recycle="${esc(s.path)}" data-name="${esc(s.name)}"
+              title="Move this site's folder to the recycle bin">🗑 Delete forever</button>` : `<button class="btn sm ghost danger" data-del="${esc(s.path)}" data-name="${esc(s.name)}"
               title="Delete the tenant and its assets from the VMS. The site's local records and test results are kept.">Delete site</button>`}</td>
         </tr>`;
       }).join("")}</tbody></table>`
@@ -3213,6 +3337,8 @@ function verifyModal(key, tname) {
 
 /* 🗒 Delete log: every site deletion step, kept in sites/.delete-log.jsonl (outside the deleted folders) */
 const DL_TEXT = {
+  site_recycled: (e) => `Deleted forever - site folder moved to the ${e.bin}`,
+  site_recycle_failed: (e) => `Delete forever failed - nothing was deleted: ${e.msg}`,
   delete_site_started: (e) => `Delete site started${e.tenants?.length ? ` - tenant ${e.tenants.join(", ")}` : " - no tenant"}${e.force?.length ? " (force)" : ""}`,
   delete_object: (e) => `${e.result === "failed" ? "Failed to delete" : e.result === "skipped" ? "Skipped" : e.result === "deferred" ? "Deferred until after the tenant:" : "Deleted"} ${dsLow(DS_ORDER.find(([k]) => k === e.kind)?.[1] || e.kind)} “${e.name}”${e.msg ? ` - ${e.msg}` : ""}`,
   force_delete_tenant_requested: (e) => `Force delete of tenant “${e.tenant}” confirmed by typing “${e.typed}”`,
@@ -3222,11 +3348,57 @@ const DL_TEXT = {
   delete_site_done: (e) => e.kept_local ? "VMS records deleted - site kept with its test results, marked “VMS record deleted”" : `Site deleted - folder moved to ${dsTrash(e.moved_to)}`,
   delete_site_local_only: (e) => `Local records only deleted - folder moved to ${dsTrash(e.moved_to)}${e.tenants_left_on_vms?.length ? `; left on the VMS: ${e.tenants_left_on_vms.join(", ")}` : ""}`,
 };
+/* 🗑 Delete forever: moves the folder of a site whose VMS records are gone to the system's recycle bin */
+function recycleModal(path, name) {
+  const bin = siteData?.bin || "Trash", s = siteData.sites.find((x) => x.path === path) || {};
+  const isCur = siteData.current && siteData.current.path === path;
+  const wrap = document.createElement("div");
+  wrap.className = "modal-backdrop";
+  wrap.innerHTML = `<div class="modal" role="dialog" aria-modal="true" aria-labelledby="rcTitle">
+    <h3 id="rcTitle">🗑 <span>Delete this site forever?</span></h3>
+    <div class="modal-body"><p><b translate="no">${esc(name)}</b></p>
+      <p>${bin === "Recycle Bin" ? "The site's folder is moved to the Recycle Bin." : "The site's folder is moved to the Trash."} <span>You can restore it from there until it is emptied.</span></p>
+      <ul class="small"><li>Its configuration, tenant records, logs, test results and reports go with it.</li>
+        <li>Saved passwords and S3 keys in the folder go with it too - empty the bin to remove them.</li>
+        <li>Nothing is changed on the VMS.</li>${isCur ? "<li><b>This site is open: it is closed first, with its consoles.</b></li>" : ""}</ul>
+      <label class="ds-field"><span>Type the test site name <code>${esc(name)}</code></span>
+        <span class="ds-inwrap"><input data-f="recycle" autocomplete="off" spellcheck="false"><i class="ds-ok">✓</i></span></label>
+      <div class="rc-msg small" aria-live="polite"></div></div>
+    <div class="btn-row modal-actions"><button class="btn ghost" data-a="cancel">Cancel</button>
+      <button class="btn danger-solid" data-a="go" disabled>🗑 Delete forever</button></div></div>`;
+  const inp = $("input", wrap), go = $("[data-a=go]", wrap);
+  let running = false;
+  const close = () => { if (running) return; wrap.remove(); document.removeEventListener("keydown", onKey); };
+  const onKey = (e) => { if (e.key === "Escape") close(); };
+  const ok = () => inp.value.trim() === name;
+  const run = async () => {
+    if (!ok() || running) return;
+    running = true; go.disabled = true;
+    try {
+      const r = await api("POST", "/api/sites/recycle", { path, site_name: inp.value.trim() });
+      running = false; close();
+      toast(`“${name}” was moved to the ${r.bin}.`, "ok", 6000);
+      if (r.closed) { resetUi(); return location.reload(); }
+      await renderSites();
+    } catch (err) { running = false; go.disabled = !ok(); $(".rc-msg", wrap).innerHTML = `<span class="err">${esc(err.message)}</span>`; }
+  };
+  inp.oninput = () => { go.disabled = !ok(); inp.closest(".ds-field").classList.toggle("ok", ok()); };
+  inp.onkeydown = (e) => { if (e.key === "Enter") run(); };
+  wrap.addEventListener("mousedown", (e) => { if (e.target === wrap) close(); });
+  wrap.addEventListener("click", (e) => { const a = e.target.closest("[data-a]")?.dataset.a; if (a === "cancel") close(); if (a === "go") run(); });
+  document.addEventListener("keydown", onKey);
+  document.body.appendChild(wrap);
+  inp.focus();
+}
+$("#t0").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-recycle]");
+  if (b) recycleModal(b.dataset.recycle, b.dataset.name);
+});
 async function showDeleteLog() {
   const d = await api("GET", "/api/sites/delete-log").catch((e) => { toast(e.message); return null; });
   if (!d) return;
-  const cls = (e) => (/force_delete_tenant$/.test(e.action) ? "dl-force" : e.result === "failed" || e.action === "delete_site_stopped" ? "dl-fail"
-    : e.action === "delete_site_done" || e.action === "delete_site_local_only" ? "dl-done" : "");
+  const cls = (e) => (/force_delete_tenant$/.test(e.action) ? "dl-force" : e.result === "failed" || e.action === "delete_site_stopped" || e.action === "site_recycle_failed" ? "dl-fail"
+    : e.action === "delete_site_done" || e.action === "site_recycled" || e.action === "delete_site_local_only" ? "dl-done" : "");
   await uiConfirm({ title: "🗒 Delete log", ok: "Close", cancel: "", wide: true,
     html: `<div class="small muted">Every test-site deletion, newest first. Kept in <code>${esc(d.path)}</code>.</div>
       ${d.entries.length ? `<div class="dl-wrap"><table class="dl"><thead><tr><th>Time</th><th>Site</th><th>What happened</th></tr></thead><tbody>
@@ -3844,3 +4016,76 @@ async function s3RunDialog(g) {
   if (!base) base = (await ask({}).catch(() => null))?.values || null;
   $("[name=objects]", wrap)?.focus();
 }
+
+/* ---- ⚙ Configuration → Mount and elbencho cards, one per protocol, each with its own values, Save and Revert.
+   They sit in the form where the `mount` section is (renderForm puts them there). ---- */
+const ES_CARDS = [["mount3", "Mount NFSv3", "NFSv3 mount command, parameters and read-ahead"],
+  ["mount4", "Mount NFSv4", "NFSv4 mount command, parameters and read-ahead. The view needs the NFS4 protocol enabled on the VMS."],
+  ["nfs3", "elbencho · NFSv3", "NFSv3 benchmark presets"],
+  ["nfs4", "elbencho · NFSv4", "NFSv4 benchmark presets"],
+  ["s3", "elbencho · S3", "The values the Elbencho S3 Write / Read dialog starts with."]];
+const es = { tabs: null, mtime: null, box: document.createElement("div"), drawn: new Set() };
+es.box.id = "esCards";
+es.box.innerHTML = ES_CARDS.map(([t, title, info]) => `<details class="sec" data-key="es:${t}" data-es="${t}"${(store.get(`esOpen:${t}`) ?? (t === "mount3" ? "1" : "")) === "1" ? " open" : ""}>
+  <summary><span translate="no">${title}</span> <span class="d">${info}</span><span class="dirty es-dirty" hidden>● unsaved changes</span></summary>
+  <div class="secbody"><div class="es-fields"></div>
+    <div class="btn-row es-acts"><button class="btn primary" data-es-act="save">💾 Save</button>
+      <button class="btn ghost" data-es-act="revert">Revert</button><span class="es-msg small" aria-live="polite"></span></div></div></details>`).join("");
+const esCard = (t) => $(`[data-es="${t}"]`, es.box);
+const esIsDirty = (t) => !$(".es-dirty", esCard(t)).hidden;
+const esSetDirty = (t, v) => { $(".es-dirty", esCard(t)).hidden = !v; };
+$$("details", es.box).forEach((d) => d.addEventListener("toggle", () => store.set(`esOpen:${d.dataset.es}`, d.open ? "1" : "")));
+function esFields(list) {
+  const field = (f) => {
+    const v = String(f.value), long = v.length > 60 || v.includes("\n") || /command$|^check_mount$/.test(f.key), k = `${f.section}.${f.key}`;
+    return `<label class="f-field${long ? " wide" : ""}" title="${esc(k)}"><span translate="no">${esc(f.key)}</span>` + (long
+      ? `<textarea rows="2" spellcheck="false" data-es-key="${k}">${esc(v)}</textarea>`
+      : `<input type="text" spellcheck="false" autocomplete="off" data-es-key="${k}" value="${esc(v)}">`) + `</label>`;
+  };
+  const secs = [...new Set(list.map((f) => f.section))];
+  return secs.map((s) => {
+    const grid = `<div class="f-grid">${list.filter((f) => f.section === s).map(field).join("")}</div>`;
+    return secs.length > 1 ? `<div class="f-obj"><div class="lbl" translate="no">${esc(s)}</div>${grid}</div>` : grid;
+  }).join("");
+}
+// only: redraw this card; otherwise every card without unsaved changes (those keep what was typed)
+async function loadElbenchoSettings(only) {
+  try {
+    const r = await api("GET", "/api/elbencho-settings");
+    es.tabs = r.tabs; es.mtime = r.mtime;
+    for (const [t] of ES_CARDS) {
+      if (only ? t !== only : esIsDirty(t)) continue;
+      $(".es-fields", esCard(t)).innerHTML = r.tabs[t]?.length ? esFields(r.tabs[t])
+        : `<p class="muted">${t === "mount3" ? "This site's config has no mount section." : "This site's config has no elbencho section: its presets hold their own commands."}</p>`;
+      $("[data-es-act=save]", esCard(t)).disabled = !r.tabs[t]?.length;
+      esSetDirty(t, false);
+    }
+  } catch (err) { ES_CARDS.forEach(([t]) => { $(".es-msg", esCard(t)).innerHTML = `<span class="err">${esc(err.message)}</span>`; }); }
+}
+es.box.addEventListener("input", (e) => {
+  if (!e.target.dataset.esKey) return;
+  e.target.classList.add("changed");
+  const t = e.target.closest("[data-es]").dataset.es;
+  esSetDirty(t, true); $(".es-msg", esCard(t)).innerHTML = "";
+});
+es.box.addEventListener("click", (e) => {
+  const act = e.target.dataset.esAct;
+  if (!act) return;
+  const t = e.target.closest("[data-es]").dataset.es, card = esCard(t), msg = $(".es-msg", card);
+  if (act === "revert") { msg.innerHTML = ""; return loadElbenchoSettings(t); }
+  busy(e.target, async () => {
+    if (cfgEdit.dirty) { msg.innerHTML = `<span class="err">Save or Revert the changes at the top of this page first.</span>`; return; }
+    const values = Object.fromEntries($$("[data-es-key]", card).map((i) => [i.dataset.esKey, i.value]));
+    try {
+      const r = await api("PUT", "/api/elbencho-settings", { tab: t, values, base_mtime: es.mtime });
+      esSetDirty(t, false);
+      await loadConfig();
+      await loadElbenchoSettings();
+      await loadRawConfig();
+      if (cc.loaded && !cc.dirty) await loadCustomCmds();
+      msg.innerHTML = r.changed ? `<span class="okmsg">✓ Saved</span>${r.backup ? ` <span class="muted">Backup <code>${esc(r.backup)}</code></span>` : ""}`
+        : `<span class="muted">No changes to save.</span>`;
+    } catch (err) { msg.innerHTML = `<span class="err">${(err.errors || [err.message]).map(esc).join("<br>")}</span>`; }
+  });
+});
+window.addEventListener("beforeunload", (e) => { if (ES_CARDS.some(([t]) => esIsDirty(t))) { e.preventDefault(); e.returnValue = ""; } });

@@ -29,7 +29,11 @@ Local web app (runs on your laptop, over the customer VPN) that automates:
 1. **Tenant onboarding + API tests** (VMS REST API): VIP-range check → tenant → admin role → tenant admin → VIP pool → quota → QoS → S3 user + keys → view policy → view. Every step is verified with a GET. Same order and payloads as VAST's tenant onboarding web application (validated on VMS 5.5). On each tenant's card, switches lift and restore its **QoS and quota limits** on the VMS.
 2. **Clients**: SSH consoles in the browser (add as many as needed), required-package check/install/update (including the **VAST NFS driver**), NFSv3 mount (multipath `remoteports` over TCP or RDMA), read-ahead.
 3. **Performance**: elbencho Write / Read / Auto Write/Read presets, configurable in the `elbencho:` config section. Results are parsed and summed across clients, shown in MB/s, GB/s or TB/s, and exported to JSON, TXT and CSV.
-4. **vperfcheck**: VAST's profile-driven elbencho wrapper, run from one client against all of them together (file system and S3), with the passwordless SSH it needs set up and tested by the app. See [vperfcheck](#vperfcheck).
+4. **S3 performance**: Elbencho S3 Write / Read presets drive all the ticked clients together against the tenant's bucket, with the S3 keys onboarding created. See [Elbencho S3 Write / Read](#elbencho-s3-write--read).
+5. **vperfcheck**: VAST's profile-driven elbencho wrapper, run from one client against all of them together (file system and S3), with the passwordless SSH it needs set up and tested by the app. See [vperfcheck](#vperfcheck).
+6. **Reports**: a performance report in PowerPoint and / or Word. See [Performance report](#performance-report-powerpoint-and-word).
+
+The UI is available in English, 简体中文, 繁體中文 and Bahasa Indonesia. See [Languages](#languages).
 
 ### Test sites
 
@@ -67,6 +71,7 @@ sites/<site-name>/
 - The site name in the header switches between sites. Switching closes the open SSH consoles.
 - The 📁 Test site tab lists the sites in two tabs: **Active sites** (each row has **Open site** and **Delete site**) and **VMS Record Deleted Sites** (sites whose tenant was deleted from the VMS; kept for their test results and still openable). The count is shown on each tab and the last tab used is remembered. **🗒 Delete log** and **＋ New Test Site** are at the top right.
 - **Delete site** opens a 4-step window: **① Confirm names** - type the site name and the tenant name on the VMS (the button stays off until both match) → **② Review VMS assets** - the app finds the tenant on the site's VMS and lists everything under it → **③ Delete** - removes them one by one, animated, in this order: view → view policy → S3 user → QoS policy → quota → VIP pool → tenant admin → admin role → tenant → local provider, waiting until each is really gone. The **local provider** (`provider-<tenant>`, holds the tenant's users) is not removed by the VMS together with the tenant, and the VMS refuses to delete it while the tenant exists, so the app deletes it as the last step, right after the tenant. If the tenant is already gone but its `provider-<tenant>` was left behind (and no tenant uses it), the review lists it and deletes it. For a site already in **VMS Record Deleted Sites**, **🧹 Check VMS for leftovers** runs the same check and deletes what was left behind → **④ Done** - the site is **kept** with its configuration, `tenants.yaml` and test results; the site and its tenant are marked **VMS record deleted** (the site row shows a tag instead of Delete site; the tenant shows that status in 🏢 Tenants). If a delete fails, it stops there, keeps the site and offers **Scan again and continue**. If the VMS refuses to delete the tenant (e.g. *Failed to delete tenant's empty subdirectories … consider using "force"*), **⚠ Force delete tenant…** appears: type `force delete <tenant name>` and the tenant is deleted with `force_remove=true`, which also deletes any files left in its directory. It is only allowed once nothing else is left under the tenant. Every deletion step, failure and force delete is recorded in **🗒 Delete log** on the 📁 Test site tab (`sites/.delete-log.jsonl`). Every object is checked against its own tenant before it is deleted; roles shared with other tenants, the default tenant and anything not provably the tenant's are left alone. A tenant that isn't in the site's records needs an extra tick. If the VMS can't be reached, nothing changes and you can try again. Only folders directly inside `sites/` can be deleted from the app.
+- **Delete forever** (🗑, only in **VMS Record Deleted Sites**): after typing the site name, the site's folder - configuration, tenant records, logs, results, reports, and any saved passwords and S3 keys - is moved to the **Recycle Bin** (Windows) or **Trash** (macOS, Linux). It can be restored until the bin is emptied. It is never deleted directly: if the bin can't be used, nothing is deleted and the reason is shown. An open site is closed first, and nothing is changed on the VMS. Every use is recorded in **🗒 Delete log**. It needs the `Send2Trash` package: after updating to 1.14.0, stop the app and start it with the run script once (**Restart app** doesn't install packages).
 
 Secrets can stay out of the file: `api_token: "${env:VMS_API_TOKEN}"`, `password: "${env:SSH_PASSWORD}"`.
 
@@ -81,14 +86,36 @@ export VMS_API_TOKEN=... SSH_PASSWORD=...
 | 📁 Test site | Current site details (folder, created, VMS, contents), edit name/description, download zip, replicate instructions, create / open / switch sites. Only tab available until a site is open |
 | ① Onboarding & API tests | VMS connection (editable), onboarding settings grouped in boxes - Tenant, Users, VIP Pool (incl. number of IPs / CIDR / VLAN), Quota, QoS, View Policy, View - each showing its step status; **💾 Save as site defaults** writes them to the site's config.yaml (`${env:…}` references are kept), VIP-pool IP map showing every /24 the candidate ranges touch (.0–.255, labelled rows; IPs outside the candidate ranges are outlined and can't be picked; click a free IP to choose where the block starts, or type a **Start IP – End IP** range; the VIP Pool box lists the VIP IPs - the chosen range before step 1, the pool's live range on the VMS after it; once the pool exists, **🗺 Change VIP range…** changes its range on the VMS with `PATCH /vippools/{id}/`, after checking no other VIP pool or compute cluster holds the new IPs), **Create Tenant** (runs all steps) / single step, Credentials (generated admin password + S3 keys), Export report, Cleanup (reverse order; objects that were reused are left in place) |
 | 🏢 Tenants | Summary card per onboarded tenant (IDs, admin + login URL, VIP range, view/NFS export + mount example, S3 endpoint/bucket/access key, QoS, quota), loaded from `tenants.yaml`. The **admin password** and **S3 secret key** are masked: 👁 shows, ⧉ copies. They come from `.tenant-secrets.json`, so they survive *Reset state* and later runs. Opens automatically on start-up when tenants exist. **✓ Verify on VMS** opens a window that checks, live and step by step, that the VMS is reachable and every object onboarding created still exists (read-only); Cleanup marks a tenant *deleted* (kept as history) |
-| ② Clients · Mount · Performance | Saved clients list (custom hosts are saved to `clients:`, passwords to a hidden `.client-secrets.json`) with **✎ Edit** (name, host, port, user, password - test before saving) and **🔌 Test** (step by step: host name → SSH port and banner → login → a command → sudo; read-only), consoles with **⏏ Disconnect / ↻ Reconnect** (and **⏏ Disconnect all**), **⤓ .md** export and **⤢** large view, **Check packages / Install missing / Update / Check VAST driver version**, **Presets** grouped in dropdowns (**Client Cmds**: Pre-checks, Client info · **Connection**: Ping VMS with VIP · **File System**: Mount NFS, Mount Status, Set Read-ahead, Unmount · **Performance Test**: Elbencho Write / Read / Auto Write/Read · **Utilities**: Delete Elbencho Files, Clear Linux Cache · **Customs**: your own Linux commands from ⚙ Configuration → Custom Linux commands, which can be exported to / imported from a YAML file to reuse them on other sites), result summary and exported files |
+| ② Clients · Mount · Performance | Saved clients list (custom hosts are saved to `clients:`, passwords to a hidden `.client-secrets.json`) with **✎ Edit** (name, host, port, user, password - test before saving) and **🔌 Test** (step by step: host name → SSH port and banner → login → a command → sudo; read-only), consoles with **⏏ Disconnect / ↻ Reconnect** (and **⏏ Disconnect all**), **⤓ .md** export and **⤢** large view, **Check packages / Install missing / Update / Check VAST driver version**, **Presets** grouped in dropdowns (**Client Cmds**: Pre-checks, Client info · **Connection**: Ping VMS with VIP · **File System**: under NFSv3 and NFSv4 headings: Mount, Mount Status, Set Read-ahead, Unmount · **Performance Test**: under NFSv3, NFSv4 and S3 headings: Elbencho Write / Read / Auto Write/Read for NFSv3 and NFSv4, S3 Write / Read · **Vast**: vperfcheck · **Utilities**: Delete Elbencho Files, Clear Linux Cache · **Customs**: your own Linux commands from ⚙ Configuration → Custom Linux commands, which can be exported to / imported from a YAML file to reuse them on other sites), result summary and exported files |
 | 📈 Chart | Performance across test sessions. **Timeline**: a histogram over clock time (even time buckets; each column is the time-weighted average of the elbencho phases that ran in it, Write and Read side by side). **Compare sessions**: grouped bars per session. Session list on the right shows/hides sessions ("only" isolates one; the timeline zooms to what's visible); legend toggles Write/Read; throughput in MB/s · GB/s · TB/s or IOPS; hover for values per client; table view |
 | 🗒 Logs | Reading-pane view of every run log (package checks, installs, mounts, presets, onboarding reports, console exports): list on the left (filter by type/status, search, ↑/↓), the selected file on the right (txt / json, copy, download). **Archive logs** zips them into `results/archive/`; **Purge logs** deletes them. Performance (elbencho) results are left alone unless ticked |
 | ⚙ Configuration | Overview cards, form editor, raw YAML editor, validation. Saves keep comments; each save backs up the previous file to `config-backups/` |
 
-Theme: the ◐ button in the header cycles through Auto, Light and Dark.
+The last two items of the title bar, at the far right:
 
-Language: the picker in the header switches between English, 简体中文, 繁體中文 and Bahasa Indonesia. New UI text is written in English in `app.js` / `index.html`; add its translations as a row in `static/i18n.js` (text without a row shows in English).
+- **Theme**: the ◐ button cycles through Auto, Light and Dark.
+- **Language**: the picker switches the UI language at once, without a reload.
+
+## Check availability
+
+Tab ① → **Check availability**, next to the tenant name, asks the VMS whether the names onboarding would use are free:
+tenant, admin role, tenant admin, VIP pool, quota, QoS policy, S3 user, view policy, view, S3 bucket, and a local provider
+left over from an earlier delete. It only reads, and checks what is typed, saved or not. If something can't be read, the
+result is "could not be confirmed", never "available". It doesn't reserve the name.
+
+## Languages
+
+English (the default), 简体中文, 繁體中文 (Taiwan terms) and Bahasa Indonesia. The choice is kept in the browser.
+
+- **Stays in English**: config keys, commands, console output, most messages from the server, the PowerPoint / Word
+  reports and the tester manual. Names and phrases typed to confirm a delete are never translated.
+- Dates follow the language. Numbers keep the browser's format, so `1.234` and `1,234` can't swap meaning in results.
+- The translations have not been reviewed by native speakers. Check the delete, cleanup and unmount warnings first.
+- **Adding text**: write it in English in `static/app.js` / `static/index.html`, then add a row to `static/i18n.js`:
+  `[English, zh-CN, zh-TW, id]`. Leave out leading icons and a trailing `:`; `{0}`, `{1}` are the variable parts. Text
+  without a row shows in English.
+
+In tab ②, click the title of **Consoles**, **Presets** or **Performance results** to fold or unfold the card; the browser remembers it.
 
 ## Consoles survive page reloads
 
@@ -117,13 +144,14 @@ Preset and package commands run on a PTY. When a command prints something that l
 - `vip_pool`: the candidate `ranges`, plus `ip_count` (minimum 5), subnet, gateway, VLAN and role. The check treats every VIP pool and compute-cluster IP (including the kube VIP) as used, and you can ping candidates too (`ping_check`).
 - `mount`: the mount point, the export path and the mount `options`. It also holds the full mount `command` and the read-ahead settings. `vip: auto` spreads clients round-robin over the tenant VIP pool.
 - `elbencho`: benchmark size (threads, files, file size, block size), the commands, and `idle_before_read_seconds`: how long **Elbencho Auto Write/Read** idles between the write and the read (0 = no idle). A preset's `commands` can include an idle step anywhere as `- wait: <seconds>` (optional `label:`); the app waits, nothing runs on the client.
-- `elbencho_s3`: what the **Elbencho S3 Write / Read** dialog starts with (endpoint, bucket, threads, block and object size, object names). The first ticked console is the master; the app starts and stops an elbencho service on every ticked client (port 1617 between the clients). Ctrl+C in the master's console stops a run.
+- `mount_nfs4`, `elbencho_nfs4`: the NFSv4 mount and benchmark. See [NFSv3, NFSv4 and S3 settings](#nfsv3-nfsv4-and-s3-settings).
+- `elbencho_s3`: the values the **Elbencho S3 Write / Read** dialog starts with. A site without this section uses the built-in defaults. See [Elbencho S3 Write / Read](#elbencho-s3-write--read).
 - `packages`: the packages to check and install on the clients.
   - `required`: each has a check command, per-distro package names and an optional custom install (elbencho comes from its GitHub static build).
   - `system`: plain OS package names (`curl`, `numactl`, `sysstat`, …), checked in the client's package database (`dpkg-query` / `rpm -q`) and installed with its package manager. Write `{ name: nfs, package: { apt: nfs-common, dnf: nfs-utils } }` when the name differs per distribution. In ⚙ Configuration it is a one-per-line list.
   - `package_managers`: the apt, dnf, yum and zypper `install`, `update`, `reinstall`, `remove` and `upgradable` commands.
-- `vperfcheck`: download URL, install folder and data folder on the VAST view, default profiles, dataset, time, threads, `elbencho_args` (`--nolive`), whether to stop the services after a run, the run timeout, and the S3 bucket / prefix / endpoint. See [vperfcheck](#vperfcheck).
   - Each package can be installed, reinstalled or uninstalled on its own from the Required packages window that Presets → Client Cmds → Check packages opens (per client, or on all ticked clients). A `required` entry with a custom `install` also needs an `uninstall` command for that (elbencho and vastnfs have one); `reinstall` defaults to `install`.
+- `vperfcheck`: download URL, install folder and data folder on the VAST view, default profiles, dataset, time, threads, `elbencho_args` (`--nolive`), whether to stop the services after a run, the run timeout, and the S3 bucket / prefix / endpoint. See [vperfcheck](#vperfcheck).
 - **VAST NFS driver (`vastnfs`)**: listed in `packages`. **Install missing** builds it from VAST's source package for the client's running kernel (build tools → `download.sh` → `./build.sh bin` → install the .deb/.rpm → `depmod` + initramfs), as in [Quickstart: Multipathing NFS Client](https://docs.vastdata.com/docs/quickstart-multipathing-nfs-client-download-and-install). It does **not** reboot: reboot the client to load the driver, then use **Check VAST driver version** (reads `/sys/module/sunrpc/parameters/nfs_bundle_version`). The client needs internet access to `vastnfs.vastdata.com`.
 - **Mount**: `mount.command` can use `${tenant_vip.start}` / `${tenant_vip.end}` (the VIP pool this site's onboarding created) and `${mount.export_path}` (the created view's path). For example, NFSv3 over RDMA with multipath: `options: proto=rdma,port=20049,vers=3,nconnect=8,remoteports=${tenant_vip.start}-${tenant_vip.end}` and `command: mount -o ${mount.options} ${tenant_vip.start}:${mount.export_path} ${mount.mount_point}`. This needs the VAST NFS driver and an RDMA-capable NIC.
 - `provisioning.on_existing`: `fail` (default) or `reuse` when a same-name object already exists.
@@ -166,6 +194,97 @@ that configures the site - **without logs or test results**:
 taken gets `-2`, `-3` …). It also accepts a full **Download with results** zip and skips the logs in it. The zip is
 checked first: one site per zip, no paths outside the site folder, a valid config.yaml. Imported password files are
 readable by the owner only (mode 600).
+
+## NFSv3, NFSv4 and S3 settings
+
+⚙ Configuration has a **Mount** card for NFSv3 and for NFSv4 (mount point, options, command, read-ahead) and an
+**elbencho** card for NFSv3, NFSv4 and S3, each with its own Save and Revert. The values are independent of each other:
+
+| Protocol | Config sections (mount, elbencho) | Presets | Where the data goes |
+| --- | --- | --- | --- |
+| NFSv3 | `mount`, `elbencho` | Elbencho Write / Read / Auto Write/Read | `<mount point>/elbencho/<client>` |
+| NFSv4 | `mount_nfs4`, `elbencho_nfs4` | Elbencho NFSv4 Write / Read / Auto Write/Read | `/mnt/vast-nfs4/elbencho-nfs4/<client>` |
+| S3 | `elbencho_s3` | Elbencho S3 Write / Read | objects in the view's bucket |
+
+Sites created before 1.9.0 use built-in NFSv4 and S3 defaults. A save checks the values and writes only the ones that
+changed, keeps the comments, and backs up the previous file.
+
+**Performance Test** and **File System** list only the protocols enabled on the site's view (read live from the VMS when the menu opens, else
+as recorded at onboarding) and names the ones it leaves out. Everything is listed when the protocols aren't known.
+**Unmount** is always listed, so a mount left over from before can be removed.
+
+**NFSv4**
+
+1. **Enable NFS4 on the view.** The View box in 🏢 Tenants shows the protocols enabled on it, live from the VMS. New onboarding: tick **NFS4** in the View box (off by default). A view that is already on
+   the VMS is not changed by the app: enable NFS4 on it in the VMS, and make sure its view policy allows it.
+2. **File System → Mount NFSv4** mounts the same view at `/mnt/vast-nfs4` (`proto=tcp,vers=4.1,nconnect=8`). NFSv3 stays
+   mounted at its own mount point.
+3. Run an **Elbencho NFSv4** preset. It stops if the mount point is not an NFSv4 mount.
+
+**Utilities → Delete Elbencho NFSv4 Files** deletes only the `elbencho-nfs4` folders of the ticked clients. The
+default mount doesn't use RDMA or VAST multipath options, so it isn't a like-for-like comparison with an NFSv3 mount that does.
+
+## One console per client
+
+Keep **one ticked console per client** when running presets. **Open all configured** opens another console for every client
+each time, and the NFS presets run once per ticked console: two on the same client work on the same files at the same time.
+The result is then wrong even when the run is marked done, and the delete step of Auto Write/Read fails with *No such file
+or directory*. The S3 presets refuse this.
+
+## Elbencho S3 Write / Read
+
+Tab ② → **Presets → Performance Test → Elbencho S3 Write** / **Elbencho S3 Read**. They are in every site, including
+sites created before 1.8.0, and run elbencho in distributed mode: all the ticked clients work on the same set of objects
+and give one combined result.
+
+**Before the first run**
+
+- Onboarding has been run: it creates the S3 user and keys, the VIP pool and the bucket.
+- elbencho **with S3 support** is on every ticked client (`elbencho --version` lists `s3` under the included features;
+  the GitHub static build has it). **Check packages** only checks that elbencho runs.
+- The clients reach each other on TCP port 1617 and the tenant VIPs over HTTP. No SSH trust is needed.
+- One console is ticked ✓ per client. The first ticked one is the **master**, which runs the elbencho command.
+
+**The run**
+
+1. Pick the preset. A dialog shows the settings, the total size, the clients and the exact command line.
+2. Adjust the settings and click **▶ Run**. Edits are remembered per site in this browser; **Use defaults** restores the
+   site's values.
+3. The app starts an elbencho service on every ticked client, writes the hosts file on the master, runs the command, and
+   then stops the services and deletes the files. Port 1617 is its own, so vperfcheck's services are left alone.
+4. The result is in Performance results, 🗒 Logs (json and txt) and 📈 Chart.
+
+| Setting | `elbencho_s3` key | Default | elbencho option |
+| --- | --- | --- | --- |
+| S3 endpoint | `endpoint` | `auto`: the tenant VIP pool, e.g. `http://10.0.0.[11-18]` | `--s3endpoints` |
+| S3 bucket | `bucket` | the bucket of the onboarded view | path |
+| Objects (write) | `write_objects` | `file[1-2048]` | path |
+| Objects (read) | `read_objects` | `file[1-1024]` | path |
+| Object size | `object_size` | `16g` | `-s` |
+| Block size | `block_size` | `64m` | `-b` |
+| Threads per client | `threads` | `256` | `-t` |
+| Extra flags | `flags` | `--direct` | |
+| (config only) | `port` | `1617` | `--port` |
+| (config only) | `timeout_seconds` | `14400` (4 hours) | |
+
+**Good to know**
+
+- **The default write is 32 TiB** (2048 × 16 GiB) and the default read is 16 TiB. Start small, e.g. `file[1-16]` at `1g`.
+  The dialog warns when a write is larger than the quota of this site's onboarding, but doesn't block it. That check
+  doesn't see limits switched off on the tenant's card.
+- **A long run looks idle**: `--nolive` keeps the log clean, so nothing is printed between the table header and the
+  result. The view's used capacity on the VMS shows whether a write is moving.
+- **A write overwrites** objects with the same names. They are at the root of the bucket, which is the same view as the
+  NFS export. **Delete Elbencho Files** does not delete S3 objects.
+- **Read what you wrote**: the objects must exist, with at least the object size you read.
+- Make the number of objects a multiple of the number of clients: clients can't share the upload of one object.
+- The tenant's QoS limits apply to S3 too. Note whether they were on when you report a result.
+- To stop a run early, press Ctrl+C in the master's console.
+
+**S3 keys**: the keys of the onboarded S3 user go to the master in a file readable only by the SSH user, which the run
+reads and deletes at once. elbencho gets them through `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY`, so they are not on
+a command line, and the secret is masked in the console and not written to the logs. elbencho's master passes them to the other
+clients over port 1617, so run this on a trusted network.
 
 ## vperfcheck
 
@@ -264,6 +383,20 @@ If you pull a newer version while the app is running, the badge turns amber and 
 until you restart the app - click the amber badge, or **🔄 Restart app** in the top bar. The restart window lists
 what it interrupts (connected SSH consoles are disconnected; a running test, onboarding or site delete blocks it),
 then restarts the app, counts down 5 seconds and reloads the page with the same test site open. What changed in each version is in [`CHANGELOG.md`](CHANGELOG.md).
+
+## Known limitations
+
+- **Use the app only on a trusted machine, close it when you don't need it, and don't browse other websites in the same
+  browser while it runs.** It holds credentials and shell access, and it doesn't yet check where a request comes from.
+- Don't switch or close a site, or close a console, while a run is active: results can be saved in the wrong site and
+  elbencho services can be left running on the clients.
+- Don't start the same preset twice within a second: the second run replaces the first one's log.
+- Running **Create Tenant** again on an existing tenant marks it *partial* in the app (nothing changes on the VMS).
+- **🧹 Cleanup** leaves the tenant's local provider on the VMS; **Delete site** removes it.
+- Malformed `execution`, `ssh` or `vip_pool` sections are not always refused. Custom Linux commands can't be saved when the
+  lists in config.yaml are not indented (form save once fixes that).
+- The status line of an S3 run counts only the master client. The translations are not reviewed by native speakers.
+- Not tested yet: Delete forever on Windows, and browsers other than Chrome.
 
 ## Notes
 

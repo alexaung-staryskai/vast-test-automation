@@ -122,6 +122,11 @@ table.summary { border-collapse: collapse; width: 100%; font-size: 13px; }
 
 /* ---- vars ---- */
 .vars .hint { font-size: 11px; color: var(--muted); font-family: ui-monospace, Menlo, monospace; word-break: break-all; }
+.protos { display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: center; }
+.proto { padding: 0 8px; border-radius: 999px; font-size: 11.5px; font-weight: 700; border: 1px solid currentColor; }
+.proto.on { color: var(--ok); }
+.proto.on::before { content: "✓ "; }
+.proto.off { color: var(--muted); border-style: dashed; font-weight: 500; text-decoration: line-through; opacity: .75; }
 .pill.reused { color: var(--warn); }
 
 /* ---- VIP map ---- */
@@ -454,6 +459,8 @@ tr.step-queued td { opacity: .6; }
 .pmenu-sep { margin: 4px 6px 2px; padding: 6px 4px 2px; border-top: 1px solid var(--border);
   font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
 .pmenu-sep:first-child { border-top: 0; margin-top: 0; }
+.pmenu-proto:not([hidden]) ~ .pmenu-proto > .pmenu-sep { border-top: 1px solid var(--border); margin-top: 4px; }
+.pmenu-hidden { max-width: 240px; font-size: 11.5px; }
 .pkg-modal { width: min(1400px, 96vw); max-height: calc(100vh - 32px); }
 .pkg-modal .pkg-body { overflow: auto; }
 .pmenu-empty { padding: 8px 10px; font-size: 12px; color: var(--muted); white-space: normal; max-width: 280px; }
@@ -745,7 +752,10 @@ tr.step-queued td { opacity: .6; }
 .dl tr.dl-fail td:last-child { color: var(--bad); }
 .dl tr.dl-done td:last-child { color: var(--ok); }
 .card-head > .btn-row:last-child { margin-left: auto; }
-.pill.vmsdel { color: var(--muted); }
+.vmsdel-tag { display: inline-flex; align-items: center; gap: 6px; margin: 4px 0 2px; padding: 2px 10px; border-radius: 999px; white-space: nowrap;
+  font-size: 11.5px; font-weight: 600; line-height: 1.5; color: var(--muted); background: color-mix(in srgb, var(--muted) 14%, transparent); }
+.vmsdel-tag::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.sitetable .tag { white-space: nowrap; }
 /* 📁 Test site list: Active sites / VMS Record Deleted Sites */
 .subtabs { display: flex; gap: 4px; border-bottom: 1px solid var(--border); margin: 4px 0 10px; }
 .subtab { border: 0; border-bottom: 2px solid transparent; background: transparent; color: var(--muted); font: inherit; font-weight: 600;
@@ -863,3 +873,22 @@ input.masked:placeholder-shown { -webkit-text-security: none; text-security: non
 #vpcTitle .pill { margin-left: 6px; vertical-align: 2px; }
 .pmenu-item.pi-ic::before { content: none; }
 .pmenu-item .pi { display: inline-block; width: 20px; margin-right: 6px; text-align: center; }
+
+.es-acts { margin-top: 12px; }
+.es-dirty { margin-left: auto; font-size: 12px; font-weight: 400; }
+#esCards .f-obj + .f-obj { margin-top: 10px; }
+
+/* Check availability (tenant name) */
+.tenant-hero .hero-field { grid-template-columns: auto minmax(240px, 560px); }
+.tenant-hero .hero-field .vctl { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.tenant-hero .hero-field .vctl > input { flex: 1 1 220px; }
+.tenant-hero .hero-field .vwarn { flex-basis: 100%; }
+#avResult:not(:empty) { margin-top: 10px; }
+.av-table { margin: 6px 0; border-collapse: collapse; }
+.av-table td { padding: 2px 14px 2px 0; vertical-align: top; overflow-wrap: anywhere; }
+
+/* VMS record deleted sites: room for the name and its one-line tag; the actions wrap instead */
+.sitetable td.acts { white-space: normal; text-align: right; min-width: 210px; }
+.sitetable td.acts .btn { margin: 2px 0 2px 4px; }
+.sitetable td:first-child { min-width: 190px; }
+@media (max-width: 1150px) { .sitetable th:nth-child(6), .sitetable td.folder { display: none; } }

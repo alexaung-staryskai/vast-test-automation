@@ -177,6 +177,41 @@ def trash(path_str: str) -> Path:
     return dest
 
 
+def bin_name() -> str:
+    return "Recycle Bin" if os.name == "nt" else "Trash"
+
+
+def check_recycle(path_str: str, site_name: str) -> Path:
+    """The folder 'Delete forever' may move to the recycle bin, or ValueError."""
+    given = Path(path_str)
+    path = given.resolve()
+    if given.is_symlink() or path.parent != SITES_DIR.resolve() or not is_site(path):
+        raise ValueError("Only test sites inside the sites folder can be deleted here")
+    meta = info(path)
+    if meta["status"] != VMS_DELETED:
+        raise ValueError("Only a site whose VMS records are deleted can be deleted forever - use Delete site first")
+    if site_name.strip() != meta["name"]:
+        raise ValueError(f"The site name doesn't match - type “{meta['name']}” exactly")
+    return path
+
+
+def recycle(path: Path) -> None:
+    """Move the whole site folder to the operating system's recycle bin (Windows, macOS, Linux). It is never deleted
+    directly: when the recycle bin can't be used, the folder stays where it is and the reason is raised."""
+    try:
+        from send2trash import send2trash
+    except ImportError:
+        raise RuntimeError("The recycle bin package is not installed yet: stop the app and start it again with the run script")
+    try:
+        send2trash(str(path))
+    except Exception as e:  # noqa: BLE001  (each system raises its own errors)
+        raise RuntimeError(f"The {bin_name()} could not be used: {e}")
+    if path.exists():
+        raise RuntimeError(f"The folder is still there after moving it to the {bin_name()}")
+    if last() == str(path):
+        LAST_FILE.unlink(missing_ok=True)
+
+
 def resolve(path_or_name: str) -> Path:
     p = Path(path_or_name).expanduser()
     if not p.is_absolute():

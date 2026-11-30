@@ -205,9 +205,9 @@
 
   <!-- ================= TAB 2 ================= -->
   <main id="t2" class="tabpanel">
-    <section class="card">
+    <section class="card collapsible" id="consolesCard">
       <div class="card-head">
-        <h2>Consoles</h2>
+        <h2><button type="button" class="collapse-toggle" aria-expanded="true" aria-controls="consolesCard" title="Hide / show this section"><span class="chev" aria-hidden="true">▾</span> Consoles</button></h2>
         <div class="btn-row">
           <select id="clientSelect"></select>
           <button class="btn primary" id="addConsole">+ Add console</button>
@@ -244,9 +244,9 @@
     <div id="consoles" class="consoles"></div>
     <div id="noConsoles" class="empty">No consoles yet. Pick a client and click <b>+ Add console</b>.</div>
 
-    <section class="card">
+    <section class="card collapsible" id="perfCard">
       <div class="card-head">
-        <h2>Performance results</h2>
+        <h2><button type="button" class="collapse-toggle" aria-expanded="true" aria-controls="perfCard" title="Hide / show this section"><span class="chev" aria-hidden="true">▾</span> Performance results</button></h2>
         <div class="btn-row perf-controls">
           <label class="small muted" for="perfRun">Run</label>
           <select id="perfRun" title="Performance run to show"></select>

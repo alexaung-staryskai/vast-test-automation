@@ -19,6 +19,7 @@ from . import config, config_store, packages, results, sites
 from . import vperfcheck as vpc
 from .tenants import SecretVault, TenantStore, build_record
 from . import elbencho_s3 as es3
+from . import elbencho_settings
 from .config import ROOT, NoSiteError, TemplateError, _expand_env, coerce_var, config_path, load_config, render
 from .ssh import Session, SessionManager
 from .vms import Provisioner, VMSClient, now_iso
@@ -230,7 +231,7 @@ def _site_info() -> dict | None:
 @app.get("/api/sites")
 def list_sites() -> dict:
     return {"current": _site_info(), "sites": sites.list_sites(), "sites_dir": str(sites.SITES_DIR.resolve()),
-            "last": sites.last(), "templates": sites.list_templates()}
+            "last": sites.last(), "templates": sites.list_templates(), "bin": sites.bin_name()}
 
 
 class SiteCreateIn(BaseModel):
@@ -302,6 +303,36 @@ async def delete_site(path: str) -> dict:
     sites.audit(action="delete_site_local_only", site=info["name"], vms=info.get("vms"), moved_to=str(dest),
                 tenants_left_on_vms=[t.get("name") for t in info.get("active_tenants") or []])
     return {"ok": True, "moved_to": str(dest)}
+
+
+class RecycleIn(BaseModel):
+    path: str
+    site_name: str
+
+
+@app.post("/api/sites/recycle")
+async def recycle_site(body: RecycleIn) -> dict:
+    """Delete forever: move the folder of a site whose VMS records are deleted to the system's recycle bin."""
+    try:
+        path = sites.check_recycle(body.path, body.site_name)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    if str(path) in _teardown_busy:
+        raise HTTPException(409, "This site is being deleted from the VMS - wait for it to finish")
+    name, was_open = sites.info(path)["name"], bool(state.site and path == state.site.resolve())
+    if was_open:
+        if any(r.get("status") == "running" for r in state.sessions.runs.values()):
+            raise HTTPException(409, "A run is still in progress on this site - wait for it to finish")
+        for sid in list(state.sessions.sessions):
+            await state.sessions.remove(sid)
+        state.close_site()
+    try:
+        await asyncio.to_thread(sites.recycle, path)
+    except RuntimeError as e:
+        sites.audit(site=name, action="site_recycle_failed", path=str(path), msg=str(e))
+        raise HTTPException(400, f"{e}. Nothing was deleted.")
+    sites.audit(site=name, action="site_recycled", path=str(path), bin=sites.bin_name())
+    return {"ok": True, "bin": sites.bin_name(), "closed": was_open}
 
 
 @app.get("/api/sites/delete-log")
@@ -552,6 +583,8 @@ def get_config() -> dict:
         "vip_pool": c.get("vip_pool", {}),
         "mount": c.get("mount", {}),
         "elbencho": c.get("elbencho", {}),
+        "elbencho_nfs4": c["elbencho_nfs4"],
+        "mount_nfs4": c["mount_nfs4"],
         "packages": [p["name"] for p in packages.entries(c["packages"])],
         "package_info": {p["name"]: {"custom": bool(p.get("install")), "uninstall": packages.can_uninstall(p),
                                      "system": bool(p.get("system"))} for p in packages.entries(c["packages"])},
@@ -562,6 +595,7 @@ def get_config() -> dict:
         "groups": [{"id": g["id"], "label": g.get("label", g["id"]), "results": bool(g.get("results")),
                     "section": g.get("section", "presets"),   # "packages" puts it in Client Cmds, under Packages
                     "menu": g.get("menu"),                     # Presets dropdown it sits in (none -> Customs)
+                    "proto": g.get("proto"),                   # nfs4: heading in Performance Test
                     "type": g.get("type"),                     # elbencho_s3: its own dialog and endpoint
                     "confirm": g.get("confirm"),               # ask before running (e.g. deletes)
                     "commands": g.get("commands", []),
@@ -628,6 +662,30 @@ def put_config_raw(body: RawIn) -> dict:
 def put_config_data(body: DataIn) -> dict:
     _not_stale(body.base_mtime)
     return _after_save(config_store.save_data(config_path(), body.data))
+
+
+# ---- Elbencho settings (⚙ Configuration): NFSv3 / NFSv4 / S3 ----
+@app.get("/api/elbencho-settings")
+def get_elbencho_settings() -> dict:
+    raw = config_store.read_raw(config_path())
+    return {"mtime": raw["mtime"], "tabs": elbencho_settings.view(raw["data"])}
+
+
+class ElbenchoSettingsIn(BaseModel):
+    tab: str
+    values: dict[str, str]
+    base_mtime: float | None = None
+
+
+@app.put("/api/elbencho-settings")
+def put_elbencho_settings(body: ElbenchoSettingsIn) -> dict:
+    if body.tab not in elbencho_settings.TABS:
+        raise HTTPException(400, "Unknown tab")
+    _not_stale(body.base_mtime)
+    res = elbencho_settings.save(config_path(), body.tab, body.values)
+    if res["ok"] and not res["changed"]:
+        return {"ok": True, "changed": 0, "backup": None}
+    return {**_after_save(res), "changed": res.get("changed", 0)}
 
 
 # ---- Custom Linux commands (⚙ Configuration) -> Presets → Customs ----
@@ -853,6 +911,24 @@ def put_vars(body: VarsIn) -> dict:
     for k, v in body.vars.items():
         state.vars[k] = coerce_var(v, state.cfg["vars"].get(k, ""))
     return {"vars": state.vars, "resolved_vars": _masked_vars(state.provisioner.effective_vars(state.cfg, state.vars))}
+
+
+class AvailabilityIn(BaseModel):
+    tenant_name: str
+
+
+@app.post("/api/vars/availability")
+async def check_availability(body: AvailabilityIn) -> dict:
+    """Read-only: are the names onboarding would use for this tenant name free on the VMS?"""
+    from . import availability
+    name = body.tenant_name.strip()
+    if not name:
+        raise HTTPException(400, "Type a tenant name first")
+    p = state.provisioner
+    if p.running_all:
+        raise HTTPException(409, "Tenant onboarding is running - wait for it to finish")
+    eff = p.effective_vars(state.cfg, {**state.vars, "tenant_name": name})
+    return await availability.check(VMSClient(state.cfg), state.cfg, eff, p.outputs)
 
 
 @app.post("/api/vars/save")
@@ -2807,13 +2883,20 @@ async def performance_report(body: PerfReportIn) -> dict:
     labels = _save_labels(body.labels) if body.labels is not None else get_labels()
     tenant = dict(runs[-1].get("vars") or {})
     tenant.update({k: v for k, v in (state.vars or {}).items() if k in ("tenant_name", "view_path") and v and not tenant.get(k)})
-    mount = dict(state.cfg.get("mount") or {})
+    # runs saved before 1.9.0 have no protocol: S3 presets and vperfcheck S3 are recognised, the rest is NFSv3
+    protos = {r.get("protocol") or ("s3" if r.get("elbencho_s3") or (r.get("vperfcheck") or {}).get("mode") == "s3" else "nfs3")
+              for r in runs}
+    mount = dict(state.cfg["mount_nfs4"] if protos == {"nfs4"} else state.cfg.get("mount") or {})
     rec = next((t for t in reversed(state.tenants.load()) if t.get("name") == tenant.get("tenant_name")), None) if state.tenants else None
     ips = state.provisioner.vip_ips() if state.provisioner else []
     if not ips:
         ips = list(((rec or {}).get("vip_pool") or {}).get("ips") or [])
     if mount.get("options") and ips:   # show the real VIPs instead of ${tenant_vip.start}-${tenant_vip.end}
         mount["options"] = re.sub(r"\$\{tenant_vip\.start\}", ips[0], re.sub(r"\$\{tenant_vip\.end\}", ips[-1], str(mount["options"])))
+    if protos - {"nfs3", "nfs4"} or len(protos) > 1:
+        mount["proto_label"] = " + ".join(n for k, n in (("nfs3", "NFSv3"), ("nfs4", "NFSv4"), ("s3", "S3")) if k in protos)
+    if "nfs3" not in protos and protos != {"nfs4"}:
+        mount.pop("options", None); mount.pop("mount_point", None)      # no NFSv3 mount was measured
     clients = [{"name": c["name"], "host": c["host"], "username": c.get("username", state.cfg["ssh"].get("username"))}
                for c in state.cfg.get("clients", [])]
     pool_name = ((rec or {}).get("vip_pool") or {}).get("name") or tenant.get("vip_pool_name")

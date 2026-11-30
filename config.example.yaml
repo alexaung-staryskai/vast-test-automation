@@ -321,7 +321,7 @@ elbencho:
   idle_before_read_seconds: 30   # Elbencho Auto Write/Read: idle time between the write and the read (0 = none)
   options: "-t ${elbencho.threads} -n ${elbencho.dirs} -N ${elbencho.files} -s ${elbencho.file_size} -b ${elbencho.block_size} ${elbencho.flags}"
   # never write anywhere but the mounted VAST view (an unmounted mount point is just a local directory)
-  check_mount: 'mountpoint -q "${mount.mount_point}" || { echo "${mount.mount_point} is not mounted - run Mount NFS first"; exit 1; }'
+  check_mount: 'mountpoint -q "${mount.mount_point}" || { echo "${mount.mount_point} is not mounted - run Mount NFSv3 first"; exit 1; }'
   mkdir_command: 'mkdir -p "${elbencho.dir}"'
   write_command: 'elbencho --nolive -w -d ${elbencho.options} "${elbencho.dir}"'
   read_command: 'elbencho --nolive -r ${elbencho.options} "${elbencho.dir}"'
@@ -614,7 +614,7 @@ command_groups:
       - ping -c 5 ${tenant_vip.start}
 
   - id: mount
-    label: Mount NFS
+    label: Mount NFSv3
     menu: File System
     commands:
       # a stale or previous mount here (e.g. of a view that was deleted) blocks everything with "Stale file handle":
@@ -625,14 +625,14 @@ command_groups:
       - mount | grep " ${mount.mount_point} "
 
   - id: mount_status
-    label: Mount Status
+    label: Mount Status NFSv3
     menu: File System
     sudo: false
     commands:                 # read-only: what is mounted at the mount point, is it this site's view, does it respond
       - display: check the mount at ${mount.mount_point}
         run: |
           M="${mount.mount_point}"
-          if ! grep -qs " $M " /proc/mounts; then echo "RESULT: NOT MOUNTED - nothing is mounted at $M (run Mount NFS)"; exit 1; fi
+          if ! grep -qs " $M " /proc/mounts; then echo "RESULT: NOT MOUNTED - nothing is mounted at $M (run Mount NFSv3)"; exit 1; fi
           SRC=$(grep " $M " /proc/mounts | awk '{print $1}' | tail -1)
           grep " $M " /proc/mounts | tail -1 | awk '{print "source:   "$1; print "type:     "$3; print "options:  "$4}'
           case "$SRC" in
@@ -643,11 +643,11 @@ command_groups:
             df -h "$M" | tail -1 | awk '{print "usage:    "$3" used of "$2" ("$5"), "$4" free"}'
             echo "RESULT: mounted and responding"
           else
-            echo "RESULT: mounted but NOT responding (stale file handle or VIP unreachable) - run Mount NFS to remount"; exit 1
+            echo "RESULT: mounted but NOT responding (stale file handle or VIP unreachable) - run Mount NFSv3 to remount"; exit 1
           fi
 
   - id: readahead
-    label: Set Read-ahead
+    label: Set Read-ahead NFSv3
     menu: File System
     commands:
       - ${mount.read_ahead_command}
@@ -699,7 +699,7 @@ command_groups:
       - ${elbencho.drop_caches_command}
 
   - id: unmount
-    label: Unmount
+    label: Unmount NFSv3
     menu: File System
     commands:
       - 'umount "${mount.mount_point}" 2>/dev/null || umount -f "${mount.mount_point}" 2>/dev/null || umount -l "${mount.mount_point}"'   # normal, then forced, then lazy (stale mounts)
