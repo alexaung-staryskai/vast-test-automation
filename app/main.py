@@ -20,6 +20,7 @@ from . import vperfcheck as vpc
 from .tenants import SecretVault, TenantStore, build_record
 from . import elbencho_s3 as es3
 from . import elbencho_settings
+from . import workbench as wbm
 from .config import ROOT, NoSiteError, TemplateError, _expand_env, coerce_var, config_path, load_config, render
 from .ssh import Session, SessionManager
 from .vms import Provisioner, VMSClient, now_iso
@@ -35,6 +36,7 @@ class State:
         self.tenants: TenantStore | None = None
         self.site: Path | None = None
         self.vip_overrides: dict = {}  # VIP count / CIDR / VLAN typed in Tab 1 for this session
+        self.workbench: wbm.Workbench | None = None   # 🧪 Auto Performance Workbench of the open site
         start = os.environ.get("VAST_TEST_SITE")
         if start:
             self.open_site(sites.resolve(start))
@@ -50,12 +52,14 @@ class State:
         except Exception:
             config.CURRENT_CONFIG, self.site = prev
             raise
+        self.workbench = None          # made on first use (_wb), for this site
         sites.remember(path)
 
     def close_site(self) -> None:
         config.CURRENT_CONFIG = None
         self.site = None
         self.cfg, self.vars = {}, {}
+        self.workbench = None
 
     def load(self, keep_vars: bool = False) -> None:
         old_vars = self.vars
@@ -111,6 +115,9 @@ def _restart_blockers() -> list[str]:
         out.append("A test run is in progress")
     if _teardown_busy:
         out.append("A test site is being deleted")
+    wb = getattr(state, "workbench", None)
+    if wb is not None and wb.active:
+        out.append("The Auto Performance Workbench is running")
     return out
 
 
@@ -240,7 +247,13 @@ class SiteCreateIn(BaseModel):
     template: str | None = None   # path of an existing site to copy the configuration from
 
 
+def _no_workbench_running() -> None:
+    if state.workbench is not None and state.workbench.active:
+        raise HTTPException(409, "The Auto Performance Workbench is running - Stop & restore it first")
+
+
 async def _switch(path: Path) -> dict:
+    _no_workbench_running()
     for sid in list(state.sessions.sessions):  # consoles belong to the previous site's clients
         await state.sessions.remove(sid)
     try:
@@ -517,6 +530,7 @@ async def close_site() -> dict:
     prov = getattr(state, "provisioner", None)
     if state.site and prov is not None and prov.running_all:
         raise HTTPException(409, "Tenant onboarding is still running - wait for it to finish before closing the site")
+    _no_workbench_running()
     for sid in list(state.sessions.sessions):
         await state.sessions.remove(sid)
     state.close_site()
@@ -2816,6 +2830,25 @@ def _hardware(inv: dict) -> dict:
     }
 
 
+async def _cluster_info(client: VMSClient) -> dict:
+    """Cluster name / version, CNode and DBox counts and the hardware summary (_hardware). Raises when the VMS can't be read."""
+    from .config import to_list
+    r = await client.request("GET", "/clusters/")
+    if not r["ok"]:
+        raise RuntimeError(f"GET /clusters/ -> HTTP {r['status']}")
+    info: dict = {}
+    items = to_list(r["body"])
+    if items and isinstance(items[0], dict):
+        info.update(name=items[0].get("name"), version=items[0].get("sw_version"))
+    inv: dict = {}
+    for ep in ("cboxes", "cnodes", "dboxes", "dnodes", "eboxes", "nics"):
+        r = await client.request("GET", f"/{ep}/", params={"page_size": 1000})
+        inv[ep] = [x for x in to_list(r["body"]) if isinstance(x, dict)] if r["ok"] else None
+    info.update(cnodes=len(inv["cnodes"] or []) or None, dboxes=len(inv["dboxes"] or []) or None)
+    info["hw"] = _hardware(inv)
+    return info
+
+
 async def _cluster_for_report(windows: dict) -> dict:
     """Cluster name / version / CNode and DBox counts, and per-run cluster metrics (10 s samples) from the VMS.
     Best effort: anything the VMS doesn't answer is left out of the report."""
@@ -2824,16 +2857,7 @@ async def _cluster_for_report(windows: dict) -> dict:
     client = VMSClient(state.cfg)
     out: dict = {"info": {}, "runs": {}}
     try:
-        r = await client.request("GET", "/clusters/")
-        items = to_list(r["body"]) if r["ok"] else []
-        if items and isinstance(items[0], dict):
-            out["info"].update(name=items[0].get("name"), version=items[0].get("sw_version"))
-        inv: dict = {}
-        for ep in ("cboxes", "cnodes", "dboxes", "dnodes", "eboxes", "nics"):
-            r = await client.request("GET", f"/{ep}/", params={"page_size": 1000})
-            inv[ep] = [x for x in to_list(r["body"]) if isinstance(x, dict)] if r["ok"] else None
-        out["info"].update(cnodes=len(inv["cnodes"] or []) or None, dboxes=len(inv["dboxes"] or []) or None)
-        out["info"]["hw"] = _hardware(inv)
+        out["info"] = await _cluster_info(client)
     except Exception:  # noqa: BLE001
         pass
     names = {k: f"ProtoMetrics,proto_name=ProtoCommon,{k}" for k in ("rd_bw", "wr_bw", "rd_iops", "wr_iops", "rd_latency", "wr_latency")}
@@ -2927,6 +2951,87 @@ async def performance_report(body: PerfReportIn) -> dict:
     except ValueError as e:
         raise HTTPException(400, str(e))
     return {**res, "files": files, "log_id": out.stem, "cluster_runs": len(cluster["runs"]), "expected": expected}
+
+
+# ---------------------------------------------------------------- 🧪 Auto Performance Workbench
+
+def _wb() -> wbm.Workbench:
+    if state.workbench is None:
+        state.workbench = wbm.Workbench(wbm.Deps(
+            sessions=lambda: list(state.sessions.sessions.values()), sh=vpc._sh, ctx_for=_ctx_for,
+            cfg=lambda: state.cfg, outputs=lambda: state.provisioner.outputs, vip_ips=lambda: state.provisioner.vip_ips(),
+            vms=lambda: VMSClient(state.cfg), cluster_info=_cluster_info, expected=get_expected,
+            results_dir=lambda: results.RESULTS_DIR))
+    return state.workbench
+
+
+@app.get("/api/workbench")
+def workbench_state(since: int = 0) -> dict:
+    """Settings, plan, checks, stage and the log lines after `since` (the page polls this)."""
+    out = state.provisioner.outputs
+    view = out.get("view") if isinstance(out.get("view"), dict) else {}
+    clients = [{"name": c.get("name"), "host": c.get("host")} for c in state.cfg.get("clients") or []]
+    return {**_wb().view(since), "clients": clients,
+            "view": {"bucket": view.get("bucket"), "path": view.get("path"), "protocols": view.get("protocols")},
+            "mount_options": {p: str((state.cfg.get(sec) or {}).get("options", "")) for p, sec in wbm.MOUNT_SECTION.items()},
+            "defaults": wbm.DEFAULTS}
+
+
+class WbSettingsIn(BaseModel):
+    settings: dict
+
+
+@app.post("/api/workbench/plan")
+async def workbench_plan(b: WbSettingsIn) -> dict:
+    wb = _wb()
+    if wb.active:
+        raise HTTPException(409, "The workbench is running - Stop & restore it first")
+    try:
+        s = wbm.validate(b.settings)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return {"plan": wb.make_plan(s)}
+
+
+@app.post("/api/workbench/check")
+async def workbench_check() -> dict:
+    try:
+        _wb().start_check()
+    except RuntimeError as e:
+        raise HTTPException(409, str(e))
+    return {"ok": True}
+
+
+@app.post("/api/workbench/start")
+async def workbench_start() -> dict:
+    try:
+        _wb().start()
+    except RuntimeError as e:
+        raise HTTPException(409, str(e))
+    return {"ok": True}
+
+
+@app.post("/api/workbench/next")
+async def workbench_next() -> dict:
+    _wb().next()
+    return {"ok": True}
+
+
+@app.post("/api/workbench/stop")
+async def workbench_stop() -> dict:
+    """Stop now: the running round ends, then everything the workbench changed on the clients is undone."""
+    await _wb().stop()
+    return {"ok": True}
+
+
+@app.post("/api/workbench/restore")
+async def workbench_restore() -> dict:
+    """Undo what an earlier test left on the clients (e.g. after an app restart in the middle of a test)."""
+    try:
+        _wb().start_restore()
+    except RuntimeError as e:
+        raise HTTPException(409, str(e))
+    return {"ok": True}
 
 
 @app.get("/api/results")

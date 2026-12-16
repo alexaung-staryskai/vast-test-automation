@@ -31,7 +31,8 @@ Local web app (runs on your laptop, over the customer VPN) that automates:
 3. **Performance**: elbencho Write / Read / Auto Write/Read presets, configurable in the `elbencho:` config section. Results are parsed and summed across clients, shown in MB/s, GB/s or TB/s, and exported to JSON, TXT and CSV.
 4. **S3 performance**: Elbencho S3 Write / Read presets drive all the ticked clients together against the tenant's bucket, with the S3 keys onboarding created. See [Elbencho S3 Write / Read](#elbencho-s3-write--read).
 5. **vperfcheck**: VAST's profile-driven elbencho wrapper, run from one client against all of them together (file system and S3), with the passwordless SSH it needs set up and tested by the app. See [vperfcheck](#vperfcheck).
-6. **Reports**: a performance report in PowerPoint and / or Word. See [Performance report](#performance-report-powerpoint-and-word).
+6. **Auto Performance Workbench**: set targets and time budgets, and the app plans, checks, mounts and (coming next) tunes elbencho towards the targets. See [Auto Performance Workbench](#auto-performance-workbench).
+7. **Reports**: a performance report in PowerPoint and / or Word. See [Performance report](#performance-report-powerpoint-and-word).
 
 The UI is available in English, 简体中文, 繁體中文 and Bahasa Indonesia. See [Languages](#languages).
 
@@ -87,6 +88,7 @@ export VMS_API_TOKEN=... SSH_PASSWORD=...
 | ① Onboarding & API tests | VMS connection (editable), onboarding settings grouped in boxes - Tenant, Users, VIP Pool (incl. number of IPs / CIDR / VLAN), Quota, QoS, View Policy, View - each showing its step status; **💾 Save as site defaults** writes them to the site's config.yaml (`${env:…}` references are kept), VIP-pool IP map showing every /24 the candidate ranges touch (.0–.255, labelled rows; IPs outside the candidate ranges are outlined and can't be picked; click a free IP to choose where the block starts, or type a **Start IP – End IP** range; the VIP Pool box lists the VIP IPs - the chosen range before step 1, the pool's live range on the VMS after it; once the pool exists, **🗺 Change VIP range…** changes its range on the VMS with `PATCH /vippools/{id}/`, after checking no other VIP pool or compute cluster holds the new IPs), **Create Tenant** (runs all steps) / single step, Credentials (generated admin password + S3 keys), Export report, Cleanup (reverse order; objects that were reused are left in place) |
 | 🏢 Tenants | Summary card per onboarded tenant (IDs, admin + login URL, VIP range, view/NFS export + mount example, S3 endpoint/bucket/access key, QoS, quota), loaded from `tenants.yaml`. The **admin password** and **S3 secret key** are masked: 👁 shows, ⧉ copies. They come from `.tenant-secrets.json`, so they survive *Reset state* and later runs. Opens automatically on start-up when tenants exist. **✓ Verify on VMS** opens a window that checks, live and step by step, that the VMS is reachable and every object onboarding created still exists (read-only); Cleanup marks a tenant *deleted* (kept as history) |
 | ② Clients · Mount · Performance | Saved clients list (custom hosts are saved to `clients:`, passwords to a hidden `.client-secrets.json`) with **✎ Edit** (name, host, port, user, password - test before saving) and **🔌 Test** (step by step: host name → SSH port and banner → login → a command → sudo; read-only), consoles with **⏏ Disconnect / ↻ Reconnect** (and **⏏ Disconnect all**), **⤓ .md** export and **⤢** large view, **Check packages / Install missing / Update / Check VAST driver version**, **Presets** grouped in dropdowns (**Client Cmds**: Pre-checks, Client info · **Connection**: Ping VMS with VIP · **File System**: under NFSv3 and NFSv4 headings: Mount, Mount Status, Set Read-ahead, Unmount · **Performance Test**: under NFSv3, NFSv4 and S3 headings: Elbencho Write / Read / Auto Write/Read for NFSv3 and NFSv4, S3 Write / Read · **Vast**: vperfcheck · **Utilities**: Delete Elbencho Files, Clear Linux Cache · **Customs**: your own Linux commands from ⚙ Configuration → Custom Linux commands, which can be exported to / imported from a YAML file to reuse them on other sites), result summary and exported files |
+| 🧪 Auto Performance Workbench | Automated elbencho test against targets: clients, protocols (path / bucket, read-ahead, time budget), target areas with targets; **🔍 Check environment** shows the plan and checks the environment (read-only), with realistic targets; **▶ Start automatic testing** mounts, tests and restores the clients at the end. See [Auto Performance Workbench](#auto-performance-workbench) |
 | 📈 Chart | Performance across test sessions. **Timeline**: a histogram over clock time (even time buckets; each column is the time-weighted average of the elbencho phases that ran in it, Write and Read side by side). **Compare sessions**: grouped bars per session. Session list on the right shows/hides sessions ("only" isolates one; the timeline zooms to what's visible); legend toggles Write/Read; throughput in MB/s · GB/s · TB/s or IOPS; hover for values per client; table view |
 | 🗒 Logs | Reading-pane view of every run log (package checks, installs, mounts, presets, onboarding reports, console exports): list on the left (filter by type/status, search, ↑/↓), the selected file on the right (txt / json, copy, download). **Archive logs** zips them into `results/archive/`; **Purge logs** deletes them. Performance (elbencho) results are left alone unless ticked |
 | ⚙ Configuration | Overview cards, form editor, raw YAML editor, validation. Saves keep comments; each save backs up the previous file to `config-backups/` |
@@ -285,6 +287,62 @@ and give one combined result.
 reads and deletes at once. elbencho gets them through `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY`, so they are not on
 a command line, and the secret is masked in the console and not written to the logs. elbencho's master passes them to the other
 clients over port 1617, so run this on a trusted network.
+
+## Auto Performance Workbench
+
+Tab **🧪 Auto Performance Workbench**. Set what to reach, and the app runs the test and puts the clients back as they were.
+This is step 1 of 3: plan, environment check, preparation and restore. The tuning rounds with the live chart (step 2)
+and the results with the report (step 3) come next.
+
+**Settings** (saved per site in `results/.workbench-settings.json`)
+
+| Setting | What it is |
+| --- | --- |
+| Clients | Tick the clients; open their consoles in tab ② first. The **coordinator** sends the elbencho commands with `--hostsfile` and also generates load. |
+| Protocols | NFSv3, NFSv4, S3. For NFS: the **path on the clients** (the workbench's own mount point, default `/mnt/vast-bench-nfs3` / `-nfs4`) and **read-ahead**; for S3 the bucket (empty = the view's). A **time budget** each. *On the view* shows whether the view has the protocol. |
+| Targets | Read throughput, write throughput (GB/s), read IOPS, write IOPS: tick the ones to test, with a target each. The time budget is split over them. |
+| Advanced | Round length (s) and the elbencho service port (1619; the S3 presets use 1617). |
+
+**🔍 Check environment** shows the plan (every step, the mount command, the time per area) and runs the check below;
+nothing is changed on the clients. The **Environment check** card then has **▶ Start automatic testing**, **↻ Check
+again**, **■ Stop** while something runs, and **🎯 Use realistic targets** when a target is above what the hardware allows.
+**▶ Start automatic testing** runs the check once more, then goes on:
+
+1. **Checks the environment** (read-only). Clients: console, sudo, elbencho and its `--timelimit` / `--livecsv`, the
+   port, cores / NUMA / memory, the NIC that routes to the VIPs and its speed, NFS (2049) / S3 reachability, the mount
+   point (refused when it is already mounted, or a folder with files in it), the VAST NFS driver when the mount options
+   use `remoteports` / `spread_*`. VMS: cluster, VIP pool, the view and its protocols (live), S3 keys and bucket, quota,
+   QoS. **Estimate**: the clients' network and the cluster's front-end network against each throughput target, the
+   expected figures of the Performance report settings, QoS limits, and the read dataset size against the quota.
+   A failed check stops here: fix it and click **↻ Check again**.
+
+   **Realistic target** per throughput area = the lowest of these ceilings (rounded down):
+   - the clients' network: the sum of the data NICs' line rate × **88 %** for read, **75 %** for write; another 4 % less
+     when the MTU is under 9000. A mount without `nconnect` or VAST multipath (`remoteports` / `spread_*`) is one TCP
+     connection and stops at about **2.5 GB/s per client**;
+   - the cluster's front-end network (CNodes × ports × speed) × the same share;
+   - the cluster's expected performance (Performance report settings);
+   - the view's QoS limit.
+
+   Where the shares come from: VAST quotes about 11 GB/s on one 100 Gb NIC with `nconnect`, and 174 GB/s from one
+   client with 8 × 200 Gb NICs, both about 87-88 % of line rate; a plain mount about 2.5 GB/s. Ethernet + IP + TCP
+   headers leave 8960 of 9038 bytes for data at MTU 9000 (99 %) and 1460 of 1538 at MTU 1500 (95 %). Writes usually
+   land lower than reads; 75 % is a working assumption until measured.
+2. Starts `elbencho --service` on every client and writes the hostsfile on the coordinator.
+3. For each protocol: mounts the view (the mount command of ⚙ Configuration → Mount NFSv3 / NFSv4, at the
+   workbench's path), sets read-ahead, creates the dataset folder (`<path>/vast-bench-<protocol>`). Then it waits for
+   **⏭ Next protocol** (step 2 runs the tuning rounds here, within the time budget), and cleans the protocol up:
+   deletes the dataset, restores read-ahead, unmounts, removes the folder it created.
+4. Stops the services and removes the hostsfile.
+
+**■ Stop & restore** stops at any time and undoes everything. Each change is written to `results/.workbench-state.json`
+before it is made, so if the app is restarted in the middle of a test, the tab shows what was left on which client and
+**↺ Restore clients** undoes it (open those clients' consoles first). Only what the workbench made is undone, and the
+dataset is deleted only while its mount point is mounted, never from a local folder.
+
+The **Live** card shows a client's console (the same session as in tab ②): every workbench command and its output.
+The commands also appear in tab ②'s consoles. While the workbench runs, its clients' consoles are busy (presets can't
+start on them), and the app can't be restarted or the site switched.
 
 ## vperfcheck
 

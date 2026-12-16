@@ -4,6 +4,27 @@ The app's version is in [`VERSION`](VERSION) and shows next to the title in the 
 Bump it with every change you push: **major** for changes that break existing sites or configs,
 **minor** for new features, **patch** for fixes and docs.
 
+## 1.15.0
+- **🧪 Auto Performance Workbench** (new tab), step 1 of 3: tick the clients (one coordinates and also generates load),
+  the protocols (NFSv3, NFSv4, S3) with a path on the clients or a bucket, read-ahead and a time budget each, and the
+  target areas (read / write throughput, read / write IOPS) with a target each. **🔍 Check environment** shows the test plan and runs the read-only check; **▶ Start automatic testing** (in the Environment check card, next to **↻ Check again** and **■ Stop**):
+  - checks the environment, read-only: consoles, sudo, elbencho (version, `--timelimit`, `--livecsv`), the elbencho port,
+    the mount points (refused when mounted or not empty), the data NIC to the VIPs and its speed, NFS / S3 reachability,
+    the VAST NFS driver when the mount options need it; on the VMS the cluster, VIP pool, the view's protocols (live),
+    S3 keys and bucket, quota and QoS; and an estimate against the targets (clients' network, the cluster's front-end
+    network, the expected figures of the Performance report, QoS limits, dataset size against the quota), with a
+    **realistic target** per throughput area and **🎯 Use realistic targets** (NIC line rate × 88 % read / 75 % write,
+    less at MTU < 9000, ~2.5 GB/s per client without nconnect / multipath; the cluster network; expected; QoS);
+  - starts `elbencho --service` on every client (own port, 1619) and writes the hostsfile on the coordinator;
+  - per protocol: mounts the view at the workbench's own mount point on every client, sets read-ahead, creates the
+    dataset folder; then pauses (**⏭ Next protocol**) - the tuning rounds and the live chart come in step 2;
+  - cleans each protocol up (dataset deleted, read-ahead restored, unmounted, folder removed) and stops the services.
+  - **■ Stop & restore** at any time. Every change is written to a ledger file first, so after an app restart the tab
+    offers **↺ Restore clients**, which undoes exactly what the workbench did.
+  - The Live card shows any client's console (the same session as tab ②) with the workbench's commands.
+- Restart, switching and closing a site are refused while the workbench runs.
+- dev/mock_ssh.py answers the workbench's commands (facts, mounts, read-ahead, services), for trying it offline.
+
 ## 1.14.0
 - **Delete forever** for sites in **VMS Record Deleted Sites**: after typing the site name, moves the site's folder to the
   Recycle Bin (Windows) or Trash (macOS, Linux). It is never deleted directly; when the bin can't be used, nothing is

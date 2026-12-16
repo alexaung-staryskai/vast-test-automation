@@ -2,7 +2,7 @@
 
 This file records the changes and design decisions made to VAST Test Bench, with the reasons for them. It is grouped by area, and the latest decision in each area wins. Paths are relative to the repo root.
 
-Last updated: 2026-11-27.
+Last updated: 2026-12-16.
 
 ---
 
@@ -341,3 +341,44 @@ Last updated: 2026-11-27.
 - **Tested** on three Ubuntu 24.04 containers (SSH, sudo with a password, a shared volume as the VAST mount) and an S3
   server: install, pre-check, SSH trust (incl. existing keys / config, a second user, partial removal), file and S3
   runs (auto, fixed, existing; bandwidth, IOPS, latency), dry run, stop, package, both reports, and the card in a browser.
+
+## Auto Performance Workbench (2026-12-16)
+
+- **Goal (user's decisions).** The user sets targets (read / write throughput, read / write IOPS) and a time budget per
+  protocol; the app checks the environment, mounts, tunes elbencho round by round, keeps pushing past the target until the
+  time is used, and restores the clients. Burst write is on hold. Remounts (e.g. a higher `nconnect`) are proposed and
+  run only after the user approves. NFS runs use elbencho distributed mode (`--service` on every client, `--hostsfile` on
+  the coordinator), and the coordinator also generates load. Stop & restore deletes the dataset and unmounts. The live
+  chart shows clients (elbencho live stats) and cluster (VMS analytics). Built in three steps: (1) plan, check, prepare,
+  restore; (2) tuning rounds and the live chart; (3) results and report.
+- **Own mount points, refused when in use.** The workbench mounts at its own paths (`/mnt/vast-bench-nfs3`, `-nfs4`) and
+  the check fails when a path is already mounted or is a folder with files in it. Restore can then simply unmount and
+  remove what it made, without guessing how to put back someone else's mount. Mounting over a non-empty folder would
+  hide its files.
+- **A ledger before every change.** Each change (service, hostsfile, mkdir, mount, read-ahead with its original value,
+  dataset folder) is appended to `results/.workbench-state.json` before it is made. Restore undoes the ledger in reverse,
+  per client in parallel, and drops an entry only when its undo succeeded. This survives an app restart in the middle of
+  a test; a new test can't start while entries are left.
+- **The dataset is deleted only through a mounted path.** `rm -rf` runs only when `mountpoint -q` says the mount point
+  is mounted, and only on the workbench's own `vast-bench-<protocol>` folder in it.
+- **Dataset folder is 0777, services run as the SSH user.** The folder is made with sudo and opened up, so the elbencho
+  services (not root) can write; it is deleted at the end.
+- **The test runs on the server, the page polls it** (`GET /api/workbench?since=<n>`, 1 s while running), so a page
+  reload or a second browser shows the same test. Restore runs in the background too (deleting a dataset can take long).
+- **Estimates use only what is measured or configured**: the client data NIC (the one `ip route get <VIP>` picks), the
+  cluster's front-end NICs from the VMS, the Performance report's expected figures, QoS limits. No cluster throughput
+  figure is invented.
+- **Tested** offline (mock VMS + two mock SSH clients, one root and one with a sudo password): plan, a failed check
+  (NFSv4 not on the view), the full run with Next and Stop, restore after killing the app mid-test, and the tab in
+  headless Chrome (no JS errors).
+
+
+- **Check first, start from the check (user request).** The settings button is **🔍 Check environment** (plan + the
+  read-only check); **▶ Start automatic testing**, **↻ Check again** and **■ Stop** sit in the Environment check card.
+  Start runs the check once more before it changes anything, because consoles can drop in between.
+- **Realistic targets.** The lowest of: clients' NIC line rate × 88 % read / 75 % write (−4 % at MTU < 9000; ~2.5 GB/s
+  per client when the mount has no nconnect / VAST multipath), the cluster front-end × the same share, the Performance
+  report's expected figure, QoS. 88 % is from VAST's published numbers (11 GB/s on 100 Gb with nconnect; 174 GB/s on
+  8 × 200 Gb), 2.5 GB/s from VAST's benchmarking guide; 75 % for write is an assumption to replace with measured rounds.
+- **sudo:** the workbench checks `sudo -n true` once per console, like the preset runner, and sends the password only
+  when sudo needs one (with NOPASSWD, sending it failed with BrokenPipeError).

@@ -120,6 +120,7 @@ function showTab(id) {
   if (id === "t4") $$("#tenantList .tenant").forEach((card) => { if ($("[data-limits]", card)) refreshLimits(card); });
   if (id === "t5") { loadResults(); requestAnimationFrame(fitLogsSplit); }
   if (id === "t6" && typeof openChartTab === "function") openChartTab();
+  if (id === "t7" && typeof openWorkbench === "function") openWorkbench();
   store.set("tab", id);
 }
 $$(".tab").forEach((t) => t.addEventListener("click", () => showTab(t.dataset.tab)));

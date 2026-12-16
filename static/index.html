@@ -25,6 +25,7 @@
       <button class="tab active" data-tab="t1" role="tab">① Onboarding &amp; API tests</button>
       <button class="tab" data-tab="t4" role="tab">🏢 Tenants <span id="tenantCount" class="count"></span></button>
       <button class="tab" data-tab="t2" role="tab">② Clients · Mount · Performance</button>
+      <button class="tab" data-tab="t7" role="tab">🧪 Auto Performance Workbench <span id="wbTabState" class="count" hidden></span></button>
       <button class="tab" data-tab="t6" role="tab">📈 Chart</button>
       <button class="tab" data-tab="t5" role="tab">🗒 Logs <span id="logCount" class="count"></span></button>
       <button class="tab" data-tab="t3" role="tab">⚙ Configuration</button>
@@ -266,6 +267,67 @@
     </section>
   </main>
 
+  <!-- ================= AUTO PERFORMANCE WORKBENCH ================= -->
+  <main id="t7" class="tabpanel wb">
+    <div id="wbLeftover" class="card wb-leftover" hidden></div>
+
+    <section class="card collapsible" id="wbSettingsCard">
+      <div class="card-head">
+        <h2><button type="button" class="collapse-toggle" aria-expanded="true" aria-controls="wbSettingsCard" title="Hide / show this section"><span class="chev" aria-hidden="true">▾</span> Auto performance test</button></h2>
+        <div class="btn-row"><button class="btn primary" id="wbBegin" title="Show the test plan and check the clients, the network and the VMS; nothing is changed yet">🔍 Check environment</button></div>
+      </div>
+      <p class="muted small">Set targets and a time budget for each protocol. The workbench mounts the view, runs elbencho on every ticked client together
+        (one client coordinates with --hostsfile), tunes the commands round by round towards the target, and restores the clients at the end.</p>
+      <div class="wb-grid">
+        <div>
+          <h3>Clients</h3>
+          <div id="wbClients" class="wb-clients"></div>
+          <div class="muted small">Open their consoles in <a href="#" data-goto="t2">② Clients · Mount · Performance</a> first. The coordinator also generates load.</div>
+        </div>
+        <div>
+          <h3>Protocols</h3>
+          <div class="table-wrap"><table class="wb-table" id="wbProtos"></table></div>
+          <h3>Targets</h3>
+          <div class="table-wrap"><table class="wb-table" id="wbTargets"></table></div>
+          <h3>Advanced</h3>
+          <div class="wb-adv">
+            <label class="f-field">Round length (s)<input type="number" id="wbRound" min="15" max="3600" step="1"></label>
+            <label class="f-field">elbencho service port<input type="number" id="wbPort" min="1024" max="65535" step="1"></label>
+          </div>
+        </div>
+      </div>
+      <div id="wbSettingsMsg" class="small"></div>
+    </section>
+
+    <section class="card" id="wbTestCard" hidden>
+      <div class="card-head">
+        <div><h2>Test <span id="wbPhase" class="pill"></span></h2><div class="muted small" id="wbSub"></div></div>
+        <div class="btn-row">
+          <span id="wbCountdown" class="wb-countdown" hidden></span>
+          <button class="btn primary" id="wbStart" hidden>Start</button>
+          <button class="btn" id="wbNext" hidden title="Finish this protocol (clean it up) and go on with the next one">⏭ Next protocol</button>
+          <button class="btn danger" id="wbStop" hidden title="Stop now: stop elbencho, delete the dataset, restore read-ahead and unmount">■ Stop &amp; restore</button>
+        </div>
+      </div>
+      <div id="wbStepper" class="wb-stepper"></div>
+      <div id="wbError" class="err small" hidden></div>
+      <div id="wbPlan"></div>
+      <div id="wbChecks"></div>
+      <h3>Activity</h3>
+      <div id="wbLog" class="wb-log" role="log" aria-live="polite"></div>
+    </section>
+
+    <section class="card" id="wbLiveCard">
+      <div class="card-head">
+        <h2>Live</h2>
+        <div class="btn-row"><label class="small muted" for="wbConsoleSel">Console</label><select id="wbConsoleSel"></select></div>
+      </div>
+      <div class="muted small" id="wbChartNote">The live throughput chart (clients and cluster, with a marker for each round) comes with the tuning rounds.</div>
+      <div id="wbTerm" class="term wb-term"></div>
+      <div id="wbTermEmpty" class="empty" hidden>No console is open for the ticked clients.</div>
+    </section>
+  </main>
+
   <!-- ================= CHART ================= -->
   <main id="t6" class="tabpanel">
     <section class="card chart-card viz-root">
@@ -454,5 +516,6 @@
   <script src="/static/i18n.js"></script>
   <script src="/static/app.js"></script>
   <script src="/static/chart.js"></script>
+  <script src="/static/workbench.js"></script>
 </body>
 </html>
