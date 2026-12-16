@@ -291,8 +291,8 @@ clients over port 1617, so run this on a trusted network.
 ## Auto Performance Workbench
 
 Tab **🧪 Auto Performance Workbench**. Set what to reach, and the app runs the test and puts the clients back as they were.
-This is step 1 of 3: plan, environment check, preparation and restore. The tuning rounds with the live chart (step 2)
-and the results with the report (step 3) come next.
+Steps 1 and 2 of 3 are built: plan, environment check, preparation, the tuning rounds with the live chart, and
+restore. The results table with the report (step 3) comes next.
 
 **Settings** (saved per site in `results/.workbench-settings.json`)
 
@@ -330,12 +330,56 @@ again**, **■ Stop** while something runs, and **🎯 Use realistic targets** w
    land lower than reads; 75 % is a working assumption until measured.
 2. Starts `elbencho --service` on every client and writes the hostsfile on the coordinator.
 3. For each protocol: mounts the view (the mount command of ⚙ Configuration → Mount NFSv3 / NFSv4, at the
-   workbench's path), sets read-ahead, creates the dataset folder (`<path>/vast-bench-<protocol>`). Then it waits for
-   **⏭ Next protocol** (step 2 runs the tuning rounds here, within the time budget), and cleans the protocol up:
-   deletes the dataset, restores read-ahead, unmounts, removes the folder it created.
+   workbench's path), sets read-ahead, creates the dataset folder (`<path>/vast-bench-<protocol>`), then **tunes**
+   (below) within the protocol's time budget, and cleans the protocol up: deletes the dataset, restores read-ahead,
+   unmounts, removes the folder it created.
 4. Stops the services and removes the hostsfile.
 
-**■ Stop & restore** stops at any time and undoes everything. Each change is written to `results/.workbench-state.json`
+### Tuning rounds
+
+Every round is one elbencho run from the coordinator over the hostsfile (`--timelimit` = the round length), so every
+client generates load. Each round is saved like any performance run (group `workbench`: tab 🗒 Logs, the 📈 Chart and
+the performance report see it).
+
+1. **Dataset.** Large shared files (S3: objects) that any thread count on any client can read: 16 files or 8 per
+   client, about twice the clients' memory (at least 64 GB per client), capped by the quota and by what writes in about
+   a quarter of the budget. Written in full once, with no time limit; it also counts as the first write round.
+2. **Areas**, writes first: write throughput, write IOPS, read throughput, read IOPS. The budget left is shared
+   between the areas still to come.
+3. **Search** per area, keeping a change only when it is at least 3 % better:
+   threads per client (start: a quarter of the cores for throughput, half for IOPS, 8-64; doubled up to 2 × cores, at
+   most 512; halved once if doubling didn't help) → queue depth (`--iodepth` 2 … 64; not S3) → block size (throughput:
+   1m, 4m, 16m, 256k; S3 16m, 64m, 4m) → buffered reads (NFS read throughput: page cache and read-ahead instead of
+   `--direct`). Throughput rounds read and write sequentially; IOPS rounds use 4 KiB random I/O (`--rand`).
+4. **When the target is reached** the search goes on: the workbench keeps pushing until the time is up.
+5. **Remount proposal.** When the search is done, the target isn't reached and nothing is saturated (not the clients'
+   network, client CPU, QoS or the cluster), the workbench proposes to remount NFS with `nconnect=16`. You
+   **Approve and remount** or **Skip** (skipped after 3 minutes); the clock keeps running meanwhile. The dataset stays
+   on the view.
+6. **Steady state.** The best settings run again until the area's time is up.
+
+After each round, **Limited by** names what most likely held it back: the QoS limit (≥ 95 % of it), the clients'
+network (≥ 85 % of the slowest client's NIC per client), client CPU (≥ 85 %, from `/proc/stat` before and after),
+the cluster (≥ 90 % of its expected performance), or nothing saturated yet.
+
+**Cool-down** (Advanced settings, seconds; nothing runs, so the cluster can settle): between rounds (default 0),
+between the write and the read areas (30, e.g. for writes to destage), both within the protocol's budget, and between
+protocols (30, outside the budgets). **■ Stop** and **⏭ Next** end a cool-down early.
+
+**⏭ Next area** and **⏭ Next protocol** move on after the current round. S3 write IOPS (small-object PUTs) is not
+tuned yet.
+
+**Live** card: the clients' total throughput every second (elbencho `--livecsv` on the coordinator) and the cluster's
+(VMS analytics, 10 s samples) on one axis (GB/s, or IOPS for the IOPS areas), a marker where each round starts, each
+round's average as a dot (the best labelled), and the target as a dashed line. Hover for the figures at that time and
+the round's settings. **Rounds** lists every round: settings, result, % of target, client CPU, limited by, and the full
+elbencho command (📋 copies it); ★ marks the best per area. Without `--livecsv` the chart draws each round at its average.
+
+When the test has finished, **📊 Performance report** opens the same report dialog as tab ② Performance with this
+test's rounds ticked (PowerPoint / Word, expected figures, the cluster's own numbers). The last test's rounds are kept
+in `results/.workbench-last.json`, so the button is still there after an app restart.
+
+**■ Stop & restore** (in the Live card) stops at any time and undoes everything. Each change is written to `results/.workbench-state.json`
 before it is made, so if the app is restarted in the middle of a test, the tab shows what was left on which client and
 **↺ Restore clients** undoes it (open those clients' consoles first). Only what the workbench made is undone, and the
 dataset is deleted only while its mount point is mounted, never from a local folder.

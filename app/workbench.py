@@ -41,12 +41,19 @@ DATA_DIR = "vast-bench-{proto}"                                  # inside the pr
 MP_RE = re.compile(r"^/[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)+$")
 BUCKET_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{1,62}$")
 SYSTEM_DIRS = ("/bin", "/boot", "/dev", "/etc", "/lib", "/lib64", "/proc", "/root", "/run", "/sbin", "/sys", "/usr", "/var")
-TUNING_READY = False          # step 2 (the tuning rounds) is not built yet: each protocol pauses for the user instead
+TUNING_READY = True
+LIVE = "$HOME/.vast-test-bench/workbench-live.csv"          # elbencho --livecsv on the coordinator
+S3ENV = "$HOME/.vast-test-bench/workbench-s3.env"           # S3 keys for one round: read and deleted at once
+GiB = 1024 ** 3
+AREA_ORDER = ("write_tp", "write_iops", "read_tp", "read_iops")  # writes first: they lay down the read dataset
+IMPROVE = 1.03                # a change is kept when it is at least 3 % better
 
 DEFAULTS: dict[str, Any] = {
     "clients": [],                 # client names; the first is the coordinator
     "port": 1619,                  # elbencho service port (S3 presets use 1617)
     "round_seconds": 60,
+    # idle seconds: between rounds, between the write and the read areas, between protocols
+    "cooldown": {"round": 0, "rw": 30, "proto": 30},
     "protocols": {
         "nfs3": {"enabled": True, "path": "/mnt/vast-bench-nfs3", "read_ahead_kb": 16384, "budget_min": 15},
         "nfs4": {"enabled": False, "path": "/mnt/vast-bench-nfs4", "read_ahead_kb": 16384, "budget_min": 15},
@@ -65,6 +72,7 @@ def merged(raw: dict | None) -> dict:
     for k in ("clients", "port", "round_seconds"):
         if k in raw:
             out[k] = raw[k]
+    out["cooldown"].update({k: v for k, v in (raw.get("cooldown") or {}).items() if k in out["cooldown"]})
     for p in PROTOS:
         out["protocols"][p].update({k: v for k, v in ((raw.get("protocols") or {}).get(p) or {}).items()
                                     if k in out["protocols"][p]})
@@ -103,6 +111,10 @@ def validate(raw: dict) -> dict:
         errs.append("Tick at least one client")
     s["port"] = chk(lambda: _num(s["port"], "elbencho port", 1024, 65535, True)) or DEFAULTS["port"]
     s["round_seconds"] = chk(lambda: _num(s["round_seconds"], "Round length (s)", 15, 3600, True)) or DEFAULTS["round_seconds"]
+    for k, name in (("round", "Cool-down between rounds (s)"), ("rw", "Cool-down between write and read (s)"),
+                    ("proto", "Cool-down between protocols (s)")):
+        v = chk(lambda: _num(s["cooldown"][k], name, 0, 3600, True))
+        s["cooldown"][k] = v if v is not None else DEFAULTS["cooldown"][k]
     on = [p for p in PROTOS if s["protocols"][p].get("enabled")]
     if not on:
         errs.append("Tick at least one protocol")
@@ -172,7 +184,7 @@ def facts_script(port: int, mount_points: list[str], vip: str | None, s3_port: i
         "echo \"@@WB|cpu|$(awk -F: '/model name/{sub(/^ +/,\"\",$2); print $2; exit}' /proc/cpuinfo 2>/dev/null)\"",
         'echo "@@WB|kernel|$(uname -r)"',
         'if command -v elbencho >/dev/null 2>&1; then echo "@@WB|elbencho|$(elbencho --version 2>&1 | head -1)"; '
-        'H=$(elbencho --help-all 2>&1); for f in timelimit livecsv liveint hostsfile; do '
+        'H=$(elbencho --help-all 2>&1); for f in timelimit livecsv liveint hostsfile infloop; do '
         'echo "$H" | grep -q -- "--$f" && echo "@@WB|flag|$f"; done; else echo "@@WB|elbencho|"; fi',
         f'echo "@@WB|port|$( (ss -ltnH 2>/dev/null || netstat -ltn 2>/dev/null) | awk \'{{print $4}}\' | grep -c ":{int(port)}$")"',
         "V=$(dpkg-query -W -f='${Version}\\n' 'vastnfs*' 2>/dev/null | grep -v '^$' | head -1); "
@@ -219,6 +231,13 @@ def parse_facts(out: str) -> dict:
         else:
             f[k] = "|".join(rest).strip()
     return f
+
+
+def _float(v: Any) -> float | None:
+    try:
+        return float(str(v).strip())
+    except (TypeError, ValueError):
+        return None
 
 
 def _int(v: str) -> int | None:
@@ -284,9 +303,13 @@ class Deps:
     def __init__(self, *, sessions: Callable[[], list], sh: Callable[..., Awaitable[tuple[int, str]]],
                  ctx_for: Callable[[Any, int], dict], cfg: Callable[[], dict], outputs: Callable[[], dict],
                  vip_ips: Callable[[], list], vms: Callable[[], Any], cluster_info: Callable[[Any], Awaitable[dict]],
-                 expected: Callable[[], dict], results_dir: Callable[[], Path]):
+                 expected: Callable[[], dict], results_dir: Callable[[], Path],
+                 start_run: Callable[[dict, list], dict] | None = None,
+                 cluster_samples: Callable[[float, float], Awaitable[list]] | None = None,
+                 s3: Callable[[], dict] | None = None):
         self.sessions, self.sh, self.ctx_for, self.cfg, self.outputs = sessions, sh, ctx_for, cfg, outputs
         self.vip_ips, self.vms, self.cluster_info, self.expected, self.results_dir = vip_ips, vms, cluster_info, expected, results_dir
+        self.start_run, self.cluster_samples, self.s3 = start_run, cluster_samples, s3
 
 
 ACTIVE = ("checking", "preparing", "tuning", "restoring")
@@ -309,7 +332,19 @@ class Workbench:
         self.task: asyncio.Task | None = None
         self._next = asyncio.Event()
         self._stop = False
+        self._skip = ""                 # "area" | "protocol": move on after the current round
         self._busy: list = []
+        self.series: list[dict] = []    # live points {i, t, src: client|cluster, bw (GB/s), iops}
+        self.sseq = 0
+        self.rounds: list[dict] = []    # one per elbencho round (chart markers, the rounds table)
+        self.results: dict = {}         # proto -> area -> {target, best (round), reached, limit}
+        self.proposal: dict | None = None
+        self._decision = asyncio.Event()
+        self._opts: dict[str, str] = {}  # proto -> mount options after an approved remount
+        last = self._load("last")       # the last finished test: its rounds stay for the report after a restart
+        if last.get("rounds"):
+            self.rounds, self.results, self.plan = last["rounds"], last.get("results") or {}, last.get("plan")
+            self.phase = last.get("phase") or "done"
 
     # ---- persistence
 
@@ -353,7 +388,11 @@ class Workbench:
                 "ledger": [{k: v for k, v in e.items() if k != "id"} for e in self.ledger],
                 "leftover": bool(self.ledger) and not self.active, "tuning_ready": TUNING_READY,
                 "coordinator": (self.settings.get("clients") or [None])[0],
-                "realistic": self.cluster.get("realistic") or {}}
+                "realistic": self.cluster.get("realistic") or {},
+                "rounds": self.rounds, "results": self.results, "proposal": self.proposal, "skip": self._skip}
+
+    def series_since(self, since: int) -> dict:
+        return {"points": [x for x in self.series if x["i"] > since], "sseq": self.sseq}
 
     # ---- sessions
 
@@ -406,6 +445,8 @@ class Workbench:
         cfg, c = self.d.cfg(), self.settings["protocols"][proto]
         name = MOUNT_SECTION[proto]
         sec = {**(cfg.get(name) or {}), "mount_point": c["path"], "read_ahead_kb": c["read_ahead_kb"]}
+        if self._opts.get(proto):
+            sec["options"] = self._opts[proto]
         if s is None:   # plan with no console open: render for the coordinator's config entry
             coord = (self.settings.get("clients") or [""])[0]
             entry = next((c for c in cfg.get("clients") or [] if isinstance(c, dict) and c.get("name") == coord),
@@ -452,13 +493,25 @@ class Workbench:
                               "detail": "the original value is restored at the end"})
                 steps.append({"proto": p, "what": f"{PROTOS[p]}: create the dataset folder",
                               "detail": data_dir(c["path"], p)})
-            for a in pr["areas"]:
+            steps.append({"proto": p, "what": f"{PROTOS[p]}: write the dataset",
+                          "detail": "large shared " + ("objects" if p == "s3" else "files") + ": about twice the clients' "
+                                    "memory (at least 64 GB per client), written in full once; it also counts as the "
+                                    "first write round"})
+            ar_order = [x for x in AREA_ORDER if any(a["area"] == x for a in pr["areas"])]
+            for a in sorted(pr["areas"], key=lambda a: ar_order.index(a["area"])):
                 steps.append({"proto": p, "what": f"{PROTOS[p]}: tune {a['label'].lower()} to {a['target_text']}",
-                              "detail": f"about {a['minutes']:g} min, rounds of {s['round_seconds']} s"})
+                              "detail": f"about {a['minutes']:g} min, rounds of {s['round_seconds']} s: threads, then "
+                                        + ("queue depth, " if p != "s3" else "") + ("block size" if a["area"].endswith("_tp") else "")
+                                        + (", buffered reads" if a["area"] == "read_tp" and p != "s3" else "")
+                                        + "; then the best settings again until the time is up"})
             steps.append({"proto": p, "what": f"{PROTOS[p]}: clean up",
                           "detail": "delete the dataset" + ("" if p == "s3" else ", restore read-ahead, unmount")})
             out["protocols"].append(pr)
             out["total_min"] += c["budget_min"]
+        cd = s["cooldown"]
+        out["notes"].append(f"Cool-down: {cd['round']} s between rounds, {cd['rw']} s between write and read (both within "
+                            f"the protocol's budget), {cd['proto']} s between protocols.")
+        out["total_min"] = round(out["total_min"] + cd["proto"] * max(0, len(enabled(s)) - 1) / 60, 1)
         steps.append({"what": "Stop the elbencho services and remove the hostsfile", "detail": ""})
         steps.append({"what": "Results", "detail": "best result per protocol and area, against the target; report on request"})
         if missing:
@@ -688,6 +741,9 @@ class Workbench:
                       "an upper bound, real throughput is lower)")
         exp = self.d.expected() or {}
         qos = self.cluster.get("qos") or {}
+        self.cluster["estimate"] = {"client_gbs": client_gbs, "nics": len(known), "fe_gbs": fe or None,
+                                    "fe_text": f"{nodes} × {hw.get('fe_ports')} × {hw.get('fe_speed')} Gb" if fe else "",
+                                    "expected": {k: exp.get(k) for k in ("read_gbps", "write_gbps", "basis")}}
         real: dict[str, Any] = {}
         for a, qk, ek in (("read_tp", "max_reads_bw_mbps", "read_gbps"), ("write_tp", "max_writes_bw_mbps", "write_gbps")):
             if a not in areas(s):
@@ -790,13 +846,23 @@ class Workbench:
         if self.ledger:
             raise RuntimeError("The last test left changes on the clients - Restore them first")
         self._stop = False
+        self._skip = ""
         self.error = ""
+        self.series, self.sseq, self.rounds, self.results, self.proposal, self._opts = [], 0, [], {}, None, {}
         self.phase = "checking"
         self.task = asyncio.create_task(self._flow())
 
-    def next(self) -> None:
-        """Move on from the current protocol (step 1: the tuning pause)."""
+    def next(self, what: str = "protocol") -> None:
+        """Move on after the current round: to the next target area, or to the next protocol."""
+        self._skip = "protocol" if what == "protocol" else ("protocol" if self._skip == "protocol" else "area")
+        self.log(f"Moving on to the next {'protocol' if self._skip == 'protocol' else 'target area'} after this round", "info")
         self._next.set()
+
+    def decide(self, pid: str, approve: bool) -> None:
+        if not self.proposal or self.proposal.get("id") != pid:
+            raise RuntimeError("That proposal is no longer open")
+        self.proposal["decision"] = "approved" if approve else "skipped"
+        self._decision.set()
 
     async def stop(self) -> None:
         """Stop now and restore everything."""
@@ -807,6 +873,7 @@ class Workbench:
         self._stop = True
         self.log("Stop requested: stopping and restoring the clients", "warn")
         self._next.set()
+        self._decision.set()
         if self.task and self.phase in ("tuning", "preparing", "checking"):
             self.task.cancel()
 
@@ -835,15 +902,19 @@ class Workbench:
             self._claim(sessions)
             self.phase = "preparing"
             await self._prepare_common(sessions)
-            for p in enabled(s):
+            for i, p in enumerate(enabled(s)):
                 if self._stop:
                     break
+                if i:
+                    self._skip = ""
+                    await self._cool(s["cooldown"]["proto"], "between protocols")
                 self.phase = "preparing"
                 self.stage = {"name": "prepare", "proto": p}
                 self.log(f"{PROTOS[p]}: preparing", "step")
                 if p != "s3":
                     await self._prepare_nfs(p, sessions)
                 self.phase = "tuning"
+                self._skip = ""
                 await self._tune(p, sessions)
                 self.phase = "restoring"
                 self.stage = {"name": "restore", "proto": p}
@@ -872,6 +943,12 @@ class Workbench:
             self.stage = {} if self.phase != "check_failed" else self.stage
             self._release()
             self.task = None
+            if self.rounds:
+                try:
+                    self._file("last").write_text(json.dumps({"phase": self.phase, "plan": self.plan, "rounds": self.rounds,
+                                                              "results": self.results, "saved_at": time.time()}, indent=1))
+                except OSError:
+                    pass
 
     # ---- preparation (each change goes into the ledger first)
 
@@ -942,19 +1019,453 @@ class Workbench:
         self._add(kind="dataset", proto=p, client=coord.client["name"], host=coord.client["host"], path=mp)
         await self._must(coord, mkdata_cmd(mp, p), "creating the dataset folder", sudo=True)
 
-    async def _tune(self, p: str, sessions: list) -> None:
-        budget = self.settings["protocols"][p]["budget_min"] * 60
-        self.stage = {"name": "tune", "proto": p, "ends_at": time.time() + budget}
-        if not TUNING_READY:
-            self.log(f"{PROTOS[p]}: ready. The tuning rounds come with the next update - "
-                     + ("check the mounts in the consoles, then " if p != "s3" else "")
-                     + "click Next protocol (or Stop & restore)", "warn")
-            self._next.clear()
-            try:
-                await asyncio.wait_for(self._next.wait(), timeout=budget)
-            except asyncio.TimeoutError:
-                self.log(f"{PROTOS[p]}: time budget used", "info")
+    # ---- tuning (step 2)
+
+    def _left(self, end: float) -> float:
+        return end - time.time()
+
+    async def _cool(self, secs: float, why: str) -> None:
+        """Idle time: nothing runs, so the cluster can settle (write buffer, caches). Stop / Next end it early."""
+        secs = int(secs)
+        if secs <= 0 or self._stop:
             return
+        self.log(f"Cool-down {secs} s ({why})", "info")
+        prev = dict(self.stage)
+        self.stage = {**prev, "cool_until": time.time() + secs}
+        try:
+            end = time.time() + secs
+            while time.time() < end and not self._stop and not self._skip:
+                await asyncio.sleep(min(1, end - time.time()))
+        finally:
+            self.stage = {k: v for k, v in self.stage.items() if k != "cool_until"}
+
+    def _dataset(self, p: str, n_clients: int) -> dict:
+        """Large shared files (objects for S3): any thread count on any client can read them."""
+        want = int(self.cluster.get("dataset_bytes") or 64 * 10**9 * max(1, n_clients))
+        free = self.cluster.get("quota_free")
+        if free:
+            want = min(want, int(free * 0.8 / max(1, len(enabled(self.settings)))))
+        # write it in about a quarter of the protocol's budget at the realistic write speed (5 GB/s when unknown)
+        wr = ((self.cluster.get("realistic") or {}).get("write_tp") or {}).get("value") or 5
+        want = min(want, int(wr * 1e9 * self.settings["protocols"][p]["budget_min"] * 60 * 0.25))
+        files = max(16, 8 * n_clients)
+        size_g = max(1, want // files // GiB)
+        return {"files": files, "size_g": size_g, "bytes": files * size_g * GiB}
+
+    def _start_cfg(self, p: str, area: str) -> dict:
+        cores = min([f.get("nproc") or 16 for f in self.facts.values()] or [16])
+        if area.endswith("iops"):
+            return {"threads": max(16, min(64, cores // 2)), "iodepth": 1 if p == "s3" else 8, "block": "4k",
+                    "rand": True, "direct": p != "s3"}
+        return {"threads": max(8, min(64, cores // 4)) if p != "s3" else 64, "iodepth": 1,
+                "block": "16m" if p == "s3" else "1m", "rand": False, "direct": p != "s3"}
+
+    def _max_threads(self) -> int:
+        cores = min([f.get("nproc") or 16 for f in self.facts.values()] or [16])
+        return max(16, min(512, cores * 2))
+
+    def _cmd(self, p: str, area: str, cfg: dict, ds: dict, timelimit: int | None, s3: dict | None) -> tuple[str, str]:
+        """(command, what the console shows). Runs on the coordinator; the services do the I/O."""
+        s = self.settings
+        write = area.startswith("write") or area == "dataset"
+        flags = set.intersection(*[set(f.get("flags") or []) for f in self.facts.values()]) if self.facts else set()
+        parts = ["elbencho", f'--hostsfile "{HOSTS}"', f"--port {s['port']}", "--nolive"]
+        if "livecsv" in flags:
+            parts += [f'--livecsv "{LIVE}"', "--liveint 1000"]
+        parts += ["-w" if write else "-r", f"-t {cfg['threads']}", f"-b {cfg['block']}", f"-s {ds['size_g']}g"]
+        if cfg.get("iodepth", 1) > 1:
+            parts.append(f"--iodepth {cfg['iodepth']}")
+        if cfg.get("direct") and p != "s3":
+            parts.append("--direct")
+        if cfg.get("rand"):
+            parts.append("--rand")
+        if timelimit:
+            parts.append(f"--timelimit {int(timelimit)}")
+            if "infloop" in flags:
+                parts.append("--infloop")        # restart from the beginning until the time is up
+        if p == "s3":
+            parts.append(f"--s3endpoints {shlex.quote(s3['endpoint'])}")
+            target = f"{s3['bucket']}/{DATA_DIR.format(proto=p)}/f[1-{ds['files']}]"
+            cmd = " ".join(parts + [shlex.quote(target)])
+            return f'. "{S3ENV}" && rm -f "{S3ENV}" && {cmd}', cmd + "   (S3 keys from the onboarded S3 user, via the environment)"
+        d = data_dir(s["protocols"][p]["path"], p)
+        files = " ".join(shlex.quote(f"{d}/f{i}") for i in range(1, ds["files"] + 1))
+        return " ".join(parts + [files]), " ".join(parts + [f"{shlex.quote(d)}/f{{1..{ds['files']}}}"])
+
+    async def _cpu(self, sessions: list) -> dict:
+        """name -> (busy, total) jiffies from /proc/stat."""
+        async def one(x):
+            rc, out = await self.d.sh(x, "head -1 /proc/stat", timeout=15)
+            v = [int(n) for n in out.split()[1:] if n.isdigit()] if rc == 0 else []
+            return x.client["name"], ((sum(v) - v[3] - (v[4] if len(v) > 4 else 0)), sum(v)) if len(v) >= 4 else None
+        return dict(await asyncio.gather(*(one(x) for x in sessions)))
+
+    async def _live_poll(self, coord, state: dict, t0: float, unit_bw: bool) -> None:
+        """New lines of elbencho's --livecsv: the clients' total throughput / IOPS while the round runs."""
+        rc, out = await self.d.sh(coord, f'tail -n +{state["n"] + 1} "{LIVE}" 2>/dev/null', timeout=15)
+        if rc != 0 or not out.strip():
+            return
+        lines = out.splitlines()
+        state["n"] += len(lines)
+        for line in lines:
+            cols = [c.strip() for c in line.split(",")]
+            if not state.get("hdr") or cols == state["hdr"]:
+                if any("MiB/s" in c for c in cols):
+                    state["hdr"] = cols
+                continue
+            row = dict(zip(state["hdr"], cols))
+            rank = next((v for k, v in row.items() if k.lower() in ("rank", "service")), "")
+            if rank and rank.lower() not in ("total", "all", "*"):
+                continue
+            mib = next((_float(v) for k, v in row.items() if "MiB/s" in k), None)
+            iops = next((_float(v) for k, v in row.items() if k.strip().upper() == "IOPS"), None)
+            ms = next((_float(v) for k, v in row.items() if "runtime" in k.lower() or "elapsed" in k.lower()), None)
+            if mib is None and iops is None:
+                continue
+            self._point("client", (t0 + ms / 1000) if ms is not None else time.time(),
+                        (mib or 0) * 1048576 / 1e9, iops or 0)
+
+    def _point(self, src: str, t: float, bw: float, iops: float) -> None:
+        self.sseq += 1
+        self.series.append({"i": self.sseq, "t": round(t, 2), "src": src, "bw": round(bw, 3), "iops": round(iops)})
+        if len(self.series) > 20000:
+            del self.series[:2000]
+
+    async def _cluster_loop(self) -> None:
+        """VMS analytics (10 s samples) for the whole tuning phase."""
+        if not self.d.cluster_samples:
+            return
+        seen: set = set()
+        while True:
+            try:
+                now = time.time()
+                for smp in await self.d.cluster_samples(now - 60, now):
+                    if smp["t"] in seen:
+                        continue
+                    seen.add(smp["t"])
+                    bw = (smp.get("rd_bw") or 0) + (smp.get("wr_bw") or 0)
+                    iops = (smp.get("rd_iops") or 0) + (smp.get("wr_iops") or 0)
+                    self._point("cluster", smp["ts"], bw / 1e9, iops)
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:  # noqa: BLE001
+                if not getattr(self, "_cl_warned", False):
+                    self._cl_warned = True
+                    self.log(f"Cluster live figures not available: {type(e).__name__}: {e}", "warn")
+            await asyncio.sleep(10)
+
+    async def _round(self, p: str, area: str, cfg: dict, sessions: list, ds: dict, timelimit: int | None,
+                     label: str, s3: dict | None) -> dict | None:
+        """One elbencho run from the coordinator, saved as a performance run. Returns the round, or None if it failed."""
+        coord = sessions[0]
+        cmd, display = self._cmd(p, area, cfg, ds, timelimit, s3)
+        n = len(self.rounds) + 1
+        rd: dict[str, Any] = {"n": n, "proto": p, "area": area, "label": label, "cfg": dict(cfg), "command": display,
+                              "start": time.time(), "end": None, "value": None, "gbs": None, "iops": None,
+                              "status": "running", "limit": "", "run_id": None,
+                              "target": (self.settings["targets"].get(area) or {}).get("value")}
+        self.rounds.append(rd)
+        self.stage = {**self.stage, "area": area, "round": n}
+        await self.d.sh(coord, f'rm -f "{LIVE}"', timeout=15)
+        if p == "s3":
+            await self.d.sh(coord, write_file_cmd(S3ENV),
+                            input=f"export AWS_ACCESS_KEY_ID={shlex.quote(s3['access'])}\n"
+                                  f"export AWS_SECRET_ACCESS_KEY={shlex.quote(s3['secret'])}\n", timeout=15)
+        cpu0 = await self._cpu(sessions)
+
+        async def post(run: dict) -> None:
+            run["workbench"] = {"proto": p, "area": area, "round": n, "label": label, "cfg": dict(cfg),
+                                "target": rd["target"], "clients": [x.client["name"] for x in sessions]}
+            for row in run.get("summary") or []:
+                row["clients"] = [x.client["name"] for x in sessions]    # elbencho already added the services up
+
+        group = {"id": "workbench", "label": f"Workbench {PROTOS[p]} {label}", "results": True, "proto": p,
+                 "sudo": False, "delay_between_commands_seconds": 0,
+                 "command_timeout_seconds": (int(timelimit) + 600) if timelimit else 6 * 3600, "post": post,
+                 "per_session": {coord.id: [{"run": cmd, "display": display}]}}
+        coord.busy = False                      # the run claims it
+        try:
+            run = self.d.start_run(group, [coord.id])
+        except Exception as e:  # noqa: BLE001
+            coord.busy = True
+            rd.update(status="failed", end=time.time(), limit=f"could not start: {e}")
+            raise RuntimeError(f"Round {n} could not start: {e}")
+        rd["run_id"] = run["run_id"]
+        self.log(f"Round {n} · {PROTOS[p]} {label}: {display}", "step")
+        live = {"n": 0}
+        try:
+            while run["status"] == "running":
+                await asyncio.sleep(2)
+                try:
+                    await self._live_poll(coord, live, rd["start"], True)
+                except Exception:  # noqa: BLE001
+                    pass
+        except asyncio.CancelledError:
+            # Stop: end elbencho now (Ctrl-C to the run; quitting the services in the restore ends their work too)
+            try:
+                if coord.active_proc:
+                    coord.active_proc.stdin.write("\x03")
+                await self.d.sh(coord, "pkill -INT -f 'workbench.hosts' 2>/dev/null; true", timeout=15)
+                for _ in range(15):
+                    if run["status"] != "running":
+                        break
+                    await asyncio.sleep(1)
+            finally:
+                rd.update(status="stopped", end=time.time())
+                coord.busy = True
+            raise
+        coord.busy = True
+        if coord not in self._busy:
+            self._busy.append(coord)
+        rd["end"] = time.time()
+        cpu1 = await self._cpu(sessions)
+        rd["cpu"] = {k: round(100 * (cpu1[k][0] - cpu0[k][0]) / max(1, cpu1[k][1] - cpu0[k][1]))
+                     for k in cpu1 if cpu0.get(k) and cpu1.get(k)}
+        op = "WRITE" if (area.startswith("write") or area == "dataset") else "READ"
+        row = next((r for r in run.get("summary") or [] if r["operation"] == op), None)
+        if run["status"] != "done" or not row:
+            err = run.get("error") or next((c.get("error") for c in run.get("clients") or [] if c.get("error")), "") \
+                or "elbencho printed no result"
+            rd.update(status="failed", limit=str(err)[:300])
+            self.log(f"Round {n} failed: {err}", "err")
+            return None
+        tot = {**row.get("totals_first_done", {}), **{k: v for k, v in row.get("totals_last_done", {}).items() if v}}
+        mib, iops = tot.get("Throughput MiB/s") or 0, tot.get("IOPS") or 0
+        rd.update(status="done", gbs=round(mib * 1048576 / 1e9, 3), iops=round(iops))
+        rd["value"] = rd["iops"] if area.endswith("iops") else rd["gbs"]
+        rd["limit"] = self._diagnose(p, area, rd, len(sessions))
+        if not live["n"]:          # no live CSV: draw the round as a plateau at its average
+            for tt in (rd["start"], rd["end"]):
+                self._point("client", tt, rd["gbs"], rd["iops"])
+        shown = fmt_target(area, rd["value"]) if area in AREAS else f"{rd['gbs']:g} GB/s"
+        self.log(f"Round {n}: {shown}"
+                 + (f" · CPU {max(rd['cpu'].values())} %" if rd.get("cpu") else "") + f" · {rd['limit']}", "ok")
+        return rd
+
+    def _diagnose(self, p: str, area: str, rd: dict, n: int) -> str:
+        """What most likely limits this round."""
+        qos = self.cluster.get("qos") or {}
+        cpu = max((rd.get("cpu") or {}).values() or [0])
+        if area.endswith("iops"):
+            qk = "max_reads_iops" if area.startswith("read") else "max_writes_iops"
+            if qos.get(qk) and rd["iops"] >= 0.95 * qos[qk]:
+                return "QoS limit"
+            if cpu >= 85:
+                return f"client CPU ({cpu} %)"
+            return "nothing saturated yet (client CPU, network, QoS, cluster) - more parallelism may help"
+        qk = "max_reads_bw_mbps" if area.startswith("read") else "max_writes_bw_mbps"
+        if qos.get(qk) and rd["gbs"] >= 0.95 * qos[qk] / 1000:
+            return "QoS limit"
+        speeds = [(f.get("route") or {}).get("speed") for f in self.facts.values()]
+        nic = min([x for x in speeds if x] or [0]) / 8000        # GB/s of the slowest client NIC
+        if nic and rd["gbs"] / max(1, n) >= 0.85 * nic:
+            return f"clients' network ({rd['gbs'] / max(1, n):.1f} of {nic:g} GB/s per client)"
+        if cpu >= 85:
+            return f"client CPU ({cpu} %)"
+        exp = self.d.expected() or {}
+        e = exp.get("read_gbps" if area.startswith("read") else "write_gbps")
+        if e and 0.9 * float(e) <= rd["gbs"] <= 1.1 * float(e):
+            return f"cluster (at {rd['gbs'] / float(e) * 100:.0f} % of its expected {float(e):g} GB/s)"
+        if e and rd["gbs"] > 1.1 * float(e):
+            return (f"nothing saturated yet - already {rd['gbs'] / float(e) * 100:.0f} % of the expected "
+                    f"{float(e):g} GB/s (the Performance report's expected figure is too low)")
+        return "nothing saturated yet (client CPU, network, QoS, cluster) - more parallelism may help"
+
+    async def _tune(self, p: str, sessions: list) -> None:
+        s = self.settings
+        budget = s["protocols"][p]["budget_min"] * 60
+        end = time.time() + budget
+        self.stage = {"name": "tune", "proto": p, "ends_at": end}
+        todo = [a for a in AREA_ORDER if a in areas(s)]
+        if p == "s3" and "write_iops" in todo:
+            todo.remove("write_iops")
+            self.log("S3: write IOPS is not tuned (small-object PUTs need their own dataset) - skipped", "warn")
+        s3 = None
+        if p == "s3":
+            s3 = self.d.s3() if self.d.s3 else None
+            if not s3 or not s3.get("access") or not s3.get("secret") or not s3.get("bucket"):
+                raise RuntimeError("S3: no keys or bucket - run onboarding (it creates the S3 user, keys and bucket)")
+            for x in sessions[:1]:
+                x.extra_secrets.add(s3["secret"])
+        ds = self._dataset(p, len(sessions))
+        self.results.setdefault(p, {})
+        cl = asyncio.create_task(self._cluster_loop())
+        try:
+            # the read dataset: written once, in full (no time limit), before any read
+            self.log(f"{PROTOS[p]}: writing the dataset - {ds['files']} {'objects' if p == 's3' else 'files'} of "
+                     f"{ds['size_g']} GiB ({fmt_bytes(ds['bytes'])})", "step")
+            coord = sessions[0]
+            if p == "s3":       # NFS: the dataset folder's ledger entry (made when preparing) deletes the files
+                self._add(kind="s3data", proto=p, client=coord.client["name"], host=coord.client["host"],
+                          files=ds["files"], size_g=ds["size_g"], bucket=s3["bucket"])
+            wcfg = self._start_cfg(p, "write_tp")
+            first = await self._round(p, "dataset", wcfg, sessions, ds, None, "dataset (write)", s3)
+            if first is None:
+                raise RuntimeError(f"{PROTOS[p]}: writing the dataset failed - see the coordinator's console")
+            if "write_tp" in todo:
+                first["area"] = "write_tp"
+                first["value"] = first["gbs"]
+                self._result(p, "write_tp", first)
+            for k, a in enumerate(todo):
+                if self._stop or self._skip == "protocol":
+                    break
+                self._skip = "" if self._skip == "area" else self._skip
+                last = self.rounds[-1]["area"] if self.rounds and self.rounds[-1].get("proto") == p else ""
+                if last:
+                    switch = (last.startswith("write") or last == "dataset") and a.startswith("read")
+                    await self._cool(s["cooldown"]["rw" if switch else "round"],
+                                     "between write and read" if switch else "between rounds" if last == a else "between areas")
+                share = self._left(end) / max(1, len(todo) - k)
+                await self._tune_area(p, a, sessions, ds, time.time() + share, s3,
+                                      seed=first if a == "write_tp" else None)
+        finally:
+            cl.cancel()
+            if s3:
+                for x in sessions[:1]:
+                    x.extra_secrets.discard(s3["secret"])
+        self.log(f"{PROTOS[p]}: tuning finished", "ok")
+
+    def _result(self, p: str, a: str, rd: dict) -> None:
+        r = self.results.setdefault(p, {}).setdefault(a, {"target": self.settings["targets"][a]["value"], "best": None,
+                                                          "reached": False, "limit": "", "rounds": 0})
+        r["rounds"] += 1
+        if rd.get("value") is not None and (r["best"] is None or rd["value"] > r["best"]["value"]):
+            r["best"] = {k: rd[k] for k in ("n", "value", "gbs", "iops", "cfg", "command", "limit", "run_id")}
+        r["limit"] = (r["best"] or {}).get("limit") or r["limit"]
+        if r["target"] and r["best"] and r["best"]["value"] >= float(r["target"]) and not r["reached"]:
+            r["reached"] = True
+            self.log(f"🎯 {PROTOS[p]} {AREAS[a][0]}: target {fmt_target(a, r['target'])} reached "
+                     f"({fmt_target(a, r['best']['value'])}) - pushing further until the time is up", "ok")
+
+    async def _tune_area(self, p: str, a: str, sessions: list, ds: dict, end: float, s3: dict | None,
+                         seed: dict | None = None) -> None:
+        """Hill-climb: threads, then queue depth, then block size (and buffered reads for NFS), each change kept
+        when it is at least 3 % better; when nothing more helps, repeat the best for a steady-state figure."""
+        rs = int(self.settings["round_seconds"])
+        label = AREAS[a][0].lower()
+        self.log(f"{PROTOS[p]} {AREAS[a][0]}: tuning until {time.strftime('%H:%M', time.localtime(end))}"
+                 + (f", target {fmt_target(a, self.settings['targets'][a]['value'])}" if self.settings['targets'][a]['value'] else ""), "step")
+        best: dict | None = seed
+        best_cfg = dict(seed["cfg"]) if seed else self._start_cfg(p, a)
+
+        def can() -> bool:
+            return not self._stop and not self._skip and self._left(end) >= rs * 0.6 + 15
+
+        async def trial(cfg: dict) -> dict | None:
+            if not can():
+                return None
+            if self.rounds and self.rounds[-1].get("proto") == p and self.rounds[-1].get("status") == "done" \
+                    and self.rounds[-1].get("area") == a:
+                await self._cool(self.settings["cooldown"]["round"], "between rounds")
+                if not can():
+                    return None
+            tl = int(max(10, min(rs, self._left(end) - 15)))
+            rd = await self._round(p, a, cfg, sessions, ds, tl, f"{label} · t={cfg['threads']} qd={cfg['iodepth']} "
+                                   f"b={cfg['block']}{'' if cfg.get('direct') or p == 's3' else ' buffered'}", s3)
+            if rd:
+                self._result(p, a, rd)
+            return rd
+
+        def better(rd: dict | None) -> bool:
+            return bool(rd and rd.get("value") is not None and (best is None or rd["value"] >= best["value"] * IMPROVE))
+
+        if best is None:
+            best = await trial(best_cfg)
+            if best is None:
+                return
+        # 1. threads: up while it helps; down once if the first step up did not help
+        start_threads = best_cfg["threads"]
+        while can() and best_cfg["threads"] * 2 <= self._max_threads():
+            c = {**best_cfg, "threads": best_cfg["threads"] * 2}
+            rd = await trial(c)
+            if not better(rd):
+                break
+            best, best_cfg = rd, c
+        if can() and best_cfg["threads"] == start_threads and start_threads > 8:
+            c = {**best_cfg, "threads": start_threads // 2}
+            rd = await trial(c)
+            if better(rd):
+                best, best_cfg = rd, c
+        # 2. queue depth (async I/O; not for S3)
+        if p != "s3":
+            while can() and best_cfg["iodepth"] * 2 <= 64:
+                c = {**best_cfg, "iodepth": best_cfg["iodepth"] * 2}
+                rd = await trial(c)
+                if not better(rd):
+                    break
+                best, best_cfg = rd, c
+        # 3. block size (throughput only)
+        if a.endswith("_tp"):
+            for b in (["64m", "4m"] if p == "s3" else ["4m", "16m", "256k"]):
+                if not can() or b == best_cfg["block"]:
+                    continue
+                c = {**best_cfg, "block": b}
+                rd = await trial(c)
+                if better(rd):
+                    best, best_cfg = rd, c
+        # 4. buffered reads (page cache + read-ahead) for NFS read throughput
+        if p != "s3" and a == "read_tp" and can():
+            c = {**best_cfg, "direct": False}
+            rd = await trial(c)
+            if better(rd):
+                best, best_cfg = rd, c
+        # 5. below target with room on the clients: propose a remount with more connections
+        tgt = self.settings["targets"][a]["value"]
+        if p != "s3" and can() and best and tgt and best["value"] < float(tgt) and not best["limit"].startswith(("QoS", "cluster", "client CPU", "clients' network")):
+            if await self._propose_remount(p, a, sessions, best):
+                rd = await trial(best_cfg)
+                if better(rd):
+                    best = rd
+        # 6. steady state: the best settings again until the time is up
+        while can():
+            rd = await trial(best_cfg)
+            if better(rd):
+                best = rd
+        r = self.results.get(p, {}).get(a)
+        if r and r.get("best"):
+            self.log(f"{PROTOS[p]} {AREAS[a][0]}: best {fmt_target(a, r['best']['value'])} (round {r['best']['n']}: "
+                     f"t={r['best']['cfg']['threads']} qd={r['best']['cfg']['iodepth']} b={r['best']['cfg']['block']}) · "
+                     f"limit: {r['best']['limit']}", "ok")
+
+    async def _propose_remount(self, p: str, a: str, sessions: list, best: dict) -> bool:
+        """Ask the user (they approve in the page) to remount with nconnect=16; the clock keeps running meanwhile."""
+        raw = str((self.d.cfg().get(MOUNT_SECTION[p]) or {}).get("options", ""))
+        cur = self._opts.get(p) or raw
+        m = re.search(r"nconnect=(\d+)", cur)
+        n = int(m.group(1)) if m else 1
+        if n >= 16:
+            return False
+        new = re.sub(r"nconnect=\d+", "nconnect=16", cur) if m else (cur + ("," if cur else "") + "nconnect=16")
+        pid = f"{time.time():.0f}"
+        self.proposal = {"id": pid, "proto": p, "title": f"Remount {PROTOS[p]} with nconnect=16?",
+                         "detail": f"The best {AREAS[a][0].lower()} so far is {fmt_target(a, best['value'])}, below the target, and the "
+                                   f"clients are not saturated ({best['limit']}). More TCP connections per mount "
+                                   f"(nconnect {n} → 16) usually lifts the per-client limit. The workbench unmounts "
+                                   f"{self.settings['protocols'][p]['path']} on every client and mounts it again "
+                                   "(the dataset stays on the view). Skipped automatically after 3 minutes.",
+                         "from": cur, "to": new, "decision": None, "expires_at": time.time() + 180}
+        self.log(f"Proposal: {self.proposal['title']} - waiting for your answer", "warn")
+        self._decision.clear()
+        try:
+            await asyncio.wait_for(self._decision.wait(), timeout=180)
+        except asyncio.TimeoutError:
+            self.proposal["decision"] = "skipped"
+        ok = self.proposal.get("decision") == "approved" and not self._stop
+        self.log(f"Remount {'approved' if ok else 'skipped'}", "info")
+        self.proposal = None
+        if not ok:
+            return False
+        self._opts[p] = new
+        c, mp = self.settings["protocols"][p], self.settings["protocols"][p]["path"]
+
+        async def one(i: int, x):
+            await self._must(x, unmount_cmd(mp), f"unmounting {mp}", sudo=True, timeout=120)
+            await self._must(x, str(self._mount(p, x, i)["command"]), "mounting again", sudo=True, timeout=120)
+            await self._must(x, f"findmnt -n -o SOURCE,FSTYPE,OPTIONS -M {shlex.quote(mp)}", "checking the mount")
+            await self._must(x, read_ahead_set(mp, c["read_ahead_kb"]), "setting read-ahead", sudo=True)
+        await asyncio.gather(*(one(i, x) for i, x in enumerate(sessions)))
+        self.log(f"{PROTOS[p]}: remounted with nconnect=16 on {len(sessions)} client(s)", "ok")
+        return True
 
     # ---- restore
 
@@ -1017,6 +1528,18 @@ class Workbench:
             rc, out = await self._run(x, rmdata_cmd(mp, e["proto"]), sudo=True, timeout=3600)
             if rc != 0:
                 self.log(f"{e['client']}: dataset not deleted: {(out.strip().splitlines() or [''])[-1]}", "err")
+            return rc == 0
+        if k == "s3data":
+            s3 = self.d.s3() if self.d.s3 else None
+            if not s3 or not s3.get("secret"):
+                self.log(f"{e['client']}: S3 objects not deleted: no S3 keys", "err")
+                return False
+            await self.d.sh(x, write_file_cmd(S3ENV), input=f"export AWS_ACCESS_KEY_ID={shlex.quote(s3['access'])}\n"
+                                                           f"export AWS_SECRET_ACCESS_KEY={shlex.quote(s3['secret'])}\n")
+            target = shlex.quote(f"{e['bucket']}/{DATA_DIR.format(proto='s3')}/f[1-{int(e['files'])}]")
+            cmd = f"elbencho -F --s3endpoints {shlex.quote(s3['endpoint'])} -t 16 -s {int(e['size_g'])}g {target}"
+            rc, out = await self._run(x, f'. "{S3ENV}" && rm -f "{S3ENV}" && {cmd}', display=f"delete the S3 dataset: {cmd}",
+                                      timeout=3600)
             return rc == 0
         if k == "read_ahead":
             q = shlex.quote(mp)

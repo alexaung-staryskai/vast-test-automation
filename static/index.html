@@ -274,27 +274,42 @@
     <section class="card collapsible" id="wbSettingsCard">
       <div class="card-head">
         <h2><button type="button" class="collapse-toggle" aria-expanded="true" aria-controls="wbSettingsCard" title="Hide / show this section"><span class="chev" aria-hidden="true">▾</span> Auto performance test</button></h2>
-        <div class="btn-row"><button class="btn primary" id="wbBegin" title="Show the test plan and check the clients, the network and the VMS; nothing is changed yet">🔍 Check environment</button></div>
       </div>
-      <p class="muted small">Set targets and a time budget for each protocol. The workbench mounts the view, runs elbencho on every ticked client together
-        (one client coordinates with --hostsfile), tunes the commands round by round towards the target, and restores the clients at the end.</p>
-      <div class="wb-grid">
-        <div>
-          <h3>Clients</h3>
+      <p class="muted small wb-intro">Set targets and a time budget for each protocol. The workbench mounts the view, runs elbencho on every ticked client
+        together, tunes the commands round by round towards the targets, and puts the clients back as they were at the end.</p>
+      <div class="wb-form">
+        <section class="wb-panel" aria-labelledby="wbH1">
+          <div class="wb-ph"><span class="wb-num">1</span><div><h3 id="wbH1">Clients</h3>
+            <div class="muted small">Open their consoles in <a href="#" data-goto="t2">② Clients · Mount · Performance</a> first. The coordinator sends the commands and also generates load.</div></div></div>
           <div id="wbClients" class="wb-clients"></div>
-          <div class="muted small">Open their consoles in <a href="#" data-goto="t2">② Clients · Mount · Performance</a> first. The coordinator also generates load.</div>
-        </div>
-        <div>
-          <h3>Protocols</h3>
-          <div class="table-wrap"><table class="wb-table" id="wbProtos"></table></div>
-          <h3>Targets</h3>
-          <div class="table-wrap"><table class="wb-table" id="wbTargets"></table></div>
-          <h3>Advanced</h3>
-          <div class="wb-adv">
-            <label class="f-field">Round length (s)<input type="number" id="wbRound" min="15" max="3600" step="1"></label>
-            <label class="f-field">elbencho service port<input type="number" id="wbPort" min="1024" max="65535" step="1"></label>
+        </section>
+        <section class="wb-panel" aria-labelledby="wbH2">
+          <div class="wb-ph"><span class="wb-num">2</span><div><h3 id="wbH2">Protocols</h3>
+            <div class="muted small">Each protocol is mounted at its own path on every client and gets its own time budget.</div></div></div>
+          <div class="table-wrap"><table class="wb-table wb-ptable" id="wbProtos"></table></div>
+        </section>
+        <section class="wb-panel" aria-labelledby="wbH3">
+          <div class="wb-ph"><span class="wb-num">3</span><div><h3 id="wbH3">Targets</h3>
+            <div class="muted small">Tick what to tune. A protocol's budget is shared between the ticked areas.</div></div></div>
+          <div id="wbTargets" class="wb-tiles"></div>
+        </section>
+        <section class="wb-panel" aria-labelledby="wbH4">
+          <div class="wb-ph"><span class="wb-num">4</span><div><h3 id="wbH4">Timing</h3>
+            <div class="muted small">During a cool-down nothing runs, so the cluster can settle.</div></div></div>
+          <div class="wb-fields">
+            <label class="wb-f" title="How long each elbencho round runs (--timelimit)">Round length<span class="wb-in"><input type="number" id="wbRound" min="15" max="3600" step="1"><span class="wb-sfx">s</span></span></label>
+            <label class="wb-f" title="Idle time before each round (after the first of an area)">Cool-down between rounds<span class="wb-in"><input type="number" id="wbCoolRound" min="0" max="3600" step="1"><span class="wb-sfx">s</span></span></label>
+            <label class="wb-f" title="Idle time between the write areas and the read areas of a protocol (e.g. for the cluster to destage writes)">Cool-down write → read<span class="wb-in"><input type="number" id="wbCoolRw" min="0" max="3600" step="1"><span class="wb-sfx">s</span></span></label>
+            <label class="wb-f" title="Idle time between one protocol's cleanup and the next protocol (not part of a protocol's budget)">Cool-down between protocols<span class="wb-in"><input type="number" id="wbCoolProto" min="0" max="3600" step="1"><span class="wb-sfx">s</span></span></label>
           </div>
-        </div>
+          <details class="wb-more"><summary class="small muted">Advanced</summary>
+            <div class="wb-fields"><label class="wb-f" title="The elbencho --service port the workbench uses on every client (the S3 presets use 1617)">elbencho service port<span class="wb-in"><input type="number" id="wbPort" min="1024" max="65535" step="1"></span></label></div>
+          </details>
+        </section>
+      </div>
+      <div class="wb-foot">
+        <div class="small wb-summary" id="wbSummary"></div>
+        <button class="btn primary" id="wbBegin" title="Show the test plan and check the clients, the network and the VMS; nothing is changed yet">🔍 Check environment</button>
       </div>
       <div id="wbSettingsMsg" class="small"></div>
     </section>
@@ -305,11 +320,13 @@
         <div class="btn-row">
           <span id="wbCountdown" class="wb-countdown" hidden></span>
           <button class="btn primary" id="wbStart" hidden>Start</button>
-          <button class="btn" id="wbNext" hidden title="Finish this protocol (clean it up) and go on with the next one">⏭ Next protocol</button>
-          <button class="btn danger" id="wbStop" hidden title="Stop now: stop elbencho, delete the dataset, restore read-ahead and unmount">■ Stop &amp; restore</button>
+          <button class="btn" id="wbNext" hidden title="After this round, go on with the next target area of this protocol">⏭ Next area</button>
+          <button class="btn" id="wbNextProto" hidden title="After this round, clean this protocol up and go on with the next one">⏭ Next protocol</button>
+          <button class="btn primary" id="wbReport" hidden title="PowerPoint / Word report of this test's rounds - the same report as in tab ② Performance">📊 Performance report</button>
         </div>
       </div>
       <div id="wbStepper" class="wb-stepper"></div>
+      <div id="wbProposal" class="wb-proposal" hidden></div>
       <div id="wbError" class="err small" hidden></div>
       <div id="wbPlan"></div>
       <div id="wbChecks"></div>
@@ -317,12 +334,24 @@
       <div id="wbLog" class="wb-log" role="log" aria-live="polite"></div>
     </section>
 
-    <section class="card" id="wbLiveCard">
+    <section class="card viz-root" id="wbLiveCard">
       <div class="card-head">
-        <h2>Live</h2>
-        <div class="btn-row"><label class="small muted" for="wbConsoleSel">Console</label><select id="wbConsoleSel"></select></div>
+        <div><h2>Live</h2><div class="muted small" id="wbBest"></div></div>
+        <div class="btn-row">
+          <button class="btn danger" id="wbStop" hidden title="Stop now: stop elbencho, delete the dataset, restore read-ahead and unmount">■ Stop &amp; restore</button>
+          <span class="seg" role="group" aria-label="Chart metric"><button class="btn sm" data-wbm="bw" aria-pressed="true">GB/s</button><button class="btn sm" data-wbm="iops" aria-pressed="false">IOPS</button></span>
+          <label class="small muted" for="wbConsoleSel">Console</label><select id="wbConsoleSel"></select>
+        </div>
       </div>
-      <div class="muted small" id="wbChartNote">The live throughput chart (clients and cluster, with a marker for each round) comes with the tuning rounds.</div>
+      <div class="legend wb-legend" id="wbLegend">
+        <span><i class="wb-key-line" style="background:var(--series-1)"></i>Clients (elbencho, every second)</span>
+        <span><i class="wb-key-line" style="background:var(--series-2)"></i>Cluster (VMS analytics, 10 s)</span>
+        <span><i class="wb-key-dot"></i>Round average</span>
+        <span><i class="wb-key-dash"></i>Target</span>
+      </div>
+      <div class="chart-wrap" id="wbChartWrap"><svg id="wbChart" role="img" aria-label="Live throughput of the clients and the cluster, with the tuning rounds"></svg><div class="chart-tip" id="wbTip" hidden></div></div>
+      <div class="muted small" id="wbChartNote">Starts with the first round. Each round is a vertical marker; its average is a dot.</div>
+      <details class="wb-details" id="wbRoundsBox"><summary><b>Rounds</b> <span class="muted small" id="wbRoundsSum"></span></summary><div class="table-wrap wb-rounds-wrap"><table class="wb-table" id="wbRounds"></table></div></details>
       <div id="wbTerm" class="term wb-term"></div>
       <div id="wbTermEmpty" class="empty" hidden>No console is open for the ticked clients.</div>
     </section>

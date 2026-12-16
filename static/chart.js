@@ -60,7 +60,22 @@ function runToSession(run) {
   }
   const start = phases.length ? Math.min(...phases.map((p) => p.start)) : t(run.started_at);
   const end = phases.length ? Math.max(...phases.map((p) => p.end)) : t(run.finished_at) || start;
-  return { id: run.run_id, label: run.label || run.group, status: run.status, start, end, clients, phases };
+  // 🧪 workbench rounds: a short name for the axis ("R2 · write tp" / "t=64 qd=1 1m"); the full label stays in tooltips
+  const wb = run.workbench;
+  const AREA_SHORT = { dataset: "dataset", write_tp: "write tp", read_tp: "read tp", write_iops: "write IOPS", read_iops: "read IOPS" };
+  const short = wb ? `R${wb.round} · ${AREA_SHORT[wb.area] || wb.area}` : null;
+  const sub = wb?.cfg ? `t=${wb.cfg.threads} qd=${wb.cfg.iodepth} ${wb.cfg.block}${wb.cfg.direct === false ? " buf" : ""}` : null;
+  return { id: run.run_id, label: run.label || run.group, short, sub, status: run.status, start, end, clients, phases };
+}
+
+/* a text that may not be wider than `max` px: cut with "…", the full text in a <title> */
+function fitText(node, text, max) {
+  node.textContent = text;
+  if (!(max > 0) || node.getComputedTextLength() <= max) return;
+  let lo = 0, hi = text.length;
+  while (lo < hi) { const mid = (lo + hi + 1) >> 1; node.textContent = `${text.slice(0, mid)}…`; if (node.getComputedTextLength() <= max) lo = mid; else hi = mid - 1; }
+  node.textContent = `${text.slice(0, lo)}…`;
+  el("title", {}, node).textContent = text;
 }
 
 async function loadChart() {
@@ -275,7 +290,7 @@ function renderTimeline(vis) {
     const sp = phases.filter((p) => p.s === s); if (!sp.length) continue;
     const a = x(Math.min(...sp.map((p) => p.start))), b = x(Math.max(...sp.map((p) => p.end)));
     el("rect", { x: a, y: m.t, width: Math.max(1, b - a), height: height - m.t - m.b, class: "sband", "data-session": s.id }, gs);
-    if (b - a > 90) { const tl = el("text", { x: a + 4, y: m.t - 8, class: "slabel", "data-session": s.id }, gs); tl.textContent = s.label; }
+    if (b - a > 40) { const tl = el("text", { x: a + 4, y: m.t - 8, class: "slabel", "data-session": s.id }, gs); fitText(tl, s.short || s.label, b - a - 8); }
   }
   // columns: one slot per bucket; ops side by side; 2px surface gap; rounded 4px top, square at the baseline
   const slotW = (width - m.l - m.r) / H.n, gap = 2;
@@ -357,8 +372,11 @@ function renderCompare(vis) {
   const tip = $("#chartTip");
   groups.forEach((g, gi) => {
     const cx = m.l + slot * gi + slot / 2, x0 = cx - groupW / 2;
-    const name = el("text", { x: cx, y: height - m.b + 16, "text-anchor": "middle", class: "tick strong" }, svg); name.textContent = g.s.label.replace(/^Elbencho /, "");
-    const when = el("text", { x: cx, y: height - m.b + 30, "text-anchor": "middle", class: "tick" }, svg); when.textContent = fmtClock(g.s.start, true);
+    const fit = slot - 8;
+    const name = el("text", { x: cx, y: height - m.b + 16, "text-anchor": "middle", class: "tick strong" }, svg);
+    fitText(name, g.s.short || g.s.label.replace(/^Elbencho /, ""), fit);
+    const when = el("text", { x: cx, y: height - m.b + 30, "text-anchor": "middle", class: "tick" }, svg);
+    fitText(when, g.s.sub || fmtClock(g.s.start, true), fit);
     ops.forEach((op, oi) => {
       const b = g.bars.find((bb) => bb.op === op); if (!b) return;
       const bx = x0 + oi * (barW + gap), top = y(b.v), base = y(0), r = Math.min(4, base - top);

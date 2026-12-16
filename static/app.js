@@ -1722,7 +1722,9 @@ $("#perfCsv").onclick = () => {
 
 /* 📊 PowerPoint performance report: pick runs and unit → the server builds the deck → it is listed in 🗒 Logs */
 let prFormats = (store.get("reportFormats") || "pptx").split(",");
-async function perfReportModal() {
+async function perfReportModal(opts) {
+  // opts.runs: tick only these run ids (the 🧪 workbench passes its rounds); a click event passes nothing useful
+  const pick = Array.isArray(opts?.runs) ? new Set(opts.runs) : null;
   const d = await api("GET", "/api/logs").catch((e) => { toast(e.message); return null; });
   if (!d) return;
   logData = d;
@@ -1748,7 +1750,8 @@ async function perfReportModal() {
       <div class="pr-tools small"><label><input type="checkbox" class="pr-all"> All runs</label>
         ${runs.some((l) => l.status === "failed") ? '<span class="muted">failed runs are not ticked</span>' : ""}
         <label>Unit <select class="pr-unit">${["MB", "GB", "TB"].map((u) => `<option ${u === unit ? "selected" : ""}>${u}</option>`).join("")}</select> /s</label></div>
-      <div class="pr-runs">${runs.map((l) => `<label class="pr-run"><input type="checkbox" value="${esc(l.id)}" ${l.status === "failed" ? "" : "checked"}>
+      ${pick ? `<p class="small"><b>${esc(opts.note || "")}</b></p>` : ""}
+      <div class="pr-runs">${runs.map((l) => `<label class="pr-run"><input type="checkbox" value="${esc(l.id)}" ${(pick ? pick.has(l.id) : l.status !== "failed") ? "checked" : ""}>
         <span><b>${esc(l.label)}</b> <span class="pill ${esc(l.status)}">${esc(l.status)}</span>
         <span class="muted small">${esc(new Date(l.time || l.mtime * 1000).toLocaleString())} · ${esc(l.clients.filter(Boolean).join(", "))}</span></span></label>`).join("")}</div>
       <details class="pr-exp" ${Object.keys(exp).length ? "open" : ""}>
@@ -1829,8 +1832,8 @@ async function perfReportModal() {
     wrap.querySelector(".ds-x").hidden = false;
   };
 }
-$("#perfReport").onclick = perfReportModal;
-$("#logsReport").onclick = perfReportModal;
+$("#perfReport").onclick = () => perfReportModal();
+$("#logsReport").onclick = () => perfReportModal();
 
 /* links like <a data-goto="t5"> outside the site screen */
 $("#t2").addEventListener("click", (e) => { if (e.target.dataset?.goto) { e.preventDefault(); showTab(e.target.dataset.goto); } });

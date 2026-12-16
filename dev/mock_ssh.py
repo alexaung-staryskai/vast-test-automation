@@ -21,8 +21,28 @@ READ_AHEAD: dict[str, int] = {}
 DIRS: set[str] = set()
 
 
+LIVE: list[str] = []          # the workbench's elbencho --livecsv file
+CPU = [0, 0]                  # busy, total jiffies
+
+
 def workbench(cmd: str) -> str | None:
     """Answers the 🧪 Auto Performance Workbench's commands like a real client would (None: not one of them)."""
+    if cmd.lstrip().startswith("elbencho") and "--hostsfile" in cmd:
+        return None                                    # a tuning round: fake_elbencho / round_elbencho
+    if "workbench-live.csv" in cmd:
+        if cmd.startswith("rm -f"):
+            LIVE.clear()
+            return ""
+        m = re.search(r"tail -n \+(\d+)", cmd)
+        if m:
+            return "".join(x + "\n" for x in LIVE[int(m.group(1)) - 1:])
+    if cmd.strip() == "head -1 /proc/stat":
+        busy = random.randint(300, 700)
+        CPU[0] += busy
+        CPU[1] += 1000
+        return f"cpu  {CPU[0]} 0 0 {CPU[1] - CPU[0]} 0 0 0 0 0 0\n"
+    if cmd.startswith("pkill"):
+        return ""
     if "@@WB|nproc" in cmd:
         out = ["@@WB|nproc|32", f"@@WB|mem|{64 * 1024 ** 3}", "@@WB|numa|2", "@@WB|cpu|Mock Xeon Gold 6338 @ 2.00GHz",
                "@@WB|kernel|6.8.0-49-generic", "@@WB|elbencho|elbencho 3.0.19", "@@WB|flag|timelimit",
@@ -110,6 +130,37 @@ def fake_elbencho(cmd: str) -> str:
            if "--lat" in cmd else "")
         + "---\n"
     )
+
+
+async def round_elbencho(process, cmd: str) -> None:
+    """A workbench round: throughput that grows with threads x iodepth and levels off, live CSV lines each second."""
+    import math
+    g = lambda flag, d: (re.search(rf"{flag} (\S+)", cmd) or [None, d])[1]  # noqa: E731
+    t, qd, b = int(g("-t", 16)), int(g("--iodepth", 1)), g("-b", "1m")
+    tl = int(g("--timelimit", 0))
+    par = t * qd * 2                                   # two mock clients
+    if b == "4k":
+        mib = 0
+        iops = 900000 * (1 - math.exp(-par / 700)) * random.uniform(0.97, 1.03)
+    else:
+        mib = 30000 * (1 - math.exp(-par / 120)) * {"256k": 0.8, "1m": 1, "4m": 1.06, "16m": 1.03, "64m": 1.0}.get(b, 1)
+        mib *= (1.08 if "--direct" not in cmd and " -r " in cmd else 1) * random.uniform(0.97, 1.03)
+        iops = mib / (int(re.sub(r"\D", "", b) or 1) * (1 if b.endswith("m") else 1 / 1024))
+    secs = min(tl, 6) if tl else 4
+    LIVE.append("Label,Phase,RuntimeMS,Rank,MixType,Done%,DoneBytes,MiB/s,IOPS,Entries,Entries/s,Active,CPU,Service")
+    for i in range(1, secs + 1):
+        await asyncio.sleep(1)
+        f = min(1.0, i / 2)                            # ramp up over the first 2 s
+        LIVE.append(f"wb,{'WRITE' if ' -w ' in cmd else 'READ'},{i * 1000},Total,,{i * 100 // secs},0,"
+                    f"{mib * f * random.uniform(0.95, 1.05):.0f},{iops * f:.0f},0,0,{t * 2},50,")
+    op = "WRITE" if " -w " in cmd else "READ"
+    process.stdout.write(
+        "OPERATION   RESULT TYPE         FIRST DONE   LAST DONE\n"
+        "=========== ================    ==========   =========\n"
+        f"{op:<11} Elapsed time     :     {secs}.000s     {secs}.100s\n"
+        f"            IOPS             :      {iops:.0f}       {iops * 0.99:.0f}\n"
+        f"            Throughput MiB/s :      {mib:.0f}       {mib * 0.99:.0f}\n"
+        f"            Total MiB        :      {mib * secs:.0f}      {mib * secs:.0f}\n---\n")
 
 
 async def readline(process) -> str:
@@ -226,7 +277,9 @@ async def handle(process: asyncssh.SSHServerProcess):
         process.stdout.write("[mock] downloaded elbencho static build\nelbencho 3.0.19\n")
         process.exit(0)
         return
-    if cmd.lstrip().startswith("elbencho") and "--version" not in cmd:
+    if cmd.lstrip().startswith("elbencho") and "--hostsfile" in cmd and "workbench.hosts" in cmd:
+        await round_elbencho(process, cmd)
+    elif cmd.lstrip().startswith("elbencho") and "--version" not in cmd:
         await asyncio.sleep(1)
         process.stdout.write(fake_elbencho(cmd))
     elif cmd.startswith("hostname; uname -sr"):   # 🔌 Test connection

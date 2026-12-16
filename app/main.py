@@ -2621,7 +2621,7 @@ def export_console(body: ConsoleExportIn) -> dict:
 
 
 def _perf_groups() -> set[str]:
-    return {g["id"] for g in state.cfg.get("command_groups", []) if g.get("results")} | {"vperfcheck"}
+    return {g["id"] for g in state.cfg.get("command_groups", []) if g.get("results")} | {"vperfcheck", "workbench"}
 
 
 class LogsActionIn(BaseModel):
@@ -2849,6 +2849,34 @@ async def _cluster_info(client: VMSClient) -> dict:
     return info
 
 
+_CL_NAMES = {k: f"ProtoMetrics,proto_name=ProtoCommon,{k}" for k in ("rd_bw", "wr_bw", "rd_iops", "wr_iops", "rd_latency", "wr_latency")}
+
+
+async def _cluster_samples(client, a, b) -> list[dict]:
+    """Cluster totals between two datetimes (VMS analytics, 10 s samples). Bandwidth in bytes/s, latency in µs."""
+    from datetime import datetime, timezone
+    fmt = lambda t: t.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")  # noqa: E731
+    r = await client.request("GET", "/monitors/ad_hoc_query/", params={
+        "object_type": "cluster", "from_time": fmt(a), "to_time": fmt(b), "granularity": "seconds",
+        "prop_list": list(_CL_NAMES.values())})
+    if not r["ok"]:
+        raise RuntimeError(f"GET /monitors/ad_hoc_query/ failed ({r.get('status')})")
+    body = r["body"] if isinstance(r["body"], dict) else {}
+    cols = list(body.get("prop_list") or [])
+    out = []
+    for row in body.get("data") or []:
+        v = dict(zip(cols, row))
+        g = lambda k: (float(v[_CL_NAMES[k]]) if v.get(_CL_NAMES[k]) is not None else None)  # noqa: E731
+        ts = None
+        try:
+            ts = datetime.fromisoformat(str(v.get("timestamp")).replace("Z", "+00:00")).timestamp()
+        except ValueError:
+            pass
+        out.append({"t": v.get("timestamp"), "ts": ts, "rd_bw": g("rd_bw"), "wr_bw": g("wr_bw"), "rd_iops": g("rd_iops"),
+                    "wr_iops": g("wr_iops"), "rd_lat": g("rd_latency"), "wr_lat": g("wr_latency")})
+    return sorted(out, key=lambda x: str(x["t"]))
+
+
 async def _cluster_for_report(windows: dict) -> dict:
     """Cluster name / version / CNode and DBox counts, and per-run cluster metrics (10 s samples) from the VMS.
     Best effort: anything the VMS doesn't answer is left out of the report."""
@@ -2860,22 +2888,9 @@ async def _cluster_for_report(windows: dict) -> dict:
         out["info"] = await _cluster_info(client)
     except Exception:  # noqa: BLE001
         pass
-    names = {k: f"ProtoMetrics,proto_name=ProtoCommon,{k}" for k in ("rd_bw", "wr_bw", "rd_iops", "wr_iops", "rd_latency", "wr_latency")}
     for run_id, (a, b) in windows.items():
         try:
-            fmt = lambda t: t.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")  # noqa: E731
-            r = await client.request("GET", "/monitors/ad_hoc_query/", params={
-                "object_type": "cluster", "from_time": fmt(a - timedelta(seconds=5)), "to_time": fmt(b + timedelta(seconds=10)),
-                "granularity": "seconds", "prop_list": list(names.values())})
-            body = r["body"] if r["ok"] and isinstance(r["body"], dict) else {}
-            cols = list(body.get("prop_list") or [])
-            samples = []
-            for row in body.get("data") or []:
-                v = dict(zip(cols, row))
-                g = lambda k: (float(v[names[k]]) if v.get(names[k]) is not None else None)  # noqa: E731
-                # VMS returns bandwidth in bytes/s and latency in microseconds
-                samples.append({"t": v.get("timestamp"), "rd_bw": g("rd_bw"), "wr_bw": g("wr_bw"), "rd_iops": g("rd_iops"),
-                                "wr_iops": g("wr_iops"), "rd_lat": g("rd_latency"), "wr_lat": g("wr_latency")})
+            samples = await _cluster_samples(client, a - timedelta(seconds=5), b + timedelta(seconds=10))
             if samples:
                 out["runs"][run_id] = sorted(samples, key=lambda x: str(x["t"]))
         except Exception:  # noqa: BLE001
@@ -2961,17 +2976,41 @@ def _wb() -> wbm.Workbench:
             sessions=lambda: list(state.sessions.sessions.values()), sh=vpc._sh, ctx_for=_ctx_for,
             cfg=lambda: state.cfg, outputs=lambda: state.provisioner.outputs, vip_ips=lambda: state.provisioner.vip_ips(),
             vms=lambda: VMSClient(state.cfg), cluster_info=_cluster_info, expected=get_expected,
-            results_dir=lambda: results.RESULTS_DIR))
+            results_dir=lambda: results.RESULTS_DIR, start_run=_wb_start_run, cluster_samples=_wb_cluster_samples,
+            s3=_wb_s3))
     return state.workbench
 
 
+def _wb_start_run(group: dict, session_ids: list[str]) -> dict:
+    return state.sessions.start_run(state.cfg, group, session_ids, _ctx_for,
+                                    _masked_vars(state.provisioner.effective_vars(state.cfg, state.vars)))
+
+
+async def _wb_cluster_samples(a: float, b: float) -> list[dict]:
+    from datetime import datetime, timezone
+    pts = await _cluster_samples(VMSClient(state.cfg), datetime.fromtimestamp(a, timezone.utc), datetime.fromtimestamp(b, timezone.utc))
+    return [x for x in pts if x.get("ts")]
+
+
+def _wb_s3() -> dict:
+    """The onboarded S3 user's keys, the bucket and the endpoint(s) (never logged)."""
+    out = state.provisioner.outputs
+    obj = lambda k: out.get(k) if isinstance(out.get(k), dict) else {}  # noqa: E731
+    keys, cfg = obj("s3_keys"), state.cfg.get("elbencho_s3") or {}
+    bucket = (_wb().settings["protocols"]["s3"].get("bucket") or obj("view").get("bucket") or "")
+    ep = str(cfg.get("endpoint") or "auto")
+    if ep in ("", "auto") or "${" in ep:
+        ep = vpc.bracket_endpoint(state.provisioner.vip_ips())
+    return {"access": keys.get("access_key"), "secret": keys.get("secret_key"), "bucket": bucket, "endpoint": ep}
+
+
 @app.get("/api/workbench")
-def workbench_state(since: int = 0) -> dict:
-    """Settings, plan, checks, stage and the log lines after `since` (the page polls this)."""
+def workbench_state(since: int = 0, ssince: int = 0) -> dict:
+    """Settings, plan, checks, stage, the log lines after `since` and the live chart points after `ssince`."""
     out = state.provisioner.outputs
     view = out.get("view") if isinstance(out.get("view"), dict) else {}
     clients = [{"name": c.get("name"), "host": c.get("host")} for c in state.cfg.get("clients") or []]
-    return {**_wb().view(since), "clients": clients,
+    return {**_wb().view(since), **_wb().series_since(ssince), "clients": clients,
             "view": {"bucket": view.get("bucket"), "path": view.get("path"), "protocols": view.get("protocols")},
             "mount_options": {p: str((state.cfg.get(sec) or {}).get("options", "")) for p, sec in wbm.MOUNT_SECTION.items()},
             "defaults": wbm.DEFAULTS}
@@ -3011,9 +3050,27 @@ async def workbench_start() -> dict:
     return {"ok": True}
 
 
+class WbNextIn(BaseModel):
+    what: str = "protocol"          # "area": the next target area; "protocol": the next protocol
+
+
 @app.post("/api/workbench/next")
-async def workbench_next() -> dict:
-    _wb().next()
+async def workbench_next(b: WbNextIn | None = None) -> dict:
+    _wb().next((b.what if b else "protocol"))
+    return {"ok": True}
+
+
+class WbDecisionIn(BaseModel):
+    id: str
+    approve: bool
+
+
+@app.post("/api/workbench/proposal")
+async def workbench_proposal(b: WbDecisionIn) -> dict:
+    try:
+        _wb().decide(b.id, b.approve)
+    except RuntimeError as e:
+        raise HTTPException(409, str(e))
     return {"ok": True}
 
 

@@ -382,3 +382,14 @@ Last updated: 2026-12-16.
   8 × 200 Gb), 2.5 GB/s from VAST's benchmarking guide; 75 % for write is an assumption to replace with measured rounds.
 - **sudo:** the workbench checks `sudo -n true` once per console, like the preset runner, and sends the password only
   when sudo needs one (with NOPASSWD, sending it failed with BrokenPipeError).
+
+- **Step 2: tuning rounds as normal runs.** A round is a preset-style run on the coordinator (the run engine of tab ②),
+  so it streams to the console, appears in Runs, and is saved (group `workbench`) for 🗒 Logs, the Chart and the report.
+- **Dataset: large shared files**, not elbencho's per-thread dir mode, so a round can use any thread count and still
+  read the same data. Written in full once (no time limit: a cut-off write would leave short files to read past).
+  `--infloop` is used with `--timelimit` when the client's elbencho has it.
+- **Search order** threads → queue depth → block size → buffered reads, keep at ≥ 3 % better; then the best again
+  until the time is up (a steady-state figure, and "push further" after the target).
+- **Limits** are judged per round from figures the app already has: elbencho's result ÷ clients against the NIC (not
+  NIC counters: RDMA traffic doesn't show in them), /proc/stat CPU, QoS, the expected figure.
+- **Remount** only after approval, only nconnect (to 16), only when nothing is saturated; it times out to Skip.

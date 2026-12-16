@@ -4,6 +4,38 @@ The app's version is in [`VERSION`](VERSION) and shows next to the title in the 
 Bump it with every change you push: **major** for changes that break existing sites or configs,
 **minor** for new features, **patch** for fixes and docs.
 
+## 1.16.0
+- **🧪 Auto Performance Workbench**, step 2 of 3: the **tuning rounds**. Each round is a distributed elbencho run from
+  the coordinator (`--hostsfile`, `--timelimit`), saved as a performance run (group `workbench`). A dataset of large
+  shared files (S3: objects) is written once; then per target area (writes first) the workbench searches threads →
+  queue depth → block size → buffered reads, keeps a change when it is ≥ 3 % better, keeps pushing after the target is
+  reached, and repeats the best settings until the time is up. Each round names what limited it (QoS, the clients'
+  network, client CPU, the cluster, or nothing saturated yet).
+- **Remount proposal**: below target with nothing saturated, the workbench asks to remount NFS with `nconnect=16`;
+  **Approve and remount** or **Skip**.
+- **Live chart**: clients (elbencho `--livecsv`, every second) and cluster (VMS analytics, 10 s) on one axis, a marker
+  per round, round averages, the target; hover for the figures. **Rounds** table with settings, result, % of target,
+  client CPU and the limit. **⏭ Next area** / **⏭ Next protocol** move on after the current round.
+- Fixes: the environment check kept the mount options for the realistic targets (they were lost when the VMS check
+  ran, so a mount with nconnect looked like a single connection); sudo without a password (NOPASSWD) works.
+- **Cool-down** settings (seconds): between rounds (default 0), between write and read (30), between protocols (30);
+  Stop and Next end a cool-down early.
+- **📊 Performance report** button when a test has finished: the same report dialog as tab ② Performance, with this
+  test's rounds ticked. The last test's rounds are kept across app restarts (`results/.workbench-last.json`).
+- **■ Stop & restore** sits in the Live card, next to the chart.
+- Settings redesigned: four numbered panels (Clients, Protocols, Targets, Timing), units inside the fields (KB, min,
+  GB/s, IOPS, s), targets as tiles, unticked rows dimmed, the elbencho port under Advanced, and a summary line with
+  **🔍 Check environment** at the bottom.
+- Environment check redesigned: a status bar with the actions (Start, Check again, Use realistic targets), problems
+  and warnings listed first, the clients side by side (one row per check), the VMS beside them, and a **Targets
+  against what the hardware allows** panel: a card per target with the realistic value, the limit, and a bar per
+  ceiling with the target as a dashed line.
+- **Rounds** table: the full elbencho command of every round, with a copy button.
+- A round above the cluster's expected figure is no longer called cluster-limited (the expected figure is too low).
+- 📈 Chart: bar and band labels fit their space (cut with "…", the full name on hover); workbench rounds are labelled
+  "R2 · write tp" with their settings underneath.
+- dev/mock_ssh.py simulates tuning rounds (throughput that grows with threads × queue depth, live CSV, CPU counters).
+
 ## 1.15.0
 - **🧪 Auto Performance Workbench** (new tab), step 1 of 3: tick the clients (one coordinates and also generates load),
   the protocols (NFSv3, NFSv4, S3) with a path on the clients or a bucket, read-ahead and a time budget each, and the
