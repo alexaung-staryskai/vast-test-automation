@@ -4,6 +4,33 @@ The app's version is in [`VERSION`](VERSION) and shows next to the title in the 
 Bump it with every change you push: **major** for changes that break existing sites or configs,
 **minor** for new features, **patch** for fixes and docs.
 
+## 2.1.3
+Two change requests on 2.1.2.
+- **Run plan in the plan editor:** the bottom bar (estimated time, Suggested settings, Save) now has a Run plan
+  button too. It saves unsaved changes first, then starts the run the same way as the header button and opens
+  Live run. When the plan can't run, both buttons are off and one line under them says why, with a link where it
+  helps: no machines ticked, machines no longer on the site, no goals or goals to fix, another plan or a check
+  running, changes left on the machines, or a failed environment check (unless the plan checks first). While the
+  plan runs, the button reads "Running…" and opens Live run.
+- **Tests and consoles survive a refresh and moving between screens.** Plan runs, site checks and consoles
+  already ran on the server; these were lost before and are fixed:
+  - The vperfcheck pre-check and the SSH trust steps (set up, test, remove) ran only while the page waited for
+    them, so a refresh or another screen cut them off and their result was gone. They now run on the server as
+    jobs; the vperfcheck screen follows a running or recent job again, with every step so far.
+  - The vperfcheck screen remembered its run only in that browser tab. It now asks the server for the running
+    vperfcheck, so a new tab or a restarted browser finds it.
+  - Consoles not shown on any page for 60 minutes were closed even while a plan or check was using them. They are
+    no longer closed while a test, check or job runs.
+  - Nothing showed that a test was running on other screens. The menu now shows what is running (test plan,
+    environment or network check, workbench, vperfcheck, commands) with a link back to it, on every screen.
+  - Starting a second run was already refused by the server; the editor's button now says so before you press it.
+- API: `GET /api/activity` (what is running, with a link), `GET /api/jobs?kind=` and
+  `GET /api/jobs/{id}/follow?start=` (replay a job's lines, then follow it until it ends).
+- Tests: 5 unit tests, 3 mock-run checks (console reconnect replays its text without a second session, a
+  pre-check finishes after the page leaves, a reload mid-run keeps the run and its log), and a new page test
+  `tests/ui_persist.js` (Run plan button, refresh mid-run, away and back). The site teardown stream still runs
+  only while its page waits; it is not a test and is left as it was. The manual and translations are not changed.
+
 ## 2.1.2
 Four change requests and one display fix reported on 2.1.1.
 - **Progress while checks run:** the site check (network and data paths) and the preflight check now show a

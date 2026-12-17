@@ -300,10 +300,11 @@
     lastPath = path;
     let [route, params] = match(path);
     await V2.refreshSite();
+    V2.pollActivity();
     if (route && route.site && !V2.site) { V2.toast(V2.t('Open a site first.')); route = null; location.hash = '#/'; return; }
     if (!route) [route, params] = match('/');
     current = route;
-    const nav = V2.$('nav.side'); nav.innerHTML = navHtml(route); wireNav();
+    const nav = V2.$('nav.side'); nav.innerHTML = navHtml(route); wireNav(); drawActivity();
     nav.setAttribute('aria-label', V2.t('Main'));
     const skip = V2.$('a.skip'); if (skip) skip.textContent = V2.t('Skip to content');
     const main = V2.$('main');
@@ -322,6 +323,26 @@
       ${o.actions ? V2.html`<div class="acts">${o.actions}</div>` : ''}</div>`;
   };
   V2.crumb = (...parts) => V2.html`<a href="#/site">${V2.site ? V2.site.name : ''}</a>${parts.map((p) => V2.html` / ${p}`)}`;
+
+  /* What is running on this site (a plan, a check, vperfcheck, a command), shown at the top of the menu on every
+     screen with a link back to it. Tests run on the server, so they go on when the page is reloaded or left. */
+  V2.activity = [];
+  function drawActivity() {
+    const nav = V2.$('nav.side'); if (!nav) return;
+    let box = V2.$('#activity', nav);
+    if (!box) { box = document.createElement('div'); box.id = 'activity'; box.setAttribute('role', 'status'); box.setAttribute('aria-live', 'polite'); const first = nav.querySelector('.nv, .ng'); nav.insertBefore(box, first ? first.nextSibling : nav.firstChild); }
+    const items = V2.site ? V2.activity : [];
+    const cur = (location.hash || '').split('?')[0];
+    box.hidden = !items.length;
+    V2.set(box, V2.html`${items.slice(0, 3).map((x) => V2.html`<a class="act-now" href="${x.href}" ${cur === x.href ? V2.raw('aria-current="true"') : ''}><span class="dot run"></span><span><b>${V2.t(x.what)}</b><span>${x.kind === 'plan' ? x.label : V2.t(x.label)}</span></span></a>`)}`);
+  }
+  V2.pollActivity = async function () {
+    if (!V2.site) { V2.activity = []; drawActivity(); return; }
+    try { const a = await V2.get('/api/activity', { quiet: true }); V2.activity = (a && a.items) || []; } catch (e) { /* keep the last answer */ }
+    drawActivity();
+  };
+  setInterval(() => { if (!document.hidden) V2.pollActivity(); }, 4000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) V2.pollActivity(); });
 
   let lastPath = null;
   /* "Skip to content" moves the keyboard focus to the screen without changing the route */

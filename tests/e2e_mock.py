@@ -52,6 +52,51 @@ for name in ("client-01", "client-02"):
         c.post(f"/api/sessions/{s['id']}/reconnect")
 time.sleep(3)
 ok(all(s["status"] == "connected" for s in c.get("/api/sessions").json()), "both mock consoles connected")
+# 2.1.3: a console survives the page going away: it reconnects with its text and no second session
+import json as _json  # noqa: E402
+
+from websockets.sync.client import connect as _ws  # noqa: E402
+
+sess = {s["name"]: s for s in c.get("/api/sessions").json()}
+sid = sess["client-01"]["id"]
+ws_url = args.base.replace("http", "ws", 1) + f"/ws/terminal/{sid}?cols=100&rows=30"
+mark = f"persist-{int(time.time())}"
+with _ws(ws_url) as w:
+    _json.loads(w.recv())                                   # replay
+    w.send(_json.dumps({"type": "input", "data": f"echo {mark}\r"}))
+    seen, end = "", time.time() + 15
+    while mark not in seen and time.time() < end:
+        try:
+            m = _json.loads(w.recv(timeout=2))
+            seen += m.get("data", "") if m.get("type") == "output" else ""
+        except TimeoutError:
+            pass
+ok(mark in seen, "console answered before the page went away")
+time.sleep(1)
+with _ws(ws_url) as w:
+    first = _json.loads(w.recv())
+ok(first.get("type") == "replay" and mark in first.get("data", ""), "console reattached with its earlier text (replay)")
+after = c.get("/api/sessions").json()
+ok(len(after) == len(sess) and next(x for x in after if x["id"] == sid)["status"] == "connected",
+   f"no second session and still connected after reattaching ({len(sess)} -> {len(after)})")
+
+# 2.1.3: a vperfcheck pre-check keeps going when the page that started it goes away
+ids = [sess["client-01"]["id"], sess["client-02"]["id"]]
+with c.stream("POST", "/api/vperfcheck/precheck", json={"coordinator": ids[0], "hosts": ids[1:]}) as resp:
+    first_line = _json.loads(next(resp.iter_lines()))       # the page reads one line, then reloads
+ok(first_line.get("t") == "job" and first_line.get("id"), "pre-check runs as a server job")
+job_id = first_line.get("id")
+end, jv = time.time() + 90, {}
+while time.time() < end:
+    jv = next((j for j in c.get("/api/jobs", params={"kind": "vperfcheck"}).json()["jobs"] if j["id"] == job_id), {})
+    if jv and not jv["running"]:
+        break
+    time.sleep(1)
+lines = [_json.loads(x) for x in c.get(f"/api/jobs/{job_id}/follow").text.splitlines() if x.strip()]
+ok(bool(jv) and not jv["running"] and lines[-1].get("t") == "done" and sum(1 for x in lines if x.get("t") == "step") >= 2,
+   f"pre-check finished on the server after the page left ({len(lines)} lines, ok={jv.get('ok')})")
+ok(c.get("/api/activity").json()["items"] == [], "nothing shown as running once the check ended")
+
 r = c.post("/api/provision/run-all")
 ok(r.status_code == 200, f"onboarding against the mock VMS ({r.status_code})")
 
@@ -99,6 +144,19 @@ for tool, plan, limit in plans:
        f"{tool}: {len(adv.get('advice') or [])} advice items, each with a reason and a source")
     st = c.post(f"/api/v2/plans/{pid}/run", json={})
     ok(st.status_code == 200, f"{tool} plan started ({st.status_code} {st.text[:120]})")
+    if tool == "fio":
+        # 2.1.3: the run lives on the server: a page that reloads finds it, sees it on every screen and can't start
+        # a second one
+        time.sleep(4)
+        act = c.get("/api/activity").json()["items"]
+        ok(any(a["kind"] == "plan" and a["label"] == plan["name"] and a["href"] == "#/site/run" for a in act),
+           f"running plan shown in the activity list: {act}")
+        again = c.post(f"/api/v2/plans/{pid}/run", json={})
+        ok(again.status_code == 409, f"a second run is refused while one runs ({again.status_code})")
+        fresh = c.get("/api/v2/plan-run").json()["run"] or {}
+        wbf = c.get("/api/workbench", params={"since": 0, "ssince": 0}).json()
+        ok(fresh.get("status") == "running" and fresh.get("plan_id") == pid and wbf.get("events"),
+           f"after a reload the run is still running with its log so far ({len(wbf.get('events') or [])} lines)")
     run = wait_run(limit)
     ok(run.get("status") == "done", f"{tool} plan finished: {run.get('status')} {run.get('error', '')}")
     if tool == "elbencho":

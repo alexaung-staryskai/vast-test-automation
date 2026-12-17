@@ -154,3 +154,13 @@ mark.lg-hit{background:#5B4A12;color:#FDE68A;border-radius:2px}mark.lg-hit.cur{b
 mark.lg-err{display:inline-block;width:100%;background:#3A1518;color:#FCA5A5;border-radius:3px}
 @media (max-width:860px){.logs2{grid-template-columns:1fr}.lg-list{border-right:0;max-height:none}.lg-read{max-height:none}
   .logs2:not(.reading) .lg-read{display:none}.logs2.reading .lg-list{display:none}.lg-back{display:inline-flex}}
+
+/* 2.1.3: what is running, at the top of the menu on every screen */
+#activity{display:flex;flex-direction:column;gap:6px;margin:8px 0 6px}#activity[hidden]{display:none}
+.act-now{display:flex;gap:9px;align-items:flex-start;padding:8px 10px;border:1px solid #1E4A63;border-radius:10px;background:#0B2533;color:var(--text);text-decoration:none;font-size:13px}
+.act-now b{display:block;font-weight:600}.act-now span span{color:var(--muted);font-size:12px;overflow-wrap:anywhere}
+.act-now:hover,.act-now:focus-visible{border-color:var(--cyan)}.act-now[aria-current]{border-color:var(--cyan)}
+.act-now .dot{margin-top:5px;flex:none;animation:vtb-pulse 1.6s ease-in-out infinite}
+@keyframes vtb-pulse{50%{opacity:.35}}
+@media (prefers-reduced-motion:reduce){.act-now .dot{animation:none}}
+a.pri[aria-busy=true]{text-decoration:none}

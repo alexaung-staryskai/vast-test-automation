@@ -321,7 +321,8 @@
 
   /* ---------- /site/plan/:id ---------- */
   V2.route('/site/plan/:id', { nav: 'plans', site: true, title: 'Test plan', render: async (main, params) => {
-    const data = await V2.get('/api/v2/plans');
+    const [data, wbv] = await Promise.all([V2.get('/api/v2/plans'),
+      V2.get('/api/workbench?since=999999999&ssince=999999999', { quiet: true }).catch(() => null)]);
     const ign = (data.ignored_settings && data.ignored_settings.fio) || data.fio_ignores;
     if (Array.isArray(ign)) fioIgnores = ign.map((x) => (/^settings\./.test(x) ? x : 'settings.' + x));
     const orig = data.plans.find((p) => p.id === params.id);
@@ -333,6 +334,37 @@
     const running = data.running && data.running.status === 'running' ? data.running : null;
     const lr = lastRun(plan);
     const num = (v) => (v == null ? '' : v);
+    /* Can this plan run now? The reasons the server refuses a run for, plus a failed environment check when the
+       plan doesn't check first. mine: this plan is running; why: the one-line reason the Run buttons are off. */
+    const runState = () => {
+      if (running && running.plan_id === plan.id) return { mine: true };
+      if (running) return { why: t('{0} is running. This plan can run when it ends.', running.plan_name || t('Another plan')), href: '#/site/run', link: t('Watch the run') };
+      const ph = wbv && wbv.phase;
+      if (['checking', 'preparing', 'tuning', 'restoring'].includes(ph)) return { why: t('A check or another test is running on this site. Run the plan when it ends.') };
+      if (wbv && wbv.leftover) return { why: t('The last test left changes on the machines. Put them back first.'), href: '#/site', link: t('Open the overview') };
+      const onSite = data.clients || [];
+      if (!onSite.length) return { why: t('This site has no machines yet.'), href: '#/site/machines', link: t('Add machines') };
+      if (!plan.settings.clients.length) return { why: t('Tick at least one machine under Machines.') };
+      const gone = plan.settings.clients.filter((c) => !onSite.includes(c));
+      if (gone.length) return { why: t('Untick the machines that are not on this site any more: {0}.', gone.join(', ')) };
+      if (!plan.goals.length) return { why: t('Add at least one goal.') };
+      if (plan.goals.some((g) => goalProblem(plan.tool, g, plan.goals))) return { why: t('Fix the goals marked "Fix" first.') };
+      if (ph === 'check_failed') return plan.steps.env_check
+        ? { note: t('The last environment check found problems. The plan checks again first and stops if they are still there.'), href: '#/site/preflight', link: t('Open the check') }
+        : { why: t('The last environment check found problems. Fix them, or tick Environment check above so the plan checks first.'), href: '#/site/preflight', link: t('Open the check') };
+      return {};
+    };
+    const runBtn = (id) => { const r = runState();
+      return r.mine ? h`<a class="pri" id="${id}" href="#/site/run" aria-busy="true" title="${t('Open Live run')}">${t('Running…')}</a>`
+        : h`<button class="pri" id="${id}" data-act="run" ${r.why ? V2.raw('disabled aria-describedby="runwhy"') : ''}>${t('Run plan')}</button>`; };
+    const runWhy = () => { const r = runState(); const msg = r.mine ? t('This plan is running.') : (r.why || r.note);
+      if (!msg) return '';
+      return h`<span class="${r.why ? 'pill warn' : 'muted'}">${msg}</span>${r.mine ? h` <a href="#/site/run">${t('Watch it on Live run')}</a>` : r.href ? h` <a href="${r.href}">${r.link}</a>` : ''}`; };
+    /* the Run buttons and their reason follow every edit, not only full redraws */
+    const drawRun = () => {
+      ['runTop', 'runBottom'].forEach((id) => { const el = $('#' + id, main); if (el) el.outerHTML = runBtn(id).s; });
+      const why = $('#runwhy', main); if (why) V2.set(why, runWhy());
+    };
     const draw = () => {
       const probs = plan.goals.map((g) => goalProblem(plan.tool, g, plan.goals)).filter(Boolean);
       V2.set(main, h`${V2.header({ crumb: V2.crumb(h`<a href="#/site/plans">${t('Test plans')}</a>`, plan.name), title: plan.name,
@@ -340,7 +372,7 @@
         actions: h`<span id="dirty" class="pill warn" ${dirty ? '' : V2.raw('hidden')}>${t('Unsaved changes')}</span>
           <button class="btn" data-act="suggest">${t('Suggest settings')}</button>
           <button class="btn" data-act="save">${t('Save')}</button>
-          <button class="pri" data-act="run" ${running ? V2.raw('disabled') : ''}>${running && running.plan_id === plan.id ? t('Running…') : t('Run plan')}</button>` })}
+          ${runBtn('runTop')}` })}
         ${running ? h`<div class="tile" role="status"><span class="dot run"></span> ${running.plan_id === plan.id ? t('This plan is running.') : t('{0} is running; this plan can run when it ends.', running.plan_name)} <a href="#/site/run">${t('Watch the run')}</a></div>` : ''}
         <section class="tile"><h2 class="h">${t('Name')}</h2><div class="form">
           <label class="fld">${t('Plan name')}<input class="in" data-f="name" maxlength="80" value="${plan.name}"></label>
@@ -377,7 +409,8 @@
         <div class="tile" style="display:flex;flex-wrap:wrap;gap:12px;align-items:center">
           <span>${t('Estimated total time:')} <b id="est">${V2.fmt.mins(estimate(plan))}</b> <span class="small muted">${t('(goals, checks and cool-downs; an estimate)')}</span></span>
           ${probs.length ? h`<span class="pill warn">${V2.plural(probs.length, '{0} goal to fix', '{0} goals to fix')}</span>` : ''}
-          <span style="margin-left:auto;display:flex;gap:10px"><a class="btn" href="#/site/plan/${encodeURIComponent(plan.id)}/suggest">${t('Suggested settings')}</a><button class="btn" data-act="save">${t('Save')}</button></span></div>
+          <span style="margin-left:auto;display:flex;gap:10px;align-items:center"><a class="btn" href="#/site/plan/${encodeURIComponent(plan.id)}/suggest">${t('Suggested settings')}</a><button class="btn" data-act="save">${t('Save')}</button>${runBtn('runBottom')}</span>
+          <div id="runwhy" class="small" role="status" aria-live="polite" style="flex-basis:100%;text-align:right">${runWhy()}</div></div>
         ${lr ? h`<details class="tile adv-only"><summary class="h" style="cursor:pointer">${t('Commands of the last run')}</summary>
           ${(lr.results || []).filter((r) => r.command).map((r) => h`<div style="margin-top:10px">${V2.cmdCard(r.command, { title: r.name })}</div>`)}</details>` : ''}`);
       const more = $('#more', main); if (more) more.addEventListener('toggle', () => sessionStorage.setItem('vtb.v2.more', more.open ? '1' : '0'));
@@ -402,6 +435,7 @@
       dirty = true; const d = $('#dirty', main); if (d) d.hidden = false; const est = $('#est', main); if (est) est.textContent = V2.fmt.mins(estimate(plan));
       const rn = $('#roundsNote', main); if (rn) V2.set(rn, roundsNote(plan));
       $$('[data-rounds]', main).forEach((el) => { const g = plan.goals[+el.dataset.rounds]; if (g) el.textContent = V2.plural(roundsFor(plan, g), 'about {0} round', 'about {0} rounds'); });
+      drawRun();
     };
     const save = async () => {
       read();

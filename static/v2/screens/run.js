@@ -390,8 +390,9 @@
 
   /* ---------- /site/vperfcheck ---------- */
   const ADV = [['block', 'Block size', '8m / 1m / 4k'], ['filesize', 'File size', '1g'], ['iodepth', 'I/O depth', '16'], ['autosize', 'Auto start size', '16g'], ['autotime', 'Auto minimum time', '1m']];
+  /* body null: follow a check that is already running on the server (GET), e.g. after a refresh */
   async function streamNdjson(url, body, onEvent) {
-    const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const r = body === null ? await fetch(url) : await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     if (!r.ok) { let d = null; try { d = (await r.json()).detail; } catch (e) { /* not json */ } throw new Error(typeof d === 'string' ? d : 'HTTP ' + r.status); }
     const rd = r.body.getReader(), dec = new TextDecoder(); let buf = '';
     for (;;) {
@@ -423,6 +424,11 @@
     let dirty = false, runId = sessionStorage.getItem('vtb.v2.vpcRun') || '', runRec = null, stepsHtml = '';
     const planRunId = pr.run && (pr.run.steps.find((s) => s.key === 'vperfcheck') || {}).run_id;
     if (!runId && planRunId) runId = planRunId;
+    // a run started in another tab, or before the browser was closed, is still the one to show
+    const [allRuns, jobs] = await Promise.all([V2.get('/api/runs', { quiet: true }).catch(() => []),
+      V2.get('/api/jobs?kind=vperfcheck', { quiet: true }).then((x) => x.jobs || []).catch(() => [])]);
+    const liveVpc = (allRuns || []).find((r) => r.group === 'vperfcheck');
+    if (liveVpc && liveVpc.run_id !== runId) runId = liveVpc.run_id;
 
     const body = () => {
       const v = (id) => { const el = $('#' + id, main); return el ? el.value.trim() : ''; };
@@ -568,6 +574,13 @@
     };
     draw();
     if (runId) track(runId);
+    // a pre-check or SSH trust step that is still running (or ended in the last 15 minutes) shows again
+    const lastJob = jobs[0];
+    if (lastJob && (lastJob.running || Date.now() / 1000 - (lastJob.ended || 0) < 900)) {
+      const b = lastJob.running ? $('[data-act=' + ({ precheck: 'precheck', setup: 'trust', test: 'trusttest', remove: 'trustremove' }[(lastJob.meta || {}).action] || 'precheck') + ']', main) : null;
+      const follow = () => steps('/api/jobs/' + encodeURIComponent(lastJob.id) + '/follow', null, t(lastJob.title));
+      if (b) busy(b, follow); else follow();
+    }
     const mark = () => { dirty = true; const d = $('#vdirty', main); if (d) d.hidden = false; };
     on(main, 'input', (e) => { if (e.target.closest('.tile') && !['vak', 'vsk'].includes(e.target.id)) mark(); preview(); });
     on(main, 'change', async (e) => {

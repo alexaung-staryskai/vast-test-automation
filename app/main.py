@@ -24,6 +24,7 @@ from . import workbench as wbm
 from . import advisor
 from . import plans as plansm
 from . import fio as fiom
+from .jobs import Jobs
 from .config import ROOT, NoSiteError, TemplateError, _expand_env, coerce_var, config_path, load_config, render
 from .ssh import Session, SessionManager
 from .vms import Provisioner, VMSClient, now_iso
@@ -187,13 +188,23 @@ async def _idle_console_reaper() -> None:
     while True:
         await asyncio.sleep(60)
         try:
-            if state.site is None:
-                continue
-            minutes = float((state.cfg.get("ssh") or {}).get("idle_close_minutes", 60) or 0)
-            for label in await state.sessions.reap_idle(minutes * 60):
-                print(f"Closed idle console {label} (no page attached for {minutes:g} min)", flush=True)
+            await _reap_idle_once()
         except Exception as e:  # noqa: BLE001 - never let the loop die
             print(f"idle console reaper: {type(e).__name__}: {e}", flush=True)
+
+
+async def _reap_idle_once() -> list[str]:
+    """One round of the idle close. A plan run, the workbench and the checks use the consoles with no page
+    attached, so nothing is closed while one of them runs (2.1.3)."""
+    if state.site is None:
+        return []
+    if _restart_blockers() or JOBS.running() or _path_check_running():
+        return []
+    minutes = float((state.cfg.get("ssh") or {}).get("idle_close_minutes", 60) or 0)
+    gone = await state.sessions.reap_idle(minutes * 60)
+    for label in gone:
+        print(f"Closed idle console {label} (no page attached for {minutes:g} min)", flush=True)
+    return gone
 
 
 @app.on_event("startup")
@@ -2520,6 +2531,65 @@ async def vperfcheck_stop(b: VpcIn) -> dict:
     return {"ok": rc == 0, "output": out}
 
 
+JOBS = Jobs()   # step-by-step checks that keep running when the page is reloaded or left (2.1.3)
+
+
+def _path_check_running() -> bool:
+    wb = getattr(state, "workbench", None)
+    return bool(wb is not None and (getattr(wb, "path", None) or {}).get("running"))
+
+
+@app.get("/api/jobs")
+def list_jobs(kind: str | None = None) -> dict:
+    """Checks started from a page (newest first), running or recently ended: a page that comes back follows them."""
+    return {"jobs": JOBS.list(kind)}
+
+
+@app.get("/api/jobs/{job_id}/follow")
+async def follow_job(job_id: str, start: int = 0):
+    """The job's NDJSON lines from `start`, then the new ones until it ends."""
+    from fastapi.responses import StreamingResponse
+    job = JOBS.get(job_id)
+    if not job:
+        raise HTTPException(404, "No such check (the app may have restarted)")
+    return StreamingResponse(job.follow(start), media_type="application/x-ndjson")
+
+
+@app.get("/api/activity")
+def activity() -> dict:
+    """What is running on this site right now, for the indicator every screen shows (2.1.3)."""
+    items: list[dict] = []
+    if state.site is None:
+        return {"items": items}
+    pr = getattr(state, "plan_runner", None)
+    plan_active = pr is not None and pr.active
+    if plan_active:
+        v = pr.view() or {}
+        items.append({"kind": "plan", "label": v.get("plan_name") or "Test plan", "what": "Test plan running",
+                      "href": "#/site/run", "started": v.get("started")})
+    wb = getattr(state, "workbench", None)
+    if wb is not None and not plan_active:
+        if wb.phase == "checking":
+            items.append({"kind": "check", "label": "Environment check", "what": "Check running", "href": "#/site/network"})
+        elif wb.active:
+            items.append({"kind": "workbench", "label": "Auto Performance Workbench", "what": "Test running", "href": "#/site/run"})
+        if (wb.path or {}).get("running"):
+            items.append({"kind": "check", "label": "Network path check", "what": "Check running", "href": "#/site/network"})
+    for r in state.sessions.runs.values():
+        if r.get("status") != "running":
+            continue
+        if r.get("group") == "vperfcheck":
+            items.append({"kind": "vperfcheck", "label": "VAST health check (vperfcheck)", "what": "Test running",
+                          "href": "#/site/vperfcheck"})
+        elif r.get("group") not in ("workbench",) and not plan_active:
+            items.append({"kind": "command", "label": r.get("label") or r.get("group") or "Command", "what": "Command running",
+                          "href": "#/site/consoles"})
+    for j in JOBS.running():
+        items.append({"kind": j.kind, "label": j.title, "what": "Check running",
+                      "href": "#/site/vperfcheck" if j.kind == "vperfcheck" else "#/site"})
+    return {"items": items}
+
+
 class VpcTrustIn(BaseModel):
     coordinator: str
     hosts: list[str] = []
@@ -2551,7 +2621,9 @@ async def vperfcheck_trust(b: VpcTrustIn):
                                      "ok": ok, "at": results_now()})
         yield (json.dumps({"t": "done", "ok": ok}) + "\n").encode()
 
-    return StreamingResponse(stream(), media_type="application/x-ndjson")
+    title = {"setup": "Set up SSH trust", "test": "SSH from the coordinator to each machine", "remove": "Remove SSH trust"}[b.action]
+    job = JOBS.start("vperfcheck", title, stream(), {"action": b.action, "coordinator": coord.client["name"]})
+    return StreamingResponse(job.follow(), media_type="application/x-ndjson")
 
 
 @app.post("/api/vperfcheck/precheck")
@@ -2650,7 +2722,8 @@ async def vperfcheck_precheck(b: VpcIn):
             yield ev("dataset", "Dataset", "failed", KEEP_OTHER.format(last=last or "none yet", target=plan["target"]))
         yield (json.dumps({"t": "done", "ok": ok}) + "\n").encode()
 
-    return StreamingResponse(stream(), media_type="application/x-ndjson")
+    job = JOBS.start("vperfcheck", "Pre-check", stream(), {"action": "precheck", "coordinator": coord.client["name"]})
+    return StreamingResponse(job.follow(), media_type="application/x-ndjson")
 
 
 @app.post("/api/vperfcheck/package")
