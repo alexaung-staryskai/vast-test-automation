@@ -393,3 +393,10 @@ Last updated: 2026-12-16.
 - **Limits** are judged per round from figures the app already has: elbencho's result ÷ clients against the NIC (not
   NIC counters: RDMA traffic doesn't show in them), /proc/stat CPU, QoS, the expected figure.
 - **Remount** only after approval, only nconnect (to 16), only when nothing is saturated; it times out to Skip.
+
+- **Cool-downs outside the budgets** (1.17.0): with them inside, a 30 s write → read cool-down cost the read area a
+  round (write got 3 rounds, read 2). Deadlines now run on a clock that stops while cooling down.
+- **Mount suggestions** (1.17.0) are computed from what the check already has (NIC speed, VAST NFS driver, VIP pool,
+  CNodes, rsize) with fixed rules (2.5 GB/s per TCP connection, 88 % of line rate, read-ahead = nconnect × rsize within
+  4-64 MB, never lowered when in range); they are applied as workbench settings on top of the site's mount options,
+  never written to the site config.

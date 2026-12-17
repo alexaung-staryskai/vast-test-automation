@@ -4,6 +4,18 @@ The app's version is in [`VERSION`](VERSION) and shows next to the title in the 
 Bump it with every change you push: **major** for changes that break existing sites or configs,
 **minor** for new features, **patch** for fixes and docs.
 
+## 1.17.0
+- **UI languages: 한국어 and 日本語** join English, 简体中文, 繁體中文 and Bahasa Indonesia in the language picker, for
+  every translated string, with Korean / Japanese fonts. Not yet reviewed by native speakers.
+- **🧪 Auto Performance Workbench: mount settings for this environment.** The environment check suggests, per NFS
+  protocol and with the reason, **nconnect** (enough 2.5 GB/s connections for the clients' NIC, 4 / 8 / 16), **spreading
+  over all VIPs** (VAST NFS client `remoteports`, so a client uses every CNode, not one) and **read-ahead** (one rsize
+  per connection, 4-64 MB; kept when already in range). **⚙ Use suggested mount settings** puts them in the settings
+  and checks again. The Protocols table has new **nconnect** and **all VIPs** fields, applied on top of the mount
+  settings; nconnect over 16 without the VAST NFS driver fails the check.
+- **Cool-downs no longer use up the budget**: the budget's clock stops while cooling down, so a cool-down never costs
+  a round (the plan's total time includes them). The between-rounds cool-down no longer runs twice after the dataset.
+
 ## 1.16.0
 - **🧪 Auto Performance Workbench**, step 2 of 3: the **tuning rounds**. Each round is a distributed elbencho run from
   the coordinator (`--hostsfile`, `--timelimit`), saved as a performance run (group `workbench`). A dataset of large

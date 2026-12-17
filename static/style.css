@@ -25,6 +25,8 @@
 body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
 :root:lang(zh-CN) body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif; }
 :root:lang(zh-TW) body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang TC", "Microsoft JhengHei", "Noto Sans CJK TC", sans-serif; }
+:root:lang(ko) body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans CJK KR", sans-serif; word-break: keep-all; }
+:root:lang(ja) body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic UI", Meiryo, "Noto Sans CJK JP", sans-serif; }
 .topbar-end { margin-left: auto; flex-wrap: nowrap; }
 .lang-sel { max-width: 150px; }
 code, pre, .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px; }
@@ -1080,3 +1082,17 @@ input.masked:placeholder-shown { -webkit-text-security: none; text-security: non
 .wb .wb-tgt { position: absolute; top: 0; bottom: 0; pointer-events: none;
   left: calc(var(--lab) + 8px + (100% - var(--lab) - var(--val) - 16px) * var(--tgtf, 0)); border-left: 2px dashed var(--text); opacity: .8; }
 .wb .wb-tgt em { position: absolute; top: -2px; left: 4px; font-size: 10.5px; font-style: normal; color: var(--text); white-space: nowrap; }
+
+/* workbench: nconnect cell + mount suggestions */
+.wb .wb-nccell { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.wb .wb-nccell .wb-in-xs { width: 72px; }
+.wb .wb-spr { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; cursor: pointer; }
+.wb .wb-sgpanel { margin-top: 12px; }
+.wb .wb-sg-h { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; }
+.wb .wb-sg-h h4 { margin: 0; }
+.wb .wb-sgcard { display: grid; gap: 6px; padding: 12px 14px; margin-bottom: 10px; border: 1px solid var(--border); border-radius: 10px; background: var(--panel); }
+.wb .wb-sgt th[scope="row"] { white-space: nowrap; font-weight: 600; }
+.wb .wb-sgt td { vertical-align: top; }
+.wb .wb-sgt td.mono { white-space: nowrap; }
+.wb .wb-sgt tr.chg td.mono b { color: var(--warn); }
+.wb .wb-tag { white-space: nowrap; }

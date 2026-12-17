@@ -64,7 +64,8 @@ function wbSettingsFromForm() {
     const row = $(`#wbProtos tr[data-p="${p}"]`);
     s.protocols[p] = { enabled: $(".wb-on", row).checked, budget_min: $(".wb-budget", row).value };
     if (p === "s3") s.protocols[p].bucket = $(".wb-path", row).value.trim();
-    else Object.assign(s.protocols[p], { path: $(".wb-path", row).value.trim(), read_ahead_kb: $(".wb-ra", row).value });
+    else Object.assign(s.protocols[p], { path: $(".wb-path", row).value.trim(), read_ahead_kb: $(".wb-ra", row).value,
+      nconnect: $(".wb-nc", row).value.trim() || null, spread: $(".wb-spread", row).checked });
   }
   for (const a of Object.keys(WB_AREAS)) {
     const row = $(`#wbTargets [data-a="${a}"]`);
@@ -94,7 +95,7 @@ function wbRenderClients() {
 function wbRenderSettings() {
   const st = WB.st, s = st.settings, view = (st.view?.protocols || []).map((x) => String(x).toUpperCase());
   wbRenderClients();
-  $("#wbProtos").innerHTML = `<thead><tr><th class="wb-ck"><span class="sr-only">Test</span></th><th>Protocol</th><th>Mount path on the clients / S3 bucket</th><th>Read-ahead</th><th>Budget</th></tr></thead><tbody>${
+  $("#wbProtos").innerHTML = `<thead><tr><th class="wb-ck"><span class="sr-only">Test</span></th><th>Protocol</th><th>Mount path on the clients / S3 bucket</th><th title="TCP connections per mount; empty = as in the mount settings (Clients · Mount)">nconnect</th><th>Read-ahead</th><th>Budget</th></tr></thead><tbody>${
     Object.entries(WB_PROTOS).map(([p, name]) => {
       const c = s.protocols[p] || {}, onView = !view.length ? null : view.includes(WB_VIEW_KEY[p]);
       const path = p === "s3"
@@ -105,6 +106,8 @@ function wbRenderSettings() {
       return `<tr data-p="${p}" class="${c.enabled ? "" : "wb-off"}"><td class="wb-ck"><input type="checkbox" class="wb-on" ${c.enabled ? "checked" : ""} aria-label="Test ${name}"></td>
         <td><div class="wb-name" translate="no">${name}</div>${tag}</td>
         <td>${path}</td>
+        <td>${p === "s3" ? `<span class="muted small">n/a</span>` : `<div class="wb-nccell"><span class="wb-in wb-in-xs"><input type="number" class="wb-nc" min="1" max="64" step="1" value="${esc(c.nconnect ?? "")}" placeholder="as set" aria-label="${name} nconnect"></span>
+          <label class="wb-spr small" title="VAST NFS client: remoteports over every VIP in the pool, so each client uses every CNode"><input type="checkbox" class="wb-spread" ${c.spread ? "checked" : ""}> all VIPs</label></div>`}</td>
         <td>${p === "s3" ? `<span class="muted small">n/a</span>` : `<span class="wb-in wb-in-s"><input type="number" class="wb-ra" min="0" step="1" value="${esc(c.read_ahead_kb ?? "")}" aria-label="${name} read-ahead"><span class="wb-sfx">KB</span></span>`}</td>
         <td><span class="wb-in wb-in-xs"><input type="number" class="wb-budget" min="1" step="1" value="${esc(c.budget_min ?? 15)}" aria-label="${name} time budget"><span class="wb-sfx">min</span></span></td></tr>`;
     }).join("")}</tbody>`;
@@ -145,7 +148,7 @@ function wbSummary() {
   const tg = Object.entries(s.targets).filter(([, t]) => t.on).map(([a, t]) => `${WB_AREAS[a][0].toLowerCase()} ${t.value || "?"} ${WB_AREAS[a][1]}`);
   box.innerHTML = [`<b>${s.clients.length}</b> client${s.clients.length === 1 ? "" : "s"}${s.clients[0] ? ` (${esc(s.clients[0])} coordinates)` : ""}`,
     protos.length ? `<b>${protos.map((p) => WB_PROTOS[p]).join(", ")}</b>` : `<span class="err">no protocol ticked</span>`,
-    `about <b>${mins}</b> min`, tg.length ? esc(tg.join(", ")) : `<span class="err">no target ticked</span>`].join(" · ");
+    `about <b>${mins}</b> min`, tg.length ? esc(tg.join(" · ")) : `<span class="err">no target ticked</span>`].join(" · ");
 }
 $("#t7").addEventListener("click", (e) => { if (e.target.dataset?.goto) { e.preventDefault(); showTab(e.target.dataset.goto); } });
 
@@ -279,7 +282,7 @@ function wbRenderChecks(st) {
   const vms = vmsRows.length ? `<section class="wb-panel"><h4>VMS</h4><dl class="wb-kv">${vmsRows.map((r) => `<dt>${icon(r.status)}${esc(r.item)}</dt><dd class="${r.status}">${esc(r.detail)}</dd>`).join("")}</dl>
     ${others.length ? `<h4>Other</h4><dl class="wb-kv">${others.map((r) => `<dt>${icon(r.status)}${esc(r.group)} · ${esc(r.item)}</dt><dd class="${r.status}">${esc(r.detail)}</dd>`).join("")}</dl>` : ""}</section>` : "";
   box.innerHTML = `<details class="wb-details wb-env" ${open || fails.length ? "open" : ""}><summary><b>Environment check</b> <span class="small ${fails.length ? "err" : warns.length ? "wb-warn" : "okmsg"}">· ${checking ? "checking…" : fails.length ? `${fails.length} to fix` : "passed"}${warns.length ? ` · ${warns.length} warning(s)` : ""}</span></summary>
-    ${head}${issues}<div class="wb-env-grid">${cl}${vms}</div>${wbTargetsPanel(st)}</details>`;
+    ${head}${issues}<div class="wb-env-grid">${cl}${vms}</div>${wbSuggestPanel(st)}${wbTargetsPanel(st)}</details>`;
 }
 
 /* targets against what the hardware allows: one card per target, a bar per ceiling, the target as a dashed line */
@@ -318,6 +321,29 @@ function wbTargetsPanel(st) {
     <div class="wb-tcards">${cards.join("")}</div>
     <div class="small muted wb-realnote">Realistic = the lowest ceiling: the clients' NICs × 88 % (read) / 75 % (write), the cluster's front-end network × the same share, the cluster's expected performance (Performance report settings) and the QoS limit. A mount without nconnect or VAST multipath stops at about 2.5 GB/s per client.</div></section>`;
 }
+/* nconnect, VAST multipath and read-ahead the check suggests for this environment, per NFS protocol */
+function wbSuggestDiff(st) {
+  return Object.entries(st.suggest || {}).filter(([p, g]) => st.settings.protocols?.[p]?.enabled
+    && (g.nconnect.value !== g.nconnect.cur || (g.spread.value && !g.spread.cur) || g.read_ahead.value !== g.read_ahead.cur));
+}
+function wbSuggestPanel(st) {
+  const sg = Object.entries(st.suggest || {}).filter(([p]) => st.settings.protocols?.[p]?.enabled);
+  if (!sg.length) return "";
+  const row = (label, now, sug, why, changed) => `<tr class="${changed ? "chg" : ""}"><th scope="row">${esc(label)}</th><td class="mono">${esc(now)}</td>
+    <td class="mono"><b>${esc(sug)}</b>${changed ? ` <span class="wb-badge warn">change</span>` : ` <span class="wb-badge ok">fits</span>`}</td><td class="small muted">${esc(why)}</td></tr>`;
+  const cards = sg.map(([p, g]) => {
+    const yes = (v) => (v ? "yes" : "no");
+    return `<div class="wb-sgcard"><div class="wb-tc-h"><b translate="no">${esc(WB_PROTOS[p])}</b><span class="muted small">${g.vastnfs ? "VAST NFS client on every client" : "Linux NFS client"}</span></div>
+      <table class="wb-table wb-sgt"><thead><tr><th></th><th>Now</th><th>Suggested</th><th>Why</th></tr></thead><tbody>
+      ${row("nconnect", g.nconnect.cur, g.nconnect.value, g.nconnect.why, g.nconnect.value !== g.nconnect.cur)}
+      ${row("Spread over all VIPs", yes(g.spread.cur), g.spread.value ? `yes (${g.spread.option})` : "no", g.spread.why, g.spread.value && !g.spread.cur)}
+      ${row("Read-ahead", `${g.read_ahead.cur} KB`, `${g.read_ahead.value} KB`, g.read_ahead.why, g.read_ahead.value !== g.read_ahead.cur)}
+      </tbody></table></div>`;
+  }).join("");
+  const diff = wbSuggestDiff(st);
+  return `<section class="wb-panel wb-sgpanel"><div class="wb-sg-h"><h4>Mount settings for this environment</h4>${diff.length && !wbActive() ? `<button class="btn sm" data-wb="suggest" title="Put these values in the Protocols settings and check again">⚙ Use suggested mount settings</button>` : ""}</div>
+    ${cards}<div class="small muted wb-realnote">nconnect: one TCP connection carries about 2.5 GB/s, and a client gets about 88 % of its NIC; 16 is the Linux NFS client's maximum. A mount talks to one VIP (one CNode) unless the VAST NFS client spreads it with remoteports. Read-ahead only matters for buffered reads (the read-throughput round's "buffered" step); the other rounds use direct I/O.</div></section>`;
+}
 const wbBytes = (n) => (n >= 1e12 ? `${(n / 1e12).toFixed(1)} TB` : `${Math.round(n / 1e9)} GB`);
 
 /* Start / Stop / Check again, and the realistic targets, under the Environment check */
@@ -327,6 +353,8 @@ function wbCheckBar(st) {
   if (ph === "checked" && !st.leftover) b.push(`<button class="btn primary" data-wb="start" title="Prepare the clients (services, mounts, read-ahead) and run the test">▶ Start automatic testing</button>`);
   if (["checked", "check_failed", "done", "stopped", "failed"].includes(ph)) b.push(`<button class="btn" data-wb="recheck">↻ Check again</button>`);
   if (real.length && !wbActive()) b.push(`<button class="btn" data-wb="realistic" title="Put these values in the targets and check again">🎯 Use realistic targets: ${real.map(([a, r]) => `${esc(WB_AREAS[a][0].toLowerCase())} ${r.value} GB/s`).join(", ")}</button>`);
+  const sd = wbSuggestDiff(st);
+  if (sd.length && !wbActive()) b.push(`<button class="btn" data-wb="suggest" title="Put the suggested nconnect, VIP spreading and read-ahead in the Protocols settings and check again">⚙ Use suggested mount settings</button>`);
   if (wbActive() && ph !== "restoring") b.push(`<button class="btn danger" data-wb="stop">■ Stop${ph === "checking" ? "" : " &amp; restore"}</button>`);
   return b.length ? `<div class="btn-row wb-checkbar">${b.join("")}</div>` : "";
 }
@@ -339,6 +367,16 @@ $("#wbChecks").addEventListener("click", (e) => {
   if (act === "start") return $("#wbStart").click();
   if (act === "stop") return $("#wbStop").click();
   if (act === "recheck") return busy(btn, () => wbCheckEnv(false));
+  if (act === "suggest") {
+    Object.entries(WB.st.suggest || {}).forEach(([p, g]) => {
+      const row = $(`#wbProtos tr[data-p="${p}"]`);
+      if (!row) return;
+      if (g.nconnect.value !== g.nconnect.cur) $(".wb-nc", row).value = g.nconnect.value;
+      if (g.spread.value && !g.spread.cur) $(".wb-spread", row).checked = true;
+      $(".wb-ra", row).value = g.read_ahead.value;
+    });
+    return busy(btn, () => wbCheckEnv(false));
+  }
   if (act === "realistic") {
     Object.entries(WB.st.realistic || {}).forEach(([a, r]) => {
       const row = $(`#wbTargets [data-a="${a}"]`);

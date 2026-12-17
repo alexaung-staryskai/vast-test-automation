@@ -21,6 +21,7 @@ from __future__ import annotations
 import asyncio
 import copy
 import json
+import math
 import re
 import shlex
 import time
@@ -55,8 +56,11 @@ DEFAULTS: dict[str, Any] = {
     # idle seconds: between rounds, between the write and the read areas, between protocols
     "cooldown": {"round": 0, "rw": 30, "proto": 30},
     "protocols": {
-        "nfs3": {"enabled": True, "path": "/mnt/vast-bench-nfs3", "read_ahead_kb": 16384, "budget_min": 15},
-        "nfs4": {"enabled": False, "path": "/mnt/vast-bench-nfs4", "read_ahead_kb": 16384, "budget_min": 15},
+        # nconnect: None = as in the mount settings (Clients · Mount); spread: add VAST multipath over every VIP
+        "nfs3": {"enabled": True, "path": "/mnt/vast-bench-nfs3", "read_ahead_kb": 16384, "budget_min": 15,
+                 "nconnect": None, "spread": False},
+        "nfs4": {"enabled": False, "path": "/mnt/vast-bench-nfs4", "read_ahead_kb": 16384, "budget_min": 15,
+                 "nconnect": None, "spread": False},
         "s3": {"enabled": False, "bucket": "", "budget_min": 15},
     },
     "targets": {"read_tp": {"on": True, "value": None}, "write_tp": {"on": True, "value": None},
@@ -136,6 +140,8 @@ def validate(raw: dict) -> dict:
             errs.append(f"{name} path on the clients: NFSv3 and NFSv4 need different paths")
         paths[p] = c["path"]
         c["read_ahead_kb"] = chk(lambda: _num(c["read_ahead_kb"], f"{name} read-ahead (KB)", 0, 1048576, True))
+        c["nconnect"] = None if c.get("nconnect") in (None, "") else chk(lambda: _num(c["nconnect"], f"{name} nconnect", 1, 64, True))
+        c["spread"] = bool(c.get("spread"))
     areas = [a for a in AREAS if s["targets"][a].get("on")]
     if not areas:
         errs.append("Tick at least one target area")
@@ -341,6 +347,7 @@ class Workbench:
         self.proposal: dict | None = None
         self._decision = asyncio.Event()
         self._opts: dict[str, str] = {}  # proto -> mount options after an approved remount
+        self._cooled = 0.0              # seconds spent cooling down (not taken from the budgets)
         last = self._load("last")       # the last finished test: its rounds stay for the report after a restart
         if last.get("rounds"):
             self.rounds, self.results, self.plan = last["rounds"], last.get("results") or {}, last.get("plan")
@@ -388,7 +395,7 @@ class Workbench:
                 "ledger": [{k: v for k, v in e.items() if k != "id"} for e in self.ledger],
                 "leftover": bool(self.ledger) and not self.active, "tuning_ready": TUNING_READY,
                 "coordinator": (self.settings.get("clients") or [None])[0],
-                "realistic": self.cluster.get("realistic") or {},
+                "realistic": self.cluster.get("realistic") or {}, "suggest": self.cluster.get("suggest") or {},
                 "rounds": self.rounds, "results": self.results, "proposal": self.proposal, "skip": self._skip}
 
     def series_since(self, since: int) -> dict:
@@ -440,13 +447,27 @@ class Workbench:
 
     # ---- plan (no SSH)
 
+    def _options(self, proto: str) -> str:
+        """The mount options: an approved remount's, else the mount settings' with the workbench's nconnect and
+        VAST multipath (remoteports over every VIP) on top."""
+        if self._opts.get(proto):
+            return self._opts[proto]
+        c = self.settings["protocols"][proto]
+        o = str((self.d.cfg().get(MOUNT_SECTION[proto]) or {}).get("options", "") or "")
+        if c.get("nconnect"):
+            o = re.sub(r"nconnect=[^,]*", f"nconnect={int(c['nconnect'])}", o) if "nconnect=" in o \
+                else (o + ("," if o else "") + f"nconnect={int(c['nconnect'])}")
+        ips = self.d.vip_ips()
+        if c.get("spread") and len(ips) > 1 and not re.search(r"remoteports|spread_", o):
+            o += ("," if o else "") + f"remoteports={ips[0]}-{ips[-1]}"
+        return o
+
     def _mount(self, proto: str, s, idx: int) -> dict:
         """The protocol's mount section from the config, with the workbench's mount point and read-ahead."""
         cfg, c = self.d.cfg(), self.settings["protocols"][proto]
         name = MOUNT_SECTION[proto]
         sec = {**(cfg.get(name) or {}), "mount_point": c["path"], "read_ahead_kb": c["read_ahead_kb"]}
-        if self._opts.get(proto):
-            sec["options"] = self._opts[proto]
+        sec["options"] = self._options(proto)
         if s is None:   # plan with no console open: render for the coordinator's config entry
             coord = (self.settings.get("clients") or [""])[0]
             entry = next((c for c in cfg.get("clients") or [] if isinstance(c, dict) and c.get("name") == coord),
@@ -509,9 +530,13 @@ class Workbench:
             out["protocols"].append(pr)
             out["total_min"] += c["budget_min"]
         cd = s["cooldown"]
-        out["notes"].append(f"Cool-down: {cd['round']} s between rounds, {cd['rw']} s between write and read (both within "
-                            f"the protocol's budget), {cd['proto']} s between protocols.")
-        out["total_min"] = round(out["total_min"] + cd["proto"] * max(0, len(enabled(s)) - 1) / 60, 1)
+        out["notes"].append(f"Cool-down: {cd['round']} s between rounds, {cd['rw']} s between write and read, "
+                            f"{cd['proto']} s between protocols - none of it is taken from a protocol's budget "
+                            "(the budget's clock stops while cooling down).")
+        rw = any(a.startswith("write") for a in ar) and any(a.startswith("read") for a in ar)
+        cool = sum(int(s["protocols"][p]["budget_min"] * 60 / s["round_seconds"]) * cd["round"] + (cd["rw"] if rw else 0)
+                   for p in enabled(s))
+        out["total_min"] = round(out["total_min"] + (cool + cd["proto"] * max(0, len(enabled(s)) - 1)) / 60, 1)
         steps.append({"what": "Stop the elbencho services and remove the hostsfile", "detail": ""})
         steps.append({"what": "Results", "detail": "best result per protocol and area, against the target; report on request"})
         if missing:
@@ -629,6 +654,10 @@ class Workbench:
                 except TemplateError as e:
                     self._row(n, f"{PROTOS[p]} mount", "fail", str(e))
                     continue
+                m = re.search(r"nconnect=(\d+)", opts)
+                if m and int(m.group(1)) > 16 and not f.get("vastnfs"):
+                    self._row(n, f"{PROTOS[p]} mount", "fail", f"nconnect={m.group(1)}: the Linux NFS client allows at most 16 "
+                                                              "(more needs the VAST NFS driver)")
                 if re.search(r"remoteports|spread_", opts) and not f.get("vastnfs"):
                     self._row(n, f"{PROTOS[p]} mount", "fail", "the mount options use VAST multipath (remoteports / spread_*), "
                                                               "but the VAST NFS driver is not installed")
@@ -637,6 +666,7 @@ class Workbench:
 
         await self._check_vms(vip)
         self._estimate()
+        self._suggest()
         failed = [r for r in self.checks if r["status"] == "fail"]
         self.log(f"Check: {len(failed)} problem(s) to fix" if failed else "Check passed", "err" if failed else "ok")
         return not failed
@@ -775,6 +805,81 @@ class Workbench:
             self._row(G, "Read dataset", "ok" if ok else "warn",
                       f"about {fmt_bytes(size)} per protocol (twice the clients' memory, at least 64 GB per client)"
                       + ("" if ok else f" - more than the quota's free {fmt_bytes(free)} for {len(enabled(s))} protocol(s)"))
+
+    def _suggest(self) -> None:
+        """nconnect, VAST multipath and read-ahead for each NFS protocol, from what the check found.
+        - nconnect: enough TCP connections for the client's NIC: one carries about 2.5 GB/s (VAST KB), the client
+          reaches ~88 % of its line rate; rounded up to 4 / 8 / 16 (16 is the Linux NFS client's maximum).
+        - multipath: a plain nconnect mount talks to one VIP, so one CNode; the VAST NFS driver's remoteports spreads
+          the connections over every VIP in the pool.
+        - read-ahead: one rsize (1 MB on VAST) ahead per connection keeps every connection busy on sequential
+          buffered reads; 4 MB at least, 64 MB at most (VAST's useful maximum). Linux's default since 5.4 is 128 KB.
+          Only the buffered read-throughput round uses it: the other rounds use direct I/O."""
+        s, out = self.settings, {}
+        self.cluster["suggest"] = out
+        if not self.facts:
+            return
+        speeds = [(f.get("route") or {}).get("speed") for f in self.facts.values()]
+        known = [x for x in speeds if x]
+        per = min(known) / 8000 if known else None                     # Mb/s -> GB/s, the slowest client
+        vast = bool(self.facts) and all(f.get("vastnfs") for f in self.facts.values())
+        ips = self.d.vip_ips()
+        hw = self.cluster.get("hw") or {}
+        nodes = hw.get("eboxes") or hw.get("cnodes") or self.cluster.get("cnodes")
+        nclients = len(self.facts)
+        for p in [x for x in enabled(s) if x != "s3"]:
+            c = s["protocols"][p]
+            opts = (self.cluster.get("mount_opts") or {}).get(p, "")
+            m = re.search(r"nconnect=(\d+)", opts)
+            cur_nc = int(m.group(1)) if m else 1
+            if per:
+                need = math.ceil(per * self.EFF["read_tp"] / self.SINGLE_TCP_GBS)
+                nc = max(cur_nc, next((n for n in (4, 8, 16) if n >= need), 16))
+                nc_why = (f"a {per * 8:g} Gb/s NIC per client needs about {per * self.EFF['read_tp']:.0f} GB/s; one TCP "
+                          f"connection carries about {self.SINGLE_TCP_GBS:g} GB/s, so at least {need} connection(s)"
+                          + (f"; {nc} rounds that up" if nc > need and nc != cur_nc else "")
+                          + ("; 16 is the Linux NFS client's maximum" if nc == 16 and need > 16 and not vast else ""))
+                if nc == cur_nc and cur_nc >= need:
+                    nc_why = f"already enough: {need} connection(s) needed for a {per * 8:g} Gb/s NIC"
+            else:
+                nc, nc_why = max(cur_nc, 8), "the clients' NIC speed is unknown - 8 is a safe start"
+            cur_sp = bool(re.search(r"remoteports|spread_", opts))
+            if cur_sp:
+                sp, sp_why = True, "the mount options already spread the connections over the VIPs"
+            elif vast and len(ips) > 1:
+                sp, sp_why = True, (f"one mount talks to one VIP, so one CNode; remoteports={ips[0]}-{ips[-1]} spreads every "
+                                    f"client's connections over all {len(ips)} VIPs" + (f" and {nodes} CNodes" if nodes else ""))
+            elif not vast and nodes and nclients < nodes:
+                sp, sp_why = False, (f"without the VAST NFS driver each mount uses one VIP, so {nclients} client(s) reach at "
+                                     f"most {nclients} of the {nodes} CNodes - install the VAST NFS client (vastnfs) to "
+                                     "spread them")
+            elif not vast:
+                sp, sp_why = False, "needs the VAST NFS driver (not installed on every client)"
+            else:
+                sp, sp_why = False, "the VIP pool has a single VIP"
+            m = re.search(r"rsize=(\d+)", opts)
+            rsize_kb = int(m.group(1)) // 1024 if m else 1024
+            if "read_tp" in areas(s):
+                ra = max(4096, min(65536, nc * rsize_kb))
+                ra_why = (f"{nc} connection(s) × one {rsize_kb} KB read each keeps every connection busy on sequential "
+                          "buffered reads (Linux's default is 128 KB; VAST's useful maximum is 65536 KB)")
+                if ra <= c["read_ahead_kb"] <= 65536:
+                    ra, ra_why = c["read_ahead_kb"], (f"already enough: at least {nc} × {rsize_kb} KB for {nc} connection(s), "
+                                                      "and within VAST's useful maximum of 65536 KB")
+            else:
+                ra = c["read_ahead_kb"]
+                ra_why = "no read-throughput target: only that area's buffered round uses read-ahead (the rest is direct I/O)"
+            out[p] = {"nconnect": {"cur": cur_nc, "value": nc, "why": nc_why, "set": c.get("nconnect")},
+                      "spread": {"cur": cur_sp, "value": sp, "why": sp_why, "possible": vast and len(ips) > 1,
+                                 "option": f"remoteports={ips[0]}-{ips[-1]}" if ips else ""},
+                      "read_ahead": {"cur": c["read_ahead_kb"], "value": ra, "why": ra_why},
+                      "vastnfs": vast}
+            diff = [f"nconnect {cur_nc} → {nc}" if nc != cur_nc else "",
+                    "spread over all VIPs" if sp and not cur_sp else "",
+                    f"read-ahead {c['read_ahead_kb']} → {ra} KB" if ra != c["read_ahead_kb"] else ""]
+            diff = [x for x in diff if x]
+            self.log(f"Suggestion · {PROTOS[p]}: " + (", ".join(diff) if diff else "the mount settings already fit this environment"),
+                     "warn" if diff else "ok")
 
     # Realistic share of the line rate that NFS / S3 over TCP reaches with large sequential I/O.
     # Read: VAST quotes ~11 GB/s on one 100 Gb NIC with nconnect and 174 GB/s on 8 x 200 Gb (both ~87-88 %).
@@ -1021,8 +1126,12 @@ class Workbench:
 
     # ---- tuning (step 2)
 
+    # Cool-downs do not use up the budget: deadlines live on a clock that stops while cooling down.
+    def _deadline(self, secs: float) -> float:
+        return time.time() - self._cooled + secs
+
     def _left(self, end: float) -> float:
-        return end - time.time()
+        return end + self._cooled - time.time()
 
     async def _cool(self, secs: float, why: str) -> None:
         """Idle time: nothing runs, so the cluster can settle (write buffer, caches). Stop / Next end it early."""
@@ -1032,12 +1141,17 @@ class Workbench:
         self.log(f"Cool-down {secs} s ({why})", "info")
         prev = dict(self.stage)
         self.stage = {**prev, "cool_until": time.time() + secs}
+        t0 = time.time()
         try:
             end = time.time() + secs
             while time.time() < end and not self._stop and not self._skip:
                 await asyncio.sleep(min(1, end - time.time()))
         finally:
+            took = time.time() - t0
+            self._cooled += took            # the budget's clock stood still meanwhile
             self.stage = {k: v for k, v in self.stage.items() if k != "cool_until"}
+            if self.stage.get("ends_at"):
+                self.stage["ends_at"] += took
 
     def _dataset(self, p: str, n_clients: int) -> dict:
         """Large shared files (objects for S3): any thread count on any client can read them."""
@@ -1274,8 +1388,8 @@ class Workbench:
     async def _tune(self, p: str, sessions: list) -> None:
         s = self.settings
         budget = s["protocols"][p]["budget_min"] * 60
-        end = time.time() + budget
-        self.stage = {"name": "tune", "proto": p, "ends_at": end}
+        end = self._deadline(budget)
+        self.stage = {"name": "tune", "proto": p, "ends_at": time.time() + budget}
         todo = [a for a in AREA_ORDER if a in areas(s)]
         if p == "s3" and "write_iops" in todo:
             todo.remove("write_iops")
@@ -1311,12 +1425,12 @@ class Workbench:
                     break
                 self._skip = "" if self._skip == "area" else self._skip
                 last = self.rounds[-1]["area"] if self.rounds and self.rounds[-1].get("proto") == p else ""
-                if last:
+                if last and last != a:          # the same area: its first trial does the between-rounds cool-down
                     switch = (last.startswith("write") or last == "dataset") and a.startswith("read")
                     await self._cool(s["cooldown"]["rw" if switch else "round"],
-                                     "between write and read" if switch else "between rounds" if last == a else "between areas")
+                                     "between write and read" if switch else "between areas")
                 share = self._left(end) / max(1, len(todo) - k)
-                await self._tune_area(p, a, sessions, ds, time.time() + share, s3,
+                await self._tune_area(p, a, sessions, ds, self._deadline(share), s3,
                                       seed=first if a == "write_tp" else None)
         finally:
             cl.cancel()
@@ -1343,7 +1457,8 @@ class Workbench:
         when it is at least 3 % better; when nothing more helps, repeat the best for a steady-state figure."""
         rs = int(self.settings["round_seconds"])
         label = AREAS[a][0].lower()
-        self.log(f"{PROTOS[p]} {AREAS[a][0]}: tuning until {time.strftime('%H:%M', time.localtime(end))}"
+        self.log(f"{PROTOS[p]} {AREAS[a][0]}: tuning until about {time.strftime('%H:%M', time.localtime(time.time() + self._left(end)))}"
+                 + (" plus cool-downs" if self.settings['cooldown']['round'] else "")
                  + (f", target {fmt_target(a, self.settings['targets'][a]['value'])}" if self.settings['targets'][a]['value'] else ""), "step")
         best: dict | None = seed
         best_cfg = dict(seed["cfg"]) if seed else self._start_cfg(p, a)
@@ -1429,8 +1544,7 @@ class Workbench:
 
     async def _propose_remount(self, p: str, a: str, sessions: list, best: dict) -> bool:
         """Ask the user (they approve in the page) to remount with nconnect=16; the clock keeps running meanwhile."""
-        raw = str((self.d.cfg().get(MOUNT_SECTION[p]) or {}).get("options", ""))
-        cur = self._opts.get(p) or raw
+        cur = self._options(p)
         m = re.search(r"nconnect=(\d+)", cur)
         n = int(m.group(1)) if m else 1
         if n >= 16:

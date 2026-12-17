@@ -12,6 +12,8 @@
 
 The app opens in your browser at **http://127.0.0.1:8080**. The first screen asks you to **create a test site** or open an existing one.
 
+**New to the app?** Follow [firsttest.md](firsttest.md): a step-by-step first test, from the checklist of what you need to the report and the clean-up.
+
 - **First start:** it takes a minute or two. The script creates a Python environment in `.venv` and installs the required packages. Later starts take a few seconds, and the packages are only installed again when `requirements.txt` changes.
 - **Already running?** Running the start script again opens the browser on the running app.
 - **Open a test site directly:** `./run.sh sites/acme-poc` (Windows: `run.bat sites\acme-poc`).
@@ -34,7 +36,7 @@ Local web app (runs on your laptop, over the customer VPN) that automates:
 6. **Auto Performance Workbench**: set targets and time budgets, and the app plans, checks, mounts and (coming next) tunes elbencho towards the targets. See [Auto Performance Workbench](#auto-performance-workbench).
 7. **Reports**: a performance report in PowerPoint and / or Word. See [Performance report](#performance-report-powerpoint-and-word).
 
-The UI is available in English, 简体中文, 繁體中文 and Bahasa Indonesia. See [Languages](#languages).
+The UI is available in English, 简体中文, 繁體中文, Bahasa Indonesia, 한국어 and 日本語. See [Languages](#languages).
 
 ### Test sites
 
@@ -107,14 +109,15 @@ result is "could not be confirmed", never "available". It doesn't reserve the na
 
 ## Languages
 
-English (the default), 简体中文, 繁體中文 (Taiwan terms) and Bahasa Indonesia. The choice is kept in the browser.
+English (the default), 简体中文, 繁體中文 (Taiwan terms), Bahasa Indonesia, 한국어 and 日本語. The choice is kept in the
+browser.
 
 - **Stays in English**: config keys, commands, console output, most messages from the server, the PowerPoint / Word
   reports and the tester manual. Names and phrases typed to confirm a delete are never translated.
 - Dates follow the language. Numbers keep the browser's format, so `1.234` and `1,234` can't swap meaning in results.
 - The translations have not been reviewed by native speakers. Check the delete, cleanup and unmount warnings first.
 - **Adding text**: write it in English in `static/app.js` / `static/index.html`, then add a row to `static/i18n.js`:
-  `[English, zh-CN, zh-TW, id]`. Leave out leading icons and a trailing `:`; `{0}`, `{1}` are the variable parts. Text
+  `[English, zh-CN, zh-TW, id, ko, ja]`. Leave out leading icons and a trailing `:`; `{0}`, `{1}` are the variable parts. Text
   without a row shows in English.
 
 In tab ②, click the title of **Consoles**, **Presets** or **Performance results** to fold or unfold the card; the browser remembers it.
@@ -299,13 +302,14 @@ restore. The results table with the report (step 3) comes next.
 | Setting | What it is |
 | --- | --- |
 | Clients | Tick the clients; open their consoles in tab ② first. The **coordinator** sends the elbencho commands with `--hostsfile` and also generates load. |
-| Protocols | NFSv3, NFSv4, S3. For NFS: the **path on the clients** (the workbench's own mount point, default `/mnt/vast-bench-nfs3` / `-nfs4`) and **read-ahead**; for S3 the bucket (empty = the view's). A **time budget** each. *On the view* shows whether the view has the protocol. |
+| Protocols | NFSv3, NFSv4, S3. For NFS: the **path on the clients** (the workbench's own mount point, default `/mnt/vast-bench-nfs3` / `-nfs4`) **nconnect** (empty = as in the mount settings) with **all VIPs** (VAST NFS client: `remoteports` over the whole VIP pool) and **read-ahead**; for S3 the bucket (empty = the view's). A **time budget** each: the protocol's tuning time, start to finish (dataset write and every area's rounds), split equally over the target areas; cool-downs are not taken from it. *On the view* shows whether the view has the protocol. |
 | Targets | Read throughput, write throughput (GB/s), read IOPS, write IOPS: tick the ones to test, with a target each. The time budget is split over them. |
 | Advanced | Round length (s) and the elbencho service port (1619; the S3 presets use 1617). |
 
 **🔍 Check environment** shows the plan (every step, the mount command, the time per area) and runs the check below;
 nothing is changed on the clients. The **Environment check** card then has **▶ Start automatic testing**, **↻ Check
-again**, **■ Stop** while something runs, and **🎯 Use realistic targets** when a target is above what the hardware allows.
+again**, **■ Stop** while something runs, **🎯 Use realistic targets** when a target is above what the hardware allows,
+and **⚙ Use suggested mount settings** when the check suggests a different nconnect, VIP spreading or read-ahead.
 **▶ Start automatic testing** runs the check once more, then goes on:
 
 1. **Checks the environment** (read-only). Clients: console, sudo, elbencho and its `--timelimit` / `--livecsv`, the
@@ -328,6 +332,17 @@ again**, **■ Stop** while something runs, and **🎯 Use realistic targets** w
    client with 8 × 200 Gb NICs, both about 87-88 % of line rate; a plain mount about 2.5 GB/s. Ethernet + IP + TCP
    headers leave 8960 of 9038 bytes for data at MTU 9000 (99 %) and 1460 of 1538 at MTU 1500 (95 %). Writes usually
    land lower than reads; 75 % is a working assumption until measured.
+
+   **Mount settings for this environment** (per NFS protocol, with the reason; one click puts them in the settings):
+   - **nconnect**: enough TCP connections for the slowest client's NIC: line rate × 88 % ÷ 2.5 GB/s per connection,
+     rounded up to 4 / 8 / 16 (16 is the Linux NFS client's maximum; more fails the check without the VAST NFS
+     driver). A higher nconnect already in the mount settings is kept.
+   - **Spread over all VIPs**: a mount talks to one VIP, so one CNode. With the VAST NFS client on every client, the
+     check suggests `remoteports=<first VIP>-<last VIP>` so each client uses every CNode; without it, it says how many
+     CNodes the clients can reach.
+   - **Read-ahead**: one rsize (1 MB on VAST) ahead per connection, at least 4096 KB and at most 65536 KB (VAST's
+     useful maximum for large streaming reads; Linux's default since 5.4 is 128 KB). A value already in that range is
+     kept. It only matters for the buffered read-throughput step: the other rounds use direct I/O.
 2. Starts `elbencho --service` on every client and writes the hostsfile on the coordinator.
 3. For each protocol: mounts the view (the mount command of ⚙ Configuration → Mount NFSv3 / NFSv4, at the
    workbench's path), sets read-ahead, creates the dataset folder (`<path>/vast-bench-<protocol>`), then **tunes**
@@ -347,7 +362,8 @@ the performance report see it).
 2. **Areas**, writes first: write throughput, write IOPS, read throughput, read IOPS. The budget left is shared
    between the areas still to come.
 3. **Search** per area, keeping a change only when it is at least 3 % better:
-   threads per client (start: a quarter of the cores for throughput, half for IOPS, 8-64; doubled up to 2 × cores, at
+   threads per client (start: a quarter of the cores for throughput, half for IOPS, 8-64; S3 throughput starts at 64,
+   because an S3 thread has one request in flight and there is no queue depth to raise later; doubled up to 2 × cores, at
    most 512; halved once if doubling didn't help) → queue depth (`--iodepth` 2 … 64; not S3) → block size (throughput:
    1m, 4m, 16m, 256k; S3 16m, 64m, 4m) → buffered reads (NFS read throughput: page cache and read-ahead instead of
    `--direct`). Throughput rounds read and write sequentially; IOPS rounds use 4 KiB random I/O (`--rand`).
@@ -363,8 +379,9 @@ network (≥ 85 % of the slowest client's NIC per client), client CPU (≥ 85 %,
 the cluster (≥ 90 % of its expected performance), or nothing saturated yet.
 
 **Cool-down** (Advanced settings, seconds; nothing runs, so the cluster can settle): between rounds (default 0),
-between the write and the read areas (30, e.g. for writes to destage), both within the protocol's budget, and between
-protocols (30, outside the budgets). **■ Stop** and **⏭ Next** end a cool-down early.
+between the write and the read areas (30, e.g. for writes to destage) and between protocols (30). None of it is taken
+from a budget: the budget's clock stops while cooling down, so cool-downs never cost a round; the test takes longer
+instead (the plan's total includes them). **■ Stop** and **⏭ Next** end a cool-down early.
 
 **⏭ Next area** and **⏭ Next protocol** move on after the current round. S3 write IOPS (small-object PUTs) is not
 tuned yet.
