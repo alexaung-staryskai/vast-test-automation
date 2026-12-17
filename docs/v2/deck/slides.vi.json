@@ -1,0 +1,1084 @@
+{
+  "lang": "vi",
+  "_translators": "Translate only the text values. Do not change keys, \"id\", \"layout\", \"kind\", \"tone\", \"primary\" or \"mono\" values. Keep {version} as it is. Keep these words in English: elbencho, fio, vperfcheck, NFSv3, NFSv4, S3, nconnect, remoteports, spread_reads, spread_writes, VMS, VIP, CNode, DBox, QoS, sudo, SSH. Keep button names the same as in the app's translation. Save as slides.<lang>.json (for example slides.zh-CN.json), then run build_deck.py.",
+  "meta": {
+    "deck_title": "VAST Test Bench 2 - Hướng dẫn cho người kiểm thử",
+    "footer": "VAST Test Bench 2 · Hướng dẫn cho người kiểm thử",
+    "version_label": "Phiên bản {version}",
+    "example_label": "Ví dụ"
+  },
+  "slides": [
+    {
+      "id": "title",
+      "layout": "title",
+      "title": "VAST Test Bench 2",
+      "subtitle": "Hướng dẫn cho người kiểm thử",
+      "tagline": "Kiểm thử hiệu năng VAST chuẩn hóa, lặp lại được, từng bước một",
+      "stages": [
+        "Chuẩn bị",
+        "Lập kế hoạch",
+        "Chạy",
+        "Kết quả"
+      ],
+      "notes": "Bộ slide này hướng dẫn người mới chạy bài kiểm thử hiệu năng VAST đầu tiên với VAST Test Bench phiên bản 2. Nội dung đầy đủ có trong docs/v2/manual.vi.md."
+    },
+    {
+      "id": "stages",
+      "layout": "stages",
+      "section": "Tổng quan",
+      "title": "Bạn sẽ làm gì",
+      "subtitle": "Bốn giai đoạn, theo thứ tự thực hiện",
+      "cards": [
+        {
+          "title": "Chuẩn bị",
+          "text": "Kết nối tới cluster, tạo vùng kiểm thử, thêm máy, kiểm tra mạng và mount.",
+          "screens": "Kết nối cluster · Vùng kiểm thử · Máy · Mạng và mount"
+        },
+        {
+          "title": "Lập kế hoạch",
+          "text": "Tạo kế hoạch kiểm thử với các mục tiêu từ sizer. Áp dụng cài đặt đề xuất.",
+          "screens": "Kế hoạch kiểm thử · Cài đặt đề xuất"
+        },
+        {
+          "title": "Chạy",
+          "text": "Ứng dụng kiểm tra môi trường, chạy vperfcheck nếu bạn muốn, rồi chạy từng mục tiêu.",
+          "screens": "Kiểm tra môi trường · Kiểm tra sức khỏe VAST · Chạy trực tiếp"
+        },
+        {
+          "title": "Kết quả",
+          "text": "Đọc số liệu ổn định, tạo báo cáo, trình bày, dọn dẹp.",
+          "screens": "Kết quả · Báo cáo · Dọn dẹp"
+        }
+      ],
+      "notes": "Mỗi giai đoạn trong tài liệu hướng dẫn có ba phần: việc nó làm, việc bạn làm và thế nào là đạt."
+    },
+    {
+      "id": "changed",
+      "layout": "compare",
+      "section": "Tổng quan",
+      "title": "Những gì thay đổi so với 1.x",
+      "subtitle": "Site, kế hoạch kiểm thử và mục tiêu",
+      "left": {
+        "title": "Phiên bản 1.x",
+        "items": [
+          "Các tab ①, ② và Workbench",
+          "Bạn tự chọn bài kiểm thử và cài đặt",
+          "Mỗi lần chạy một kết quả",
+          "Console luôn hiển thị trên màn hình"
+        ]
+      },
+      "right": {
+        "title": "Phiên bản 2",
+        "items": [
+          "Site → kế hoạch kiểm thử → mục tiêu",
+          "Ứng dụng tinh chỉnh từng mục tiêu, kèm lý do cho mỗi bước",
+          "Số liệu ổn định kèm độ dao động",
+          "Console và cài đặt thô nằm trong Chế độ nâng cao"
+        ]
+      },
+      "footnote": "Các màn hình 1.x vẫn có tại /classic, đầy đủ tính năng. Chỉ dùng khi không có kế hoạch kiểm thử nào đang chạy.",
+      "notes": "Mỗi site là một cluster của khách hàng. Một site chứa các kế hoạch kiểm thử. Một kế hoạch kiểm thử chứa các mục tiêu. Chế độ nâng cao là công tắc ở cuối menu bên."
+    },
+    {
+      "id": "checklist",
+      "layout": "checklist",
+      "section": "Trước khi bắt đầu",
+      "title": "Trước khi bắt đầu",
+      "subtitle": "Chuẩn bị sẵn những thứ sau. Dành 1 đến 2 giờ cho site đầu tiên.",
+      "items": [
+        {
+          "title": "VPN của khách hàng",
+          "text": "Đã kết nối, để truy cập VMS và các máy"
+        },
+        {
+          "title": "Địa chỉ VMS và API token",
+          "text": "Hoặc tên người dùng và mật khẩu"
+        },
+        {
+          "title": "Máy khách",
+          "text": "Địa chỉ, người dùng, mật khẩu hoặc khóa; SSH và sudo"
+        },
+        {
+          "title": "Mức đích từ sizer",
+          "text": "GB/s và IOPS cho từng mục tiêu"
+        },
+        {
+          "title": "DBox và CNode",
+          "text": "Từ sizer hoặc VMS"
+        },
+        {
+          "title": "Python 3.10 trở lên",
+          "text": "Trên laptop của bạn"
+        }
+      ],
+      "notes": "Dùng cùng các máy cho mọi lần chạy của một site. Các máy không nên chạy thứ gì khác trong khi kiểm thử."
+    },
+    {
+      "id": "start",
+      "layout": "steps",
+      "section": "1 · Chuẩn bị",
+      "title": "Khởi động ứng dụng và mở Tất cả site",
+      "steps": [
+        "Chạy run.bat (Windows), run.command (macOS) hoặc ./run.sh (Linux).",
+        "Trình duyệt mở http://127.0.0.1:8080.",
+        "Tất cả site liệt kê các site của bạn: mỗi site một cluster của khách hàng.",
+        "Bấm Đến site để mở một site, hoặc + Site mới để tạo site."
+      ],
+      "screen": {
+        "route": "#/",
+        "title": "Tất cả site",
+        "items": [
+          "POC Ngân hàng Hà Nội · Sẵn sàng kiểm thử",
+          "POC Viễn thông TP.HCM · Đang kiểm thử"
+        ],
+        "buttons": [
+          {
+            "text": "+ Site mới",
+            "primary": true
+          },
+          {
+            "text": "Nhập site"
+          },
+          {
+            "text": "Đến site"
+          }
+        ]
+      },
+      "good": "Các site hiển thị dạng thẻ, mỗi thẻ kèm trạng thái.",
+      "notes": "Lần khởi động đầu tiên mất 1 đến 2 phút vì cần cài những gì ứng dụng cần. Ứng dụng chỉ lắng nghe trên laptop của bạn."
+    },
+    {
+      "id": "new-site",
+      "layout": "steps",
+      "section": "1 · Chuẩn bị",
+      "title": "Tạo site",
+      "steps": [
+        "Trong Về site, nhập Tên site và Mô tả.",
+        "Trong Bắt đầu từ, chọn Thiết lập chuẩn, Mẫu, hoặc Sao chép site khác.",
+        "Bấm Tạo site và chuẩn bị.",
+        "Xuất và Nhập site chuyển một site dưới dạng tệp .zip."
+      ],
+      "screen": {
+        "route": "#/new-site",
+        "title": "Site mới",
+        "items": [
+          "Thiết lập chuẩn",
+          "Mẫu",
+          "Sao chép site khác"
+        ],
+        "buttons": [
+          {
+            "text": "Tạo site và chuẩn bị",
+            "primary": true
+          },
+          {
+            "text": "Nhập tệp .zip của site"
+          }
+        ]
+      },
+      "good": "Tổng quan hiển thị Chuẩn bị: xong 0 / 4.",
+      "notes": "Khi xuất, hãy để tắt Kèm cả mật khẩu và khóa S3 đã lưu, trừ khi bạn gửi tệp cho chính mình."
+    },
+    {
+      "id": "cluster",
+      "layout": "steps",
+      "section": "1 · Chuẩn bị",
+      "title": "Kết nối tới VMS",
+      "steps": [
+        "Địa chỉ quản lý: địa chỉ VMS, bắt đầu bằng https://.",
+        "Đăng nhập bằng: API token (hoặc tên người dùng và mật khẩu).",
+        "Nâng cao: đường dẫn API là /api/v8 với VMS 5.5.",
+        "Bấm Kiểm tra kết nối, rồi Lưu và đến vùng kiểm thử."
+      ],
+      "screen": {
+        "route": "#/site/cluster",
+        "title": "Kết nối cluster",
+        "fields": [
+          [
+            "Địa chỉ quản lý",
+            "https://vms.example.com"
+          ],
+          [
+            "Đăng nhập bằng",
+            "API token"
+          ],
+          [
+            "Đường dẫn API",
+            "/api/v8"
+          ]
+        ],
+        "buttons": [
+          {
+            "text": "Kiểm tra kết nối"
+          },
+          {
+            "text": "Lưu và đến vùng kiểm thử",
+            "primary": true
+          }
+        ]
+      },
+      "good": "Đã kết nối: hiển thị tên cluster, phiên bản và trạng thái.",
+      "notes": "Kiểm tra kết nối không thay đổi gì trên cluster. Nếu chứng chỉ là tự ký, hãy tắt Kiểm tra chứng chỉ."
+    },
+    {
+      "id": "test-area",
+      "layout": "steps",
+      "section": "1 · Chuẩn bị",
+      "title": "Vùng kiểm thử: tenant, địa chỉ và giới hạn",
+      "steps": [
+        "Bấm Kiểm tra tên còn trống.",
+        "Hiện bản đồ địa chỉ › Chọn giúp tôi một khối trống (ít nhất 5).",
+        "Bấm Thiết lập vùng kiểm thử, rồi Thiết lập.",
+        "Giới hạn tốc độ › Gỡ để kiểm thử."
+      ],
+      "callout": "Vì sao gỡ giới hạn tốc độ: giới hạn QoS chặn mọi kết quả, và một đợt burst ngắn có thể làm bài kiểm thử ngắn trông nhanh hơn thực tế.",
+      "screen": {
+        "route": "#/site/test-area",
+        "title": "Vùng kiểm thử",
+        "fields": [
+          [
+            "Địa chỉ",
+            "10.20.0.10 – 10.20.0.15"
+          ],
+          [
+            "Giới hạn tốc độ",
+            "Tắt: không giới hạn tốc độ"
+          ]
+        ],
+        "buttons": [
+          {
+            "text": "Thiết lập vùng kiểm thử",
+            "primary": true
+          },
+          {
+            "text": "Gỡ để kiểm thử"
+          }
+        ]
+      },
+      "good": "Đã xong mọi bước thiết lập. Giới hạn tốc độ: Tắt.",
+      "notes": "Vùng kiểm thử là không gian tách biệt chỉ dành cho kiểm thử: tenant, thông tin đăng nhập, nhóm địa chỉ, thư mục và bucket riêng. Không động đến bất cứ thứ gì khác trên cluster. Bấm Bật lại giới hạn khi bạn xong."
+    },
+    {
+      "id": "machines",
+      "layout": "steps",
+      "section": "1 · Chuẩn bị",
+      "title": "Máy: kết nối và cài đặt",
+      "steps": [
+        "Thêm máy: tên, địa chỉ, cách đăng nhập.",
+        "Bấm Kết nối tất cả, rồi Cài phần mềm còn thiếu.",
+        "Driver VAST NFS: khởi động lại máy sau khi cài.",
+        "Máy đầu tiên là máy điều phối. Một máy = một host."
+      ],
+      "screen": {
+        "route": "#/site/machines",
+        "title": "Máy",
+        "items": [
+          "client-01 · máy điều phối · sẵn sàng",
+          "client-02 · sẵn sàng"
+        ],
+        "buttons": [
+          {
+            "text": "Thêm máy"
+          },
+          {
+            "text": "Kết nối tất cả"
+          },
+          {
+            "text": "Cài phần mềm còn thiếu",
+            "primary": true
+          }
+        ]
+      },
+      "good": "N máy · tất cả sẵn sàng.",
+      "notes": "Không thêm cùng một máy hai lần dưới hai tên: việc này nhân đôi tải trên một host và làm sai kết quả. Nếu một máy không kết nối được, hãy dùng Chi tiết › Thử đăng nhập từng bước."
+    },
+    {
+      "id": "network",
+      "layout": "table",
+      "section": "1 · Chuẩn bị",
+      "title": "Giải thích mạng và mount bằng lời đơn giản",
+      "subtitle": "Mạng và mount › Mount, rồi Kiểm tra",
+      "header": [
+        "Cài đặt",
+        "Diễn giải",
+        "Điểm khởi đầu tốt"
+      ],
+      "rows": [
+        [
+          "NFSv3 hoặc NFSv4",
+          "Hai phiên bản NFS. VAST cho biết NFSv3 nhanh hơn.",
+          "NFSv3"
+        ],
+        [
+          "nconnect (Số đường truyền mỗi máy)",
+          "Số kết nối TCP mỗi mount. Mỗi kết nối mang khoảng 2.5 GB/s.",
+          "8 cho mỗi card 100 Gb; tối đa 16 nếu không có driver VAST NFS"
+        ],
+        [
+          "Multipath (remoteports)",
+          "Một mount dùng mọi địa chỉ, nên mọi CNode đều làm việc.",
+          "Bật, khi có driver VAST NFS"
+        ],
+        [
+          "spread_reads, spread_writes",
+          "I/O của một tệp dùng mọi kết nối. Chỉ NFSv3.",
+          "Bật cho NFSv3 khi có driver"
+        ],
+        [
+          "Đọc trước (KB)",
+          "Lượng dữ liệu máy đọc trước. Chỉ khi đọc qua bộ đệm.",
+          "4096 trở lên"
+        ]
+      ],
+      "good": "Đã mount trên N / N, phân tán trên mọi địa chỉ kiểm thử.",
+      "notes": "Các đề xuất trên màn hình này lấy từ hướng dẫn của VAST. Bấm Dùng, rồi Lưu cài đặt mount, rồi Mount lại."
+    },
+    {
+      "id": "plans",
+      "layout": "steps",
+      "section": "2 · Lập kế hoạch",
+      "title": "Kế hoạch kiểm thử: bắt đầu từ kế hoạch có sẵn",
+      "steps": [
+        "Kế hoạch kiểm thử › Kế hoạch mới.",
+        "Bắt đầu từ: chọn một kế hoạch có sẵn.",
+        "Tên, công cụ và máy: giữ dấu chọn Kiểm tra môi trường.",
+        "Mục tiêu: mỗi mục tiêu một mức đích từ sizer. Bấm Tạo kế hoạch."
+      ],
+      "screen": {
+        "route": "#/site/plans/new",
+        "title": "Kế hoạch kiểm thử mới",
+        "items": [
+          "Mốc thông lượng (Throughput baseline)",
+          "I/O ngẫu nhiên nhỏ (IOPS)",
+          "Nghiệm thu đầy đủ",
+          "NFSv3 so với NFSv4"
+        ],
+        "buttons": [
+          {
+            "text": "Tạo kế hoạch",
+            "primary": true
+          }
+        ]
+      },
+      "good": "Trang kế hoạch hiển thị các bước, mục tiêu và thời gian ước tính.",
+      "notes": "Mỗi lần chỉ chạy một kế hoạch kiểm thử. Mẫu kế hoạch trong menu Tất cả site tạo cùng các kế hoạch có sẵn ở bất kỳ site nào."
+    },
+    {
+      "id": "goals",
+      "layout": "cards",
+      "section": "2 · Lập kế hoạch",
+      "title": "Mục tiêu: cần đo gì",
+      "subtitle": "Mục tiêu là một chỉ số cần đo, kèm mức đích",
+      "cards": [
+        {
+          "title": "Giao thức",
+          "text": "NFSv3, NFSv4 hoặc S3"
+        },
+        {
+          "title": "Cần đo gì",
+          "text": "Đọc hoặc ghi; thông lượng (tệp lớn) hoặc IOPS (I/O nhỏ 4 KiB)"
+        },
+        {
+          "title": "Mức đích",
+          "text": "Tối thiểu con số này, từ sizer của khách hàng"
+        },
+        {
+          "title": "Số phút",
+          "text": "Số phút ÷ độ dài vòng = xấp xỉ số vòng"
+        }
+      ],
+      "strip_title": "Thời gian tối thiểu khuyên dùng cho mỗi mục tiêu",
+      "strip": [
+        {
+          "value": "12 phút",
+          "label": "Mục tiêu thông lượng"
+        },
+        {
+          "value": "8 phút",
+          "label": "Mục tiêu IOPS"
+        },
+        {
+          "value": "60 s+",
+          "label": "Độ dài vòng"
+        }
+      ],
+      "notes": "Một mục tiêu thông lượng cần khoảng 10 đến 12 vòng: một vòng mốc cơ sở, các bước thay đổi số luồng, các bước thay đổi độ sâu hàng đợi, 3 kích thước khối, một vòng đọc qua bộ đệm và ít nhất 2 vòng với cài đặt tốt nhất."
+    },
+    {
+      "id": "tools",
+      "layout": "table",
+      "section": "2 · Lập kế hoạch",
+      "title": "elbencho hay fio",
+      "subtitle": "Chọn elbencho trừ khi khách hàng yêu cầu fio",
+      "header": [
+        "",
+        "elbencho (khuyên dùng)",
+        "fio"
+      ],
+      "rows": [
+        [
+          "Cách chạy",
+          "Mọi máy như một bài kiểm thử, từ máy điều phối",
+          "Một job cố định trên mỗi máy; kết quả được cộng dồn"
+        ],
+        [
+          "Tinh chỉnh",
+          "Số luồng, độ sâu hàng đợi, kích thước khối, qua từng vòng",
+          "Không: một lần chạy cố định cho mỗi mục tiêu"
+        ],
+        [
+          "Số liệu ổn định và độ dao động",
+          "Có",
+          "Không"
+        ],
+        [
+          "Giao thức",
+          "NFSv3, NFSv4, S3",
+          "NFSv3, NFSv4 (không có S3)"
+        ],
+        [
+          "Độ trễ",
+          "Không đo trong các vòng tinh chỉnh",
+          "Có"
+        ],
+        [
+          "Trong báo cáo (2.0.0)",
+          "Có",
+          "Chưa có"
+        ]
+      ],
+      "notes": "fio dùng mount của site từ Mạng và mount. Hãy mount thư mục kiểm thử ở đó trước khi chạy kế hoạch fio."
+    },
+    {
+      "id": "suggest",
+      "layout": "steps",
+      "section": "2 · Lập kế hoạch",
+      "title": "Cài đặt đề xuất: Lý do, Nguồn, Áp dụng",
+      "steps": [
+        "Trên kế hoạch, bấm Đề xuất cài đặt.",
+        "Chưa kiểm tra môi trường? Hãy chạy, rồi bấm Tìm lại.",
+        "Đọc Lý do, Hiện tại, Đề xuất và Nguồn. Chưa xác minh = hãy tự cân nhắc.",
+        "Áp dụng, hoặc Áp dụng mọi thay đổi. Mức đích quá cao? Dùng mục tiêu thực tế."
+      ],
+      "screen": {
+        "route": "#/site/plan/…/suggest",
+        "title": "NFSv3: thêm kết nối mỗi mount",
+        "fields": [
+          [
+            "Lý do",
+            "Một kết nối TCP mang khoảng 2.5 GB/s"
+          ],
+          [
+            "Hiện tại",
+            "nconnect=1"
+          ],
+          [
+            "Đề xuất",
+            "nconnect=8"
+          ],
+          [
+            "Nguồn",
+            "MP · MNT · BENCH"
+          ]
+        ],
+        "buttons": [
+          {
+            "text": "Áp dụng",
+            "primary": true
+          }
+        ]
+      },
+      "good": "Chỉ còn các mục ok và info, hoặc bạn biết vì sao một mục thay đổi không áp dụng được.",
+      "notes": "Các quy tắc và nguồn có trong docs/v2/vast-testing-best-practices.md."
+    },
+    {
+      "id": "env-check",
+      "layout": "levels",
+      "section": "3 · Chạy",
+      "title": "Kiểm tra môi trường",
+      "subtitle": "Bước đầu tiên của mọi kế hoạch. Chỉ đọc.",
+      "levels": [
+        {
+          "tone": "ok",
+          "title": "Đạt",
+          "text": "Mọi thứ ổn. Không cần làm gì."
+        },
+        {
+          "tone": "warn",
+          "title": "Nên xem lại",
+          "text": "Kế hoạch vẫn chạy, nhưng kết quả có thể thấp hơn. Hãy sửa nếu được."
+        },
+        {
+          "tone": "bad",
+          "title": "Đang chặn",
+          "text": "Kế hoạch sẽ không bắt đầu. Hãy sửa, rồi bấm Kiểm tra lại."
+        }
+      ],
+      "list_title": "Lỗi chặn thường gặp và cách sửa",
+      "list": [
+        [
+          "Máy chưa kết nối",
+          "Máy › Kết nối tất cả"
+        ],
+        [
+          "Thiếu công cụ",
+          "Máy › Cài phần mềm còn thiếu"
+        ],
+        [
+          "Điểm mount đang được dùng",
+          "Mạng và mount › Unmount"
+        ],
+        [
+          "nconnect trên 16, không có driver",
+          "Giảm xuống 16, hoặc cài driver"
+        ],
+        [
+          "Hai máy, một host",
+          "Gỡ máy trùng ở màn hình Máy"
+        ],
+        [
+          "Lỗi \"View 404\"",
+          "Thiết lập lại vùng kiểm thử"
+        ]
+      ],
+      "notes": "Màn hình kiểm tra còn hiển thị cài đặt mount cho các máy này (Dùng trong kế hoạch) và mục tiêu so với khả năng của phần cứng (Dùng mục tiêu thực tế)."
+    },
+    {
+      "id": "vperfcheck",
+      "layout": "steps",
+      "section": "3 · Chạy",
+      "title": "vperfcheck: kiểm tra sức khỏe của VAST",
+      "steps": [
+        "Mở console của các máy trước.",
+        "Thiết lập vperfcheck › Cài đặt hoặc cập nhật.",
+        "Máy điều phối có thể đăng nhập vào các máy khác › Thiết lập, rồi Kiểm thử.",
+        "Kiểm tra trước, rồi Chạy vperfcheck. Bộ dữ liệu: Chuẩn bị tự động."
+      ],
+      "screen": {
+        "route": "#/site/vperfcheck",
+        "title": "Kiểm tra sức khỏe VAST",
+        "fields": [
+          [
+            "Hồ sơ",
+            "bw · iops · lat"
+          ],
+          [
+            "Bộ dữ liệu",
+            "Chuẩn bị tự động"
+          ]
+        ],
+        "buttons": [
+          {
+            "text": "Kiểm tra trước"
+          },
+          {
+            "text": "Chạy thử"
+          },
+          {
+            "text": "Chạy vperfcheck",
+            "primary": true
+          }
+        ]
+      },
+      "good": "Số liệu của nó giúp phân biệt sự cố cluster với con số elbencho hoặc fio thấp.",
+      "notes": "Chạy một lần cho mỗi site trước kế hoạch đầu tiên, và chạy lại sau khi thêm máy. Tin cậy SSH dùng khóa riêng; không thay đổi gì khác."
+    },
+    {
+      "id": "live",
+      "layout": "anatomy",
+      "section": "3 · Chạy",
+      "title": "Chạy trực tiếp: những gì bạn thấy",
+      "mock": {
+        "steps": [
+          "Kiểm tra ✓",
+          "Mục tiêu 1 ✓",
+          "Mục tiêu 2 …"
+        ],
+        "tiles": [
+          [
+            "Vòng cuối",
+            "31.2 GB/s"
+          ],
+          [
+            "Ổn định đến hiện tại",
+            "31.9 GB/s"
+          ],
+          [
+            "Máy hiện tại",
+            "32.0 GB/s"
+          ]
+        ],
+        "chart": "Tốc độ theo thời gian",
+        "rounds": "Vòng",
+        "why": "Lý do: giữ 64 luồng (+8.1 %)"
+      },
+      "callouts": [
+        {
+          "title": "Tiến độ",
+          "text": "Các bước kiểm tra, sau đó từng mục tiêu"
+        },
+        {
+          "title": "Vòng cuối",
+          "text": "Con số và % so với mục tiêu"
+        },
+        {
+          "title": "Ổn định đến hiện tại",
+          "text": "Giá trị giữa của các vòng với cài đặt tốt nhất"
+        },
+        {
+          "title": "Tốc độ theo thời gian",
+          "text": "Máy và cluster; mỗi vòng một vạch"
+        },
+        {
+          "title": "Vòng",
+          "text": "Số luồng, độ sâu hàng đợi, kích thước khối, kết quả"
+        },
+        {
+          "title": "Dòng Lý do",
+          "text": "Mỗi bước tinh chỉnh kèm lý do"
+        }
+      ],
+      "buttons": [
+        {
+          "text": "Chuyển sang mục tiêu tiếp theo"
+        },
+        {
+          "text": "Chuyển sang giao thức tiếp theo"
+        },
+        {
+          "text": "Dừng và khôi phục máy",
+          "primary": true
+        }
+      ],
+      "notes": "Bạn có thể đóng trang; lần chạy vẫn tiếp tục. Nếu một mục tiêu dưới mức đích và chưa có gì bị dùng hết, bộ tinh chỉnh có thể đề nghị mount lại với nhiều kết nối hơn: Duyệt và mount lại, hoặc Bỏ qua."
+    },
+    {
+      "id": "why",
+      "layout": "example",
+      "section": "3 · Chạy",
+      "title": "Dòng Lý do: bộ tinh chỉnh quyết định thế nào",
+      "subtitle": "Mỗi lần thay đổi một thứ. Chỉ giữ khi tốt hơn ít nhất 3 %.",
+      "lines": [
+        {
+          "text": "mốc cơ sở: 26.4 GB/s - con số cần vượt",
+          "kind": "base"
+        },
+        {
+          "text": "số luồng 32 → 64: 31.2 GB/s, +18.2 % - giữ",
+          "kind": "kept"
+        },
+        {
+          "text": "độ sâu hàng đợi 4 → 8: 31.9 GB/s, +2.2 % - bỏ",
+          "kind": "dropped"
+        },
+        {
+          "text": "khối 4m: 30.8 GB/s, -1.3 % - bỏ",
+          "kind": "dropped"
+        },
+        {
+          "text": "lặp lại cài đặt tốt nhất: 31.3 · 31.5 · 31.0 GB/s",
+          "kind": "base"
+        }
+      ],
+      "items": [
+        {
+          "title": "Số luồng",
+          "text": "Thêm worker song song. Mức song song thấp là nguyên nhân hàng đầu gây kết quả kém."
+        },
+        {
+          "title": "Độ sâu hàng đợi",
+          "text": "Thêm yêu cầu đang xử lý đồng thời cho mỗi worker."
+        },
+        {
+          "title": "Kích thước khối",
+          "text": "Khối lớn được thử trước, để thao tác ghi nhỏ không làm phân mảnh tệp."
+        },
+        {
+          "title": "Vòng đọc qua bộ đệm",
+          "text": "Một vòng đọc có thể dùng đọc trước."
+        }
+      ],
+      "notes": "Khi thời gian của mục tiêu gần hết, bộ tinh chỉnh lặp lại cài đặt tốt nhất. Các vòng đó tạo nên số liệu ổn định."
+    },
+    {
+      "id": "results",
+      "layout": "stats",
+      "section": "4 · Kết quả",
+      "title": "Kết quả: số liệu ổn định",
+      "subtitle": "Báo cáo số liệu ổn định, không phải một vòng may mắn",
+      "tiles": [
+        {
+          "value": "31.3 GB/s",
+          "label": "Kết quả ổn định",
+          "text": "Trung vị của 3 vòng với cài đặt tốt nhất",
+          "tone": "accent"
+        },
+        {
+          "value": "31.5 GB/s",
+          "label": "Vòng đơn tốt nhất",
+          "text": "Chỉ để tham khảo"
+        },
+        {
+          "value": "1.6 %",
+          "label": "Các vòng dao động",
+          "text": "Độ dao động = (cao nhất − thấp nhất) ÷ cao nhất"
+        },
+        {
+          "value": "Đạt",
+          "label": "Kết quả",
+          "text": "Mức đích 30 GB/s",
+          "tone": "ok"
+        }
+      ],
+      "guide_title": "Hướng dẫn đọc độ dao động",
+      "guide": [
+        {
+          "tone": "ok",
+          "title": "5 % trở xuống",
+          "text": "Lặp lại được: hãy báo cáo"
+        },
+        {
+          "tone": "warn",
+          "title": "5 % đến 10 %",
+          "text": "Chạy lại mục tiêu để xác nhận"
+        },
+        {
+          "tone": "bad",
+          "title": "Trên 10 %",
+          "text": "Tìm nguyên nhân, rồi chạy lại"
+        }
+      ],
+      "notes": "Hãy nhắm tới 3 vòng với cài đặt tốt nhất. Nếu màn hình báo Chỉ một vòng dùng cài đặt tốt nhất, con số chỉ là một vòng đơn: hãy cho mục tiêu thêm thời gian."
+    },
+    {
+      "id": "limited",
+      "layout": "table",
+      "section": "4 · Kết quả",
+      "title": "Bị giới hạn bởi: việc làm tiếp",
+      "subtitle": "Kết quả mục tiêu › Điều gì đã kìm hãm",
+      "header": [
+        "Bị giới hạn bởi",
+        "Diễn giải",
+        "Việc làm tiếp"
+      ],
+      "rows": [
+        [
+          "Mạng máy khách",
+          "Card mạng của các máy đã đầy",
+          "Thêm máy, hoặc dùng card nhanh hơn"
+        ],
+        [
+          "CPU máy khách",
+          "Các máy cạn CPU trước",
+          "Thêm máy; thử RDMA"
+        ],
+        [
+          "Giới hạn QoS",
+          "Giới hạn tốc độ đã chặn kết quả",
+          "Vùng kiểm thử › Gỡ để kiểm thử"
+        ],
+        [
+          "Cluster",
+          "Cluster đạt số liệu kỳ vọng",
+          "Hãy báo cáo: đây là con số của cluster"
+        ],
+        [
+          "Chưa có gì bị dùng hết",
+          "Chưa có gì đầy",
+          "Áp dụng đề xuất; chấp nhận mount lại; thêm thời gian"
+        ]
+      ],
+      "notes": "Trong 2.0.0, Giới hạn QoS có thể xuất hiện cả khi kết quả cao hơn nhiều so với giới hạn. Hãy kiểm tra giới hạn ở màn hình Vùng kiểm thử trước."
+    },
+    {
+      "id": "repeat",
+      "layout": "steps",
+      "section": "4 · Kết quả",
+      "title": "Lặp lại và so sánh",
+      "steps": [
+        "Kết quả mục tiêu › Chạy lại mục tiêu này.",
+        "Kết quả › So sánh các lần chạy: con số nên giữ vững.",
+        "Để lặp lại chính xác › Sao chép lệnh.",
+        "Độ dao động trên 10 %? Tìm nguyên nhân, rồi lặp lại."
+      ],
+      "screen": {
+        "route": "#/site/goal/…",
+        "title": "Kết quả mục tiêu",
+        "fields": [
+          [
+            "Kết quả ổn định",
+            "31.3 GB/s"
+          ],
+          [
+            "Các vòng dao động",
+            "1.6 %"
+          ],
+          [
+            "Vòng đơn tốt nhất",
+            "31.5 GB/s"
+          ]
+        ],
+        "buttons": [
+          {
+            "text": "Chạy lại mục tiêu này",
+            "primary": true
+          },
+          {
+            "text": "Sao chép lệnh"
+          }
+        ]
+      },
+      "good": "Hai lần chạy chênh nhau chỉ vài phần trăm.",
+      "notes": "Trong 2.0.0, Chạy lại mục tiêu này tinh chỉnh lại từ đầu và có thể chọn cài đặt tốt nhất khác. Hãy so sánh số liệu ổn định, không so sánh cài đặt."
+    },
+    {
+      "id": "report",
+      "layout": "steps",
+      "section": "4 · Kết quả",
+      "title": "Báo cáo và trình bày",
+      "steps": [
+        "Báo cáo › Nội dung đưa vào: đánh dấu các lần chạy kế hoạch.",
+        "Định dạng và nhãn: PowerPoint, Word hoặc cả hai; Tác giả; Số liệu kỳ vọng.",
+        "Dàn ý: kiểm tra các trang, rồi bấm Tạo báo cáo.",
+        "Trình bày trên màn hình cho buổi họp với khách hàng."
+      ],
+      "screen": {
+        "route": "#/site/report",
+        "title": "Báo cáo",
+        "items": [
+          "PowerPoint, cho buổi họp",
+          "Word, để lưu hồ sơ bằng văn bản"
+        ],
+        "buttons": [
+          {
+            "text": "Trình bày trên màn hình"
+          },
+          {
+            "text": "Tạo báo cáo",
+            "primary": true
+          }
+        ]
+      },
+      "good": "Khách hàng thấy từng mục tiêu: mức đích, số liệu ổn định, độ dao động, đạt hay không đạt.",
+      "notes": "Trong 2.0.0, kết quả fio chưa thể đưa vào báo cáo, và các trang báo cáo hiển thị vòng có cài đặt tốt nhất: hãy trích dẫn số liệu ổn định từ màn hình Kết quả."
+    },
+    {
+      "id": "cleanup",
+      "layout": "flow",
+      "section": "4 · Kết quả",
+      "title": "Dọn dẹp theo đúng thứ tự",
+      "steps": [
+        {
+          "title": "Không có kế hoạch đang chạy",
+          "text": "Kế hoạch kiểm thử hiển thị Đang chạy nếu có"
+        },
+        {
+          "title": "Khôi phục máy",
+          "text": "Ở Tổng quan, nếu còn thay đổi"
+        },
+        {
+          "title": "Unmount",
+          "text": "Mạng và mount › Unmount tất cả"
+        },
+        {
+          "title": "Xuất site",
+          "text": "Mọi thứ, kèm kết quả và nhật ký"
+        },
+        {
+          "title": "Xóa vùng kiểm thử",
+          "text": "Dọn dẹp › Xem trên cluster › Xóa"
+        },
+        {
+          "title": "Thùng rác",
+          "text": "Giữ kết quả; sau đó Chuyển vào Thùng rác"
+        }
+      ],
+      "footnote": "Xóa một kế hoạch sẽ xóa kết quả của nó. Hãy xuất site trước. Không thể khôi phục các mục trên cluster.",
+      "notes": "Dọn dẹp chỉ xóa những gì ứng dụng này đã tạo, theo thứ tự ngược lại, sau khi xem trước. Mọi lần dọn dẹp đều được ghi vào nhật ký xóa."
+    },
+    {
+      "id": "trouble",
+      "layout": "table",
+      "section": "Trợ giúp",
+      "title": "Xử lý sự cố (8 lỗi thường gặp)",
+      "header": [
+        "Triệu chứng",
+        "Cách sửa"
+      ],
+      "rows": [
+        [
+          "Kiểm tra kết nối thất bại",
+          "Đã bật VPN chưa? Kiểm tra địa chỉ; lấy API token mới"
+        ],
+        [
+          "\"View: GET /views/… failed (404)\"",
+          "Thiếu vùng kiểm thử: thiết lập lại ở màn hình Vùng kiểm thử"
+        ],
+        [
+          "Hai máy bị trùng",
+          "Một host được thêm hai lần: gỡ một máy ở màn hình Máy"
+        ],
+        [
+          "Kế hoạch bị từ chối: không có mức đích",
+          "Nhập mức đích cho từng mục tiêu"
+        ],
+        [
+          "Mount: incorrect mount option",
+          "Nạp driver VAST NFS (khởi động lại), hoặc nconnect 16"
+        ],
+        [
+          "Stale file handle",
+          "Mạng và mount › Unmount tất cả, rồi Mount"
+        ],
+        [
+          "Kết quả thấp, độ dao động trên 10 %",
+          "Có lưu lượng khác: chạy lại mục tiêu vào lúc vắng"
+        ],
+        [
+          "Chỉ một vòng với cài đặt tốt nhất",
+          "Cho mục tiêu thêm thời gian (12 phút cho thông lượng)"
+        ]
+      ],
+      "notes": "Bảng đầy đủ có trong tài liệu hướng dẫn, mục 10."
+    },
+    {
+      "id": "method",
+      "layout": "rules",
+      "section": "Phương pháp",
+      "title": "Phương pháp: 8 quy tắc cho con số đáng tin cậy",
+      "rules": [
+        {
+          "title": "Khởi động trước",
+          "text": "Một vòng mốc cơ sở trước khi tinh chỉnh"
+        },
+        {
+          "title": "Mỗi vòng từ 60 s trở lên",
+          "text": "Không đo giai đoạn khởi động hay burst"
+        },
+        {
+          "title": "Bộ dữ liệu lớn",
+          "text": "~4 TB mỗi DBox; > 2 × RAM của máy"
+        },
+        {
+          "title": "Direct I/O",
+          "text": "Đo hệ thống lưu trữ, không phải bộ nhớ máy"
+        },
+        {
+          "title": "Tắt QoS",
+          "text": "Không giới hạn, không burst"
+        },
+        {
+          "title": "Cùng các máy",
+          "text": "Cho mọi lần chạy của một site"
+        },
+        {
+          "title": "Lặp lại, lấy giá trị giữa",
+          "text": "Trung vị của các vòng với cài đặt tốt nhất"
+        },
+        {
+          "title": "Mạng trước tiên",
+          "text": "Kiểm tra trước các mục tiêu"
+        }
+      ],
+      "footnote": "Nguồn: hướng dẫn benchmark của VAST, trong docs/v2/vast-testing-best-practices.md",
+      "notes": "Trong 2.0.0, bộ tinh chỉnh tính kích thước bộ dữ liệu dựa trên bộ nhớ của các máy và thời gian của mục tiêu, chưa dựa trên mức 4 TB cho mỗi DBox. Với bài nghiệm thu chính thức, hãy kiểm tra kích thước bộ dữ liệu trong nhật ký lần chạy."
+    },
+    {
+      "id": "glossary",
+      "layout": "glossary",
+      "section": "Trợ giúp",
+      "title": "Thuật ngữ và liên kết",
+      "terms": [
+        [
+          "Site",
+          "Một cluster của khách hàng"
+        ],
+        [
+          "Kế hoạch kiểm thử",
+          "Mục tiêu, công cụ, máy và các bước kiểm tra"
+        ],
+        [
+          "Mục tiêu",
+          "Giao thức, vùng đo, mức đích, số phút"
+        ],
+        [
+          "Máy",
+          "Máy khách kiểm thử tạo tải"
+        ],
+        [
+          "Máy điều phối",
+          "Máy đầu tiên; điều khiển các máy khác"
+        ],
+        [
+          "Vòng",
+          "Một lần chạy với một bộ cài đặt"
+        ],
+        [
+          "Số liệu ổn định",
+          "Trung vị của các vòng với cài đặt tốt nhất"
+        ],
+        [
+          "Độ dao động",
+          "(cao nhất − thấp nhất) ÷ cao nhất"
+        ],
+        [
+          "Nhóm địa chỉ",
+          "Các VIP của vùng kiểm thử"
+        ],
+        [
+          "nconnect",
+          "Số kết nối TCP mỗi mount NFS"
+        ],
+        [
+          "Đọc trước",
+          "Lượng dữ liệu máy đọc trước"
+        ],
+        [
+          "QoS",
+          "Giới hạn tốc độ; hãy gỡ khi kiểm thử"
+        ]
+      ],
+      "links_title": "Đọc thêm",
+      "links": [
+        "docs/v2/manual.vi.md",
+        "docs/v2/vast-testing-best-practices.md",
+        "Màn hình cổ điển: /classic"
+      ],
+      "notes": "Bảng thuật ngữ đầy đủ có trong tài liệu hướng dẫn, mục 11."
+    },
+    {
+      "id": "limits",
+      "layout": "columns",
+      "section": "Trợ giúp",
+      "title": "Giới hạn đã biết của 2.0.0",
+      "columns": [
+        {
+          "title": "Số liệu",
+          "items": [
+            "Số liệu ổn định có thể quay về một vòng: hãy kiểm tra số vòng",
+            "Con số đọc có thể đến từ vòng đọc qua bộ đệm",
+            "Bộ dữ liệu chưa đạt 4 TB mỗi DBox"
+          ]
+        },
+        {
+          "title": "fio",
+          "items": [
+            "Một lần chạy mỗi mục tiêu: không có độ dao động",
+            "Dùng mount của site, không dùng của kế hoạch",
+            "Chưa có trong báo cáo"
+          ]
+        },
+        {
+          "title": "Kế hoạch và màn hình",
+          "items": [
+            "IOPS ghi S3 không được kiểm thử",
+            "Mỗi lần một kế hoạch; không chạy kiểm thử cổ điển cùng lúc",
+            "Xóa kế hoạch sẽ xóa kết quả của nó"
+          ]
+        }
+      ],
+      "footnote": "Danh sách đầy đủ có trong tài liệu hướng dẫn, mục 13. Các bản sửa được theo dõi trong GitHub issues.",
+      "notes": "Hãy xem CHANGELOG để biết phiên bản sau đã sửa những gì."
+    }
+  ]
+}

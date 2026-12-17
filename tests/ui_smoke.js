@@ -1,6 +1,6 @@
 /* UI smoke test for the v2 screens: loads the page from a running app in jsdom, opens each route and
    reports script errors and empty screens. Needs jsdom (npm i jsdom) and the app running (./run.sh dev/mock-site).
-   Usage: node tests/ui_smoke.js [base-url] [route ...]   e.g. node tests/ui_smoke.js http://127.0.0.1:8090 /site/plans */
+   Usage: [UI_LANG=ja] node tests/ui_smoke.js [base-url] [route ...]   e.g. node tests/ui_smoke.js http://127.0.0.1:8090 /site/plans */
 const { JSDOM, VirtualConsole } = require(process.env.JSDOM_PATH || 'jsdom');
 const base = process.argv[2] || 'http://127.0.0.1:8090';
 const ROUTES = process.argv.slice(3).length ? process.argv.slice(3) : ['/', '/new-site', '/templates', '/recycle', '/settings', '/site',
@@ -15,6 +15,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const html = await (await fetch(base + '/')).text();
   const dom = new JSDOM(html, { url: base + '/', runScripts: 'dangerously', resources: 'usable', pretendToBeVisual: true, virtualConsole: vc,
     beforeParse(w) {
+      if (process.env.UI_LANG) w.localStorage.setItem('vtb.lang', process.env.UI_LANG);
       w.fetch = (u, i) => fetch(new URL(u, base), i);
       w.HTMLDialogElement && (w.HTMLDialogElement.prototype.showModal = function () { this.open = true; });
       w.HTMLDialogElement && (w.HTMLDialogElement.prototype.close = function () { this.open = false; });

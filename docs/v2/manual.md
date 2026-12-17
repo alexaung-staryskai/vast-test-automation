@@ -719,4 +719,5 @@ CHANGELOG for what a later version fixed.
   with **Apply**: add it to the mount options by hand.
 - Some messages still point to the classic screens, for example "Tenants tab → QoS switch". In version 2 this is
   **Test area › Speed limits**.
-- The language menu lists 8 languages, but in 2.0.0 the screens and messages from the app are in English.
+- The screens are translated into all 8 languages, but some messages that come from the app itself (advice reasons,
+  **Why** lines and check details) are still in English. The translations still need a review by native speakers.

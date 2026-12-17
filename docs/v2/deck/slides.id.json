@@ -1,0 +1,1084 @@
+{
+  "lang": "id",
+  "_translators": "Translate only the text values. Do not change keys, \"id\", \"layout\", \"kind\", \"tone\", \"primary\" or \"mono\" values. Keep {version} as it is. Keep these words in English: elbencho, fio, vperfcheck, NFSv3, NFSv4, S3, nconnect, remoteports, spread_reads, spread_writes, VMS, VIP, CNode, DBox, QoS, sudo, SSH. Keep button names the same as in the app's translation. Save as slides.<lang>.json (for example slides.zh-CN.json), then run build_deck.py.",
+  "meta": {
+    "deck_title": "VAST Test Bench 2 - Manual Penguji",
+    "footer": "VAST Test Bench 2 · Manual Penguji",
+    "version_label": "Versi {version}",
+    "example_label": "Contoh"
+  },
+  "slides": [
+    {
+      "id": "title",
+      "layout": "title",
+      "title": "VAST Test Bench 2",
+      "subtitle": "Manual Penguji",
+      "tagline": "Uji performa VAST yang standar dan dapat diulang, langkah demi langkah",
+      "stages": [
+        "Siapkan",
+        "Rencana",
+        "Jalankan",
+        "Hasil"
+      ],
+      "notes": "Deck ini melatih pendatang baru menjalankan uji performa VAST pertamanya dengan VAST Test Bench versi 2. Teks lengkapnya ada di docs/v2/manual.id.md."
+    },
+    {
+      "id": "stages",
+      "layout": "stages",
+      "section": "Ikhtisar",
+      "title": "Apa yang akan Anda lakukan",
+      "subtitle": "Empat tahap, sesuai urutan menjalankannya",
+      "cards": [
+        {
+          "title": "Siapkan",
+          "text": "Tersambung ke klaster, membuat area uji, menambahkan mesin, memeriksa jaringan dan mount.",
+          "screens": "Koneksi klaster · Area uji · Mesin · Jaringan dan mount"
+        },
+        {
+          "title": "Rencana",
+          "text": "Buat rencana uji dengan sasaran dari sizer. Terapkan pengaturan yang disarankan.",
+          "screens": "Rencana uji · Pengaturan yang disarankan"
+        },
+        {
+          "title": "Jalankan",
+          "text": "Aplikasi memeriksa lingkungan, menjalankan vperfcheck bila Anda mau, lalu menjalankan setiap sasaran.",
+          "screens": "Pemeriksaan lingkungan · Pemeriksaan kesehatan VAST · Proses langsung"
+        },
+        {
+          "title": "Hasil",
+          "text": "Baca angka stabil, buat laporan, presentasikan, lalu bersihkan.",
+          "screens": "Hasil · Laporan · Bersihkan"
+        }
+      ],
+      "notes": "Setiap tahap di manual memiliki tiga bagian: apa fungsinya, apa yang Anda lakukan, dan seperti apa hasil yang baik."
+    },
+    {
+      "id": "changed",
+      "layout": "compare",
+      "section": "Ikhtisar",
+      "title": "Apa yang berubah dari 1.x",
+      "subtitle": "Situs, rencana uji, dan sasaran",
+      "left": {
+        "title": "Versi 1.x",
+        "items": [
+          "Tab ①, ②, dan Workbench",
+          "Anda memilih uji dan pengaturan secara manual",
+          "Satu hasil per proses",
+          "Konsol selalu tampil di layar"
+        ]
+      },
+      "right": {
+        "title": "Versi 2",
+        "items": [
+          "Situs → rencana uji → sasaran",
+          "Aplikasi menyetel setiap sasaran, dengan alasan untuk setiap langkah",
+          "Angka stabil beserta sebarannya",
+          "Konsol dan pengaturan mentah di Mode lanjutan"
+        ]
+      },
+      "footnote": "Layar 1.x masih ada di /classic, lengkap dengan semua fiturnya. Gunakan hanya bila tidak ada rencana uji yang berjalan.",
+      "notes": "Satu situs adalah satu klaster pelanggan. Situs berisi rencana uji. Rencana uji berisi sasaran. Mode lanjutan adalah sakelar di bagian bawah menu samping."
+    },
+    {
+      "id": "checklist",
+      "layout": "checklist",
+      "section": "Sebelum memulai",
+      "title": "Sebelum memulai",
+      "subtitle": "Siapkan hal-hal ini. Sediakan 1 hingga 2 jam untuk situs pertama.",
+      "items": [
+        {
+          "title": "VPN pelanggan",
+          "text": "Tersambung, untuk menjangkau VMS dan mesin"
+        },
+        {
+          "title": "Alamat VMS dan token API",
+          "text": "Atau nama pengguna dan kata sandi"
+        },
+        {
+          "title": "Mesin klien",
+          "text": "Alamat, pengguna, kata sandi atau kunci; SSH dan sudo"
+        },
+        {
+          "title": "Target sizer",
+          "text": "GB/s dan IOPS untuk setiap sasaran"
+        },
+        {
+          "title": "DBox dan CNode",
+          "text": "Dari sizer atau VMS"
+        },
+        {
+          "title": "Python 3.10 atau lebih baru",
+          "text": "Di laptop Anda"
+        }
+      ],
+      "notes": "Gunakan mesin yang sama untuk setiap proses di satu situs. Mesin sebaiknya tidak menjalankan apa pun selain uji selama pengujian."
+    },
+    {
+      "id": "start",
+      "layout": "steps",
+      "section": "1 · Siapkan",
+      "title": "Jalankan aplikasi dan buka Semua situs",
+      "steps": [
+        "Jalankan run.bat (Windows), run.command (macOS), atau ./run.sh (Linux).",
+        "Browser membuka http://127.0.0.1:8080.",
+        "Semua situs menampilkan daftar situs Anda: satu per klaster pelanggan.",
+        "Klik Buka situs untuk membukanya, atau + Situs baru untuk memulai situs baru."
+      ],
+      "screen": {
+        "route": "#/",
+        "title": "Semua situs",
+        "items": [
+          "POC Bank Jakarta · Siap diuji",
+          "POC Telco Bangkok · Sedang menguji"
+        ],
+        "buttons": [
+          {
+            "text": "+ Situs baru",
+            "primary": true
+          },
+          {
+            "text": "Impor situs"
+          },
+          {
+            "text": "Buka situs"
+          }
+        ]
+      },
+      "good": "Situs Anda tampil sebagai kartu, masing-masing dengan statusnya.",
+      "notes": "Start pertama memerlukan 1 hingga 2 menit karena aplikasi memasang apa yang dibutuhkannya. Aplikasi hanya mendengarkan di laptop Anda."
+    },
+    {
+      "id": "new-site",
+      "layout": "steps",
+      "section": "1 · Siapkan",
+      "title": "Buat situs",
+      "steps": [
+        "Di Tentang situs, ketik Nama situs dan Deskripsi.",
+        "Di Mulai dari, pilih Penyiapan standar, sebuah Templat, atau Salin situs lain.",
+        "Klik Buat situs dan siapkan.",
+        "Ekspor dan Impor situs membawa situs sebagai .zip."
+      ],
+      "screen": {
+        "route": "#/new-site",
+        "title": "Situs baru",
+        "items": [
+          "Penyiapan standar",
+          "Templat",
+          "Salin situs lain"
+        ],
+        "buttons": [
+          {
+            "text": "Buat situs dan siapkan",
+            "primary": true
+          },
+          {
+            "text": "Impor .zip situs"
+          }
+        ]
+      },
+      "good": "Ikhtisar menampilkan Siapkan: 0 dari 4 selesai.",
+      "notes": "Biarkan Sertakan juga kata sandi dan kunci S3 yang tersimpan mati saat mengekspor, kecuali Anda mengirim file itu ke diri sendiri."
+    },
+    {
+      "id": "cluster",
+      "layout": "steps",
+      "section": "1 · Siapkan",
+      "title": "Tersambung ke VMS",
+      "steps": [
+        "Alamat manajemen: alamat VMS, diawali https://.",
+        "Masuk dengan: Token API (atau nama pengguna dan kata sandi).",
+        "Lanjutan: path API adalah /api/v8 untuk VMS 5.5.",
+        "Klik Uji koneksi, lalu Simpan dan buka area uji."
+      ],
+      "screen": {
+        "route": "#/site/cluster",
+        "title": "Koneksi klaster",
+        "fields": [
+          [
+            "Alamat manajemen",
+            "https://vms.example.com"
+          ],
+          [
+            "Masuk dengan",
+            "Token API"
+          ],
+          [
+            "Path API",
+            "/api/v8"
+          ]
+        ],
+        "buttons": [
+          {
+            "text": "Uji koneksi"
+          },
+          {
+            "text": "Simpan dan buka area uji",
+            "primary": true
+          }
+        ]
+      },
+      "good": "Tersambung: nama klaster, versi, dan kondisinya ditampilkan.",
+      "notes": "Menguji koneksi tidak mengubah apa pun di klaster. Jika sertifikatnya self-signed, matikan Periksa sertifikat."
+    },
+    {
+      "id": "test-area",
+      "layout": "steps",
+      "section": "1 · Siapkan",
+      "title": "Area uji: tenant, alamat, dan batas",
+      "steps": [
+        "Klik Periksa nama masih tersedia.",
+        "Tampilkan peta alamat › Pilihkan blok yang tersedia untuk saya (minimal 5).",
+        "Klik Siapkan area uji, lalu Siapkan.",
+        "Batas kecepatan › Lepaskan untuk pengujian."
+      ],
+      "callout": "Mengapa batas kecepatan dilepas: batas QoS membatasi setiap hasil, dan burst singkat dapat membuat uji singkat tampak lebih cepat.",
+      "screen": {
+        "route": "#/site/test-area",
+        "title": "Area uji",
+        "fields": [
+          [
+            "Alamat",
+            "10.20.0.10 – 10.20.0.15"
+          ],
+          [
+            "Batas kecepatan",
+            "Mati: tanpa batas kecepatan"
+          ]
+        ],
+        "buttons": [
+          {
+            "text": "Siapkan area uji",
+            "primary": true
+          },
+          {
+            "text": "Lepaskan untuk pengujian"
+          }
+        ]
+      },
+      "good": "Semua langkah penyiapan selesai. Batas kecepatan: Mati.",
+      "notes": "Area uji adalah ruang terpisah khusus untuk pengujian: tenant, login, pool alamat, folder, dan bucket sendiri. Bagian lain klaster tidak disentuh. Kembalikan batas setelah Anda selesai."
+    },
+    {
+      "id": "machines",
+      "layout": "steps",
+      "section": "1 · Siapkan",
+      "title": "Mesin: sambungkan dan pasang",
+      "steps": [
+        "Tambah mesin: nama, alamat, cara masuk.",
+        "Klik Sambungkan semua, lalu Pasang perangkat lunak yang kurang.",
+        "Driver NFS VAST: nyalakan ulang mesin setelah memasangnya.",
+        "Mesin pertama adalah koordinator. Satu mesin = satu host."
+      ],
+      "screen": {
+        "route": "#/site/machines",
+        "title": "Mesin",
+        "items": [
+          "client-01 · koordinator · siap",
+          "client-02 · siap"
+        ],
+        "buttons": [
+          {
+            "text": "Tambah mesin"
+          },
+          {
+            "text": "Sambungkan semua"
+          },
+          {
+            "text": "Pasang perangkat lunak yang kurang",
+            "primary": true
+          }
+        ]
+      },
+      "good": "N mesin · semua siap.",
+      "notes": "Jangan menambahkan mesin yang sama dua kali dengan dua nama: beban pada satu host menjadi dua kali lipat dan hasilnya salah. Jika mesin tidak dapat tersambung, gunakan Detail › Uji proses masuk langkah demi langkah."
+    },
+    {
+      "id": "network",
+      "layout": "table",
+      "section": "1 · Siapkan",
+      "title": "Jaringan dan mount dalam bahasa sederhana",
+      "subtitle": "Jaringan dan mount › Mount, lalu Periksa",
+      "header": [
+        "Pengaturan",
+        "Dalam bahasa sederhana",
+        "Awal yang baik"
+      ],
+      "rows": [
+        [
+          "NFSv3 atau NFSv4",
+          "Dua versi NFS. VAST melaporkan NFSv3 lebih cepat.",
+          "NFSv3"
+        ],
+        [
+          "nconnect (Jalur per mesin)",
+          "Koneksi TCP per mount. Satu koneksi membawa sekitar 2,5 GB/s.",
+          "8 per kartu 100 Gb; maks. 16 tanpa driver NFS VAST"
+        ],
+        [
+          "Multipath (remoteports)",
+          "Satu mount memakai setiap alamat, sehingga setiap CNode bekerja.",
+          "Aktif, dengan driver NFS VAST"
+        ],
+        [
+          "spread_reads, spread_writes",
+          "I/O satu file memakai semua koneksi. Hanya NFSv3.",
+          "Aktif untuk NFSv3 dengan driver"
+        ],
+        [
+          "Read-ahead (KB)",
+          "Seberapa banyak mesin membaca lebih awal. Hanya baca ber-buffer.",
+          "4096 atau lebih"
+        ]
+      ],
+      "good": "Ter-mount di N dari N, disebar ke setiap alamat uji.",
+      "notes": "Saran di layar ini berasal dari panduan VAST. Klik Pakai ini, lalu Simpan pengaturan mount, lalu Mount lagi."
+    },
+    {
+      "id": "plans",
+      "layout": "steps",
+      "section": "2 · Rencana",
+      "title": "Rencana uji: mulai dari rencana siap pakai",
+      "steps": [
+        "Rencana uji › Rencana baru.",
+        "Mulai dari: pilih rencana siap pakai.",
+        "Nama, alat, dan mesin: biarkan Pemeriksaan lingkungan tetap dicentang.",
+        "Sasaran: target dari sizer untuk setiap sasaran. Klik Buat rencana."
+      ],
+      "screen": {
+        "route": "#/site/plans/new",
+        "title": "Rencana uji baru",
+        "items": [
+          "Throughput baseline",
+          "Small random I/O (IOPS)",
+          "Full acceptance test",
+          "NFSv3 against NFSv4"
+        ],
+        "buttons": [
+          {
+            "text": "Buat rencana",
+            "primary": true
+          }
+        ]
+      },
+      "good": "Halaman rencana menampilkan langkah, sasaran, dan perkiraan waktunya.",
+      "notes": "Hanya satu rencana uji yang berjalan pada satu waktu. Templat rencana di menu Semua situs memulai rencana siap pakai yang sama di situs mana pun."
+    },
+    {
+      "id": "goals",
+      "layout": "cards",
+      "section": "2 · Rencana",
+      "title": "Sasaran: apa yang diukur",
+      "subtitle": "Sasaran adalah satu hal yang diukur, dengan sebuah target",
+      "cards": [
+        {
+          "title": "Protokol",
+          "text": "NFSv3, NFSv4, atau S3"
+        },
+        {
+          "title": "Apa yang diukur",
+          "text": "Baca atau tulis; throughput (file besar) atau IOPS (I/O kecil 4 KiB)"
+        },
+        {
+          "title": "Target",
+          "text": "Minimal angka ini, dari sizer pelanggan"
+        },
+        {
+          "title": "Menit",
+          "text": "Menit ÷ durasi putaran = kurang lebih jumlah putaran"
+        }
+      ],
+      "strip_title": "Waktu minimum yang disarankan per sasaran",
+      "strip": [
+        {
+          "value": "12 mnt",
+          "label": "Sasaran throughput"
+        },
+        {
+          "value": "8 mnt",
+          "label": "Sasaran IOPS"
+        },
+        {
+          "value": "60 dtk+",
+          "label": "Durasi putaran"
+        }
+      ],
+      "notes": "Sasaran throughput memerlukan sekitar 10 hingga 12 putaran: satu baseline, langkah thread, langkah kedalaman antrean, 3 ukuran blok, satu putaran ber-buffer, dan minimal 2 putaran dengan pengaturan terbaik."
+    },
+    {
+      "id": "tools",
+      "layout": "table",
+      "section": "2 · Rencana",
+      "title": "elbencho atau fio",
+      "subtitle": "Pilih elbencho kecuali pelanggan meminta fio",
+      "header": [
+        "",
+        "elbencho (disarankan)",
+        "fio"
+      ],
+      "rows": [
+        [
+          "Cara berjalan",
+          "Semua mesin sebagai satu uji, dari koordinator",
+          "Job tetap di setiap mesin; hasilnya dijumlahkan"
+        ],
+        [
+          "Penyetelan",
+          "Thread, kedalaman antrean, ukuran blok, putaran demi putaran",
+          "Tidak ada: satu proses tetap per sasaran"
+        ],
+        [
+          "Angka stabil dan sebaran",
+          "Ya",
+          "Tidak"
+        ],
+        [
+          "Protokol",
+          "NFSv3, NFSv4, S3",
+          "NFSv3, NFSv4 (tanpa S3)"
+        ],
+        [
+          "Latensi",
+          "Tidak pada putaran penyetelan",
+          "Ya"
+        ],
+        [
+          "Dalam laporan (2.0.0)",
+          "Ya",
+          "Belum"
+        ]
+      ],
+      "notes": "fio memakai mount situs dari Jaringan dan mount. Mount folder uji di sana sebelum menjalankan rencana fio."
+    },
+    {
+      "id": "suggest",
+      "layout": "steps",
+      "section": "2 · Rencana",
+      "title": "Pengaturan yang disarankan: Alasan, Sumber, Terapkan",
+      "steps": [
+        "Pada rencana, klik Sarankan pengaturan.",
+        "Belum ada pemeriksaan lingkungan? Jalankan, lalu Cari lagi.",
+        "Baca Alasan, Sekarang, Disarankan, dan Sumber. Belum diverifikasi = gunakan penilaian Anda.",
+        "Terapkan, atau Terapkan semua perubahan. Target terlalu tinggi? Pakai sasaran yang realistis."
+      ],
+      "screen": {
+        "route": "#/site/plan/…/suggest",
+        "title": "NFSv3: lebih banyak koneksi per mount",
+        "fields": [
+          [
+            "Alasan",
+            "Satu koneksi TCP membawa sekitar 2,5 GB/s"
+          ],
+          [
+            "Sekarang",
+            "nconnect=1"
+          ],
+          [
+            "Disarankan",
+            "nconnect=8"
+          ],
+          [
+            "Sumber",
+            "MP · MNT · BENCH"
+          ]
+        ],
+        "buttons": [
+          {
+            "text": "Terapkan",
+            "primary": true
+          }
+        ]
+      },
+      "good": "Yang tersisa hanya item ok dan info, atau Anda tahu mengapa sebuah perubahan tidak berlaku.",
+      "notes": "Aturan dan sumbernya ada di docs/v2/vast-testing-best-practices.md."
+    },
+    {
+      "id": "env-check",
+      "layout": "levels",
+      "section": "3 · Jalankan",
+      "title": "Pemeriksaan lingkungan",
+      "subtitle": "Langkah pertama setiap rencana. Hanya membaca.",
+      "levels": [
+        {
+          "tone": "ok",
+          "title": "Lolos",
+          "text": "Semua baik. Tidak ada yang perlu dilakukan."
+        },
+        {
+          "tone": "warn",
+          "title": "Perlu dilihat",
+          "text": "Rencana berjalan, tetapi hasilnya mungkin lebih rendah. Perbaiki jika bisa."
+        },
+        {
+          "tone": "bad",
+          "title": "Menghambat",
+          "text": "Rencana tidak akan dimulai. Perbaiki, lalu Periksa lagi."
+        }
+      ],
+      "list_title": "Penghambat yang umum dan perbaikannya",
+      "list": [
+        [
+          "Mesin tidak tersambung",
+          "Mesin › Sambungkan semua"
+        ],
+        [
+          "Alat tidak ada",
+          "Mesin › Pasang perangkat lunak yang kurang"
+        ],
+        [
+          "Titik mount sedang dipakai",
+          "Jaringan dan mount › Lepas mount"
+        ],
+        [
+          "nconnect di atas 16, tanpa driver",
+          "Turunkan menjadi 16, atau pasang driver"
+        ],
+        [
+          "Dua mesin, satu host",
+          "Hapus duplikatnya di Mesin"
+        ],
+        [
+          "Kesalahan \"View 404\"",
+          "Siapkan lagi area uji"
+        ]
+      ],
+      "notes": "Pemeriksaan ini juga menampilkan pengaturan mount untuk mesin-mesin ini (Pakai ini di rencana) dan sasaran dibandingkan kemampuan perangkat keras (Pakai sasaran yang realistis)."
+    },
+    {
+      "id": "vperfcheck",
+      "layout": "steps",
+      "section": "3 · Jalankan",
+      "title": "vperfcheck: pemeriksaan kesehatan VAST",
+      "steps": [
+        "Buka dulu konsol mesin-mesin.",
+        "Siapkan vperfcheck › Pasang atau perbarui.",
+        "Koordinator dapat masuk ke mesin lain › Siapkan, lalu Uji.",
+        "Pemeriksaan awal, lalu Jalankan vperfcheck. Dataset: Siapkan otomatis."
+      ],
+      "screen": {
+        "route": "#/site/vperfcheck",
+        "title": "Pemeriksaan kesehatan VAST",
+        "fields": [
+          [
+            "Profil",
+            "bw · iops · lat"
+          ],
+          [
+            "Dataset",
+            "Siapkan otomatis"
+          ]
+        ],
+        "buttons": [
+          {
+            "text": "Pemeriksaan awal"
+          },
+          {
+            "text": "Simulasi (dry run)"
+          },
+          {
+            "text": "Jalankan vperfcheck",
+            "primary": true
+          }
+        ]
+      },
+      "good": "Angkanya membedakan masalah klaster dari angka elbencho atau fio yang rendah.",
+      "notes": "Jalankan sekali per situs sebelum rencana pertama, dan lagi setelah Anda menambah mesin. Kepercayaan SSH memakai kuncinya sendiri; tidak ada hal lain yang diubah."
+    },
+    {
+      "id": "live",
+      "layout": "anatomy",
+      "section": "3 · Jalankan",
+      "title": "Proses langsung: yang Anda lihat",
+      "mock": {
+        "steps": [
+          "Pemeriksaan ✓",
+          "Sasaran 1 ✓",
+          "Sasaran 2 …"
+        ],
+        "tiles": [
+          [
+            "Putaran terakhir",
+            "31.2 GB/s"
+          ],
+          [
+            "Stabil sejauh ini",
+            "31.9 GB/s"
+          ],
+          [
+            "Mesin saat ini",
+            "32.0 GB/s"
+          ]
+        ],
+        "chart": "Kecepatan dari waktu ke waktu",
+        "rounds": "Putaran",
+        "why": "Alasan: threads 64 dipertahankan (+8.1 %)"
+      },
+      "callouts": [
+        {
+          "title": "Kemajuan",
+          "text": "Pemeriksaan, lalu setiap sasaran"
+        },
+        {
+          "title": "Putaran terakhir",
+          "text": "Angkanya dan % dari sasaran"
+        },
+        {
+          "title": "Stabil sejauh ini",
+          "text": "Nilai tengah putaran dengan pengaturan terbaik"
+        },
+        {
+          "title": "Kecepatan dari waktu ke waktu",
+          "text": "Mesin dan klaster; satu tanda per putaran"
+        },
+        {
+          "title": "Putaran",
+          "text": "Thread, kedalaman antrean, ukuran blok, hasil"
+        },
+        {
+          "title": "Baris Alasan",
+          "text": "Setiap langkah penyetelan beserta alasannya"
+        }
+      ],
+      "buttons": [
+        {
+          "text": "Lewati ke sasaran berikutnya"
+        },
+        {
+          "text": "Lewati ke protokol berikutnya"
+        },
+        {
+          "text": "Hentikan dan kembalikan mesin",
+          "primary": true
+        }
+      ],
+      "notes": "Anda dapat menutup halaman; proses tetap berjalan. Jika sebuah sasaran di bawah target dan belum ada yang penuh, penyetel dapat menawarkan mount ulang dengan lebih banyak koneksi: Setujui dan mount ulang, atau Lewati."
+    },
+    {
+      "id": "why",
+      "layout": "example",
+      "section": "3 · Jalankan",
+      "title": "Baris Alasan: cara penyetel memutuskan",
+      "subtitle": "Satu perubahan pada satu waktu. Hanya dipertahankan jika minimal 3 % lebih baik.",
+      "lines": [
+        {
+          "text": "baseline: 26.4 GB/s - angka yang harus dilampaui",
+          "kind": "base"
+        },
+        {
+          "text": "threads 32 → 64: 31.2 GB/s, +18.2 % - dipertahankan",
+          "kind": "kept"
+        },
+        {
+          "text": "queue depth 4 → 8: 31.9 GB/s, +2.2 % - dibuang",
+          "kind": "dropped"
+        },
+        {
+          "text": "block 4m: 30.8 GB/s, -1.3 % - dibuang",
+          "kind": "dropped"
+        },
+        {
+          "text": "pengaturan terbaik lagi: 31.3 · 31.5 · 31.0 GB/s",
+          "kind": "base"
+        }
+      ],
+      "items": [
+        {
+          "title": "Thread",
+          "text": "Lebih banyak pekerja paralel. Konkurensi rendah adalah penyebab utama hasil yang buruk."
+        },
+        {
+          "title": "Kedalaman antrean",
+          "text": "Lebih banyak permintaan berjalan bersamaan per pekerja."
+        },
+        {
+          "title": "Ukuran blok",
+          "text": "Blok besar dicoba lebih dulu, agar penulisan kecil tidak memecah-mecah file."
+        },
+        {
+          "title": "Putaran ber-buffer",
+          "text": "Satu putaran baca yang dapat memakai read-ahead."
+        }
+      ],
+      "notes": "Saat waktu sasaran hampir habis, penyetel mengulangi pengaturan terbaik. Putaran-putaran itulah yang membentuk angka stabil."
+    },
+    {
+      "id": "results",
+      "layout": "stats",
+      "section": "4 · Hasil",
+      "title": "Hasil: angka stabil",
+      "subtitle": "Laporkan angka stabil, bukan satu putaran yang kebetulan bagus",
+      "tiles": [
+        {
+          "value": "31.3 GB/s",
+          "label": "Hasil stabil",
+          "text": "Median dari 3 putaran dengan pengaturan terbaik",
+          "tone": "accent"
+        },
+        {
+          "value": "31.5 GB/s",
+          "label": "Putaran tunggal terbaik",
+          "text": "Informasi saja"
+        },
+        {
+          "value": "1.6 %",
+          "label": "Sebaran antarputaran",
+          "text": "Sebaran = (tertinggi − terendah) ÷ tertinggi"
+        },
+        {
+          "value": "Tercapai",
+          "label": "Hasil akhir",
+          "text": "Target 30 GB/s",
+          "tone": "ok"
+        }
+      ],
+      "guide_title": "Panduan sebaran",
+      "guide": [
+        {
+          "tone": "ok",
+          "title": "5 % atau kurang",
+          "text": "Dapat diulang: laporkan"
+        },
+        {
+          "tone": "warn",
+          "title": "5 % hingga 10 %",
+          "text": "Jalankan sasaran lagi untuk memastikan"
+        },
+        {
+          "tone": "bad",
+          "title": "Lebih dari 10 %",
+          "text": "Cari tahu penyebabnya, lalu jalankan lagi"
+        }
+      ],
+      "notes": "Usahakan 3 putaran dengan pengaturan terbaik. Jika layar menampilkan Hanya satu putaran yang memakai pengaturan terbaik, angkanya berasal dari satu putaran: beri sasaran lebih banyak menit."
+    },
+    {
+      "id": "limited",
+      "layout": "table",
+      "section": "4 · Hasil",
+      "title": "Dibatasi oleh: langkah berikutnya",
+      "subtitle": "Hasil sasaran › Apa yang menahannya",
+      "header": [
+        "Dibatasi oleh",
+        "Dalam bahasa sederhana",
+        "Langkah berikutnya"
+      ],
+      "rows": [
+        [
+          "Jaringan klien",
+          "Kartu jaringan mesin sudah penuh",
+          "Tambahkan mesin, atau gunakan kartu yang lebih cepat"
+        ],
+        [
+          "CPU klien",
+          "CPU mesin habis lebih dulu",
+          "Tambahkan mesin; coba RDMA"
+        ],
+        [
+          "Batas QoS",
+          "Batas kecepatan membatasi hasil",
+          "Area uji › Lepaskan untuk pengujian"
+        ],
+        [
+          "Klaster",
+          "Klaster mencapai angka yang diharapkan",
+          "Laporkan: ini adalah angka klaster"
+        ],
+        [
+          "Belum ada yang penuh",
+          "Tidak ada yang penuh",
+          "Terapkan saran; terima mount ulang; tambah menit"
+        ]
+      ],
+      "notes": "Di 2.0.0, Batas QoS juga dapat muncul ketika hasilnya jauh di atas batas. Periksa dulu batasnya di layar Area uji."
+    },
+    {
+      "id": "repeat",
+      "layout": "steps",
+      "section": "4 · Hasil",
+      "title": "Ulangi dan bandingkan",
+      "steps": [
+        "Hasil sasaran › Jalankan sasaran ini lagi.",
+        "Hasil › Bandingkan proses: angkanya seharusnya konsisten.",
+        "Untuk mengulanginya persis › Salin perintah.",
+        "Sebaran di atas 10 %? Cari tahu penyebabnya, lalu ulangi."
+      ],
+      "screen": {
+        "route": "#/site/goal/…",
+        "title": "Hasil sasaran",
+        "fields": [
+          [
+            "Hasil stabil",
+            "31.3 GB/s"
+          ],
+          [
+            "Sebaran antarputaran",
+            "1.6 %"
+          ],
+          [
+            "Putaran tunggal terbaik",
+            "31.5 GB/s"
+          ]
+        ],
+        "buttons": [
+          {
+            "text": "Jalankan sasaran ini lagi",
+            "primary": true
+          },
+          {
+            "text": "Salin perintah"
+          }
+        ]
+      },
+      "good": "Dua proses yang selisihnya hanya beberapa persen.",
+      "notes": "Di 2.0.0, Jalankan sasaran ini lagi menyetel ulang dari awal dan dapat memilih pengaturan terbaik yang lain. Bandingkan angka stabilnya, bukan pengaturannya."
+    },
+    {
+      "id": "report",
+      "layout": "steps",
+      "section": "4 · Hasil",
+      "title": "Laporan dan presentasi",
+      "steps": [
+        "Laporan › Isi laporan: centang proses rencana.",
+        "Format dan label: PowerPoint, Word, atau keduanya; Penulis; Angka yang diharapkan.",
+        "Kerangka: periksa halamannya, lalu Buat laporan.",
+        "Presentasikan di layar untuk rapat dengan pelanggan."
+      ],
+      "screen": {
+        "route": "#/site/report",
+        "title": "Laporan",
+        "items": [
+          "PowerPoint, untuk rapat",
+          "Word, sebagai catatan tertulis"
+        ],
+        "buttons": [
+          {
+            "text": "Presentasikan di layar"
+          },
+          {
+            "text": "Buat laporan",
+            "primary": true
+          }
+        ]
+      },
+      "good": "Pelanggan melihat setiap sasaran: target, angka stabil, sebaran, tercapai atau tidak.",
+      "notes": "Di 2.0.0, hasil fio belum dapat dimasukkan ke laporan, dan halaman laporan menampilkan putaran dengan pengaturan terbaik: kutip angka stabil dari Hasil."
+    },
+    {
+      "id": "cleanup",
+      "layout": "flow",
+      "section": "4 · Hasil",
+      "title": "Bersihkan dengan urutan yang benar",
+      "steps": [
+        {
+          "title": "Tidak ada rencana yang berjalan",
+          "text": "Rencana uji menampilkan Sedang berjalan jika ada"
+        },
+        {
+          "title": "Kembalikan mesin",
+          "text": "Ikhtisar, jika ada perubahan tersisa"
+        },
+        {
+          "title": "Lepas mount",
+          "text": "Jaringan dan mount › Lepas semua mount"
+        },
+        {
+          "title": "Ekspor situs",
+          "text": "Semuanya, beserta hasil dan log"
+        },
+        {
+          "title": "Hapus area uji",
+          "text": "Bersihkan › Lihat di klaster › Hapus"
+        },
+        {
+          "title": "Tempat sampah",
+          "text": "Hasil disimpan; Pindahkan ke Tempat Sampah nanti"
+        }
+      ],
+      "footnote": "Menghapus rencana juga menghapus hasilnya. Ekspor situs terlebih dahulu. Item klaster tidak dapat dikembalikan.",
+      "notes": "Bersihkan hanya menghapus apa yang dibuat aplikasi ini, dengan urutan terbalik, setelah ditinjau. Setiap pembersihan dicatat di Log penghapusan."
+    },
+    {
+      "id": "trouble",
+      "layout": "table",
+      "section": "Bantuan",
+      "title": "Pemecahan masalah (8 teratas)",
+      "header": [
+        "Gejala",
+        "Perbaikan"
+      ],
+      "rows": [
+        [
+          "Uji koneksi gagal",
+          "VPN aktif? Periksa alamat; dapatkan token API baru"
+        ],
+        [
+          "\"View: GET /views/… failed (404)\"",
+          "Area uji tidak ada: siapkan lagi di Area uji"
+        ],
+        [
+          "Dua mesin duplikat",
+          "Satu host ditambahkan dua kali: hapus salah satunya di Mesin"
+        ],
+        [
+          "Rencana ditolak: tidak ada target",
+          "Masukkan target untuk setiap sasaran"
+        ],
+        [
+          "Mount: incorrect mount option",
+          "Muat driver NFS VAST (nyalakan ulang), atau nconnect 16"
+        ],
+        [
+          "Stale file handle",
+          "Jaringan dan mount › Lepas semua mount, lalu Mount"
+        ],
+        [
+          "Hasil rendah, sebaran di atas 10 %",
+          "Ada lalu lintas lain: jalankan sasaran lagi saat sepi"
+        ],
+        [
+          "Hanya satu putaran dengan pengaturan terbaik",
+          "Beri sasaran lebih banyak menit (12 untuk throughput)"
+        ]
+      ],
+      "notes": "Tabel lengkapnya ada di manual, bagian 10."
+    },
+    {
+      "id": "method",
+      "layout": "rules",
+      "section": "Metode",
+      "title": "Metode: 8 aturan di balik angka yang dapat dipercaya",
+      "rules": [
+        {
+          "title": "Pemanasan dulu",
+          "text": "Satu baseline sebelum penyetelan"
+        },
+        {
+          "title": "Putaran 60 dtk atau lebih",
+          "text": "Bukan fase awal atau burst"
+        },
+        {
+          "title": "Dataset besar",
+          "text": "~4 TB per DBox; > 2 × RAM mesin"
+        },
+        {
+          "title": "Direct I/O",
+          "text": "Penyimpanan, bukan memori mesin"
+        },
+        {
+          "title": "QoS dimatikan",
+          "text": "Tanpa batas, tanpa burst"
+        },
+        {
+          "title": "Mesin yang sama",
+          "text": "Untuk setiap proses di satu situs"
+        },
+        {
+          "title": "Ulangi, ambil nilai tengah",
+          "text": "Median putaran dengan pengaturan terbaik"
+        },
+        {
+          "title": "Jaringan dulu",
+          "text": "Periksa sebelum sasaran"
+        }
+      ],
+      "footnote": "Sumber: panduan benchmark VAST, di docs/v2/vast-testing-best-practices.md",
+      "notes": "Di 2.0.0 penyetel menentukan ukuran dataset dari memori mesin dan waktu sasaran, belum dari 4 TB per DBox. Untuk uji penerimaan formal, periksa ukuran dataset di log proses."
+    },
+    {
+      "id": "glossary",
+      "layout": "glossary",
+      "section": "Bantuan",
+      "title": "Glosarium dan tautan",
+      "terms": [
+        [
+          "Situs",
+          "Satu klaster pelanggan"
+        ],
+        [
+          "Rencana uji",
+          "Sasaran, alat, mesin, dan pemeriksaan"
+        ],
+        [
+          "Sasaran",
+          "Protokol, area, target, menit"
+        ],
+        [
+          "Mesin",
+          "Klien uji yang membangkitkan beban"
+        ],
+        [
+          "Koordinator",
+          "Mesin pertama; mengendalikan mesin lain"
+        ],
+        [
+          "Putaran",
+          "Satu proses dengan satu set pengaturan"
+        ],
+        [
+          "Angka stabil",
+          "Median putaran dengan pengaturan terbaik"
+        ],
+        [
+          "Sebaran",
+          "(tertinggi − terendah) ÷ tertinggi"
+        ],
+        [
+          "Pool alamat",
+          "VIP milik area uji"
+        ],
+        [
+          "nconnect",
+          "Koneksi TCP per mount NFS"
+        ],
+        [
+          "Read-ahead",
+          "Seberapa banyak mesin membaca lebih awal"
+        ],
+        [
+          "QoS",
+          "Batas kecepatan; lepaskan untuk pengujian"
+        ]
+      ],
+      "links_title": "Baca selengkapnya",
+      "links": [
+        "docs/v2/manual.id.md",
+        "docs/v2/vast-testing-best-practices.md",
+        "Layar klasik: /classic"
+      ],
+      "notes": "Glosarium lengkap ada di manual, bagian 11."
+    },
+    {
+      "id": "limits",
+      "layout": "columns",
+      "section": "Bantuan",
+      "title": "Batasan yang diketahui pada 2.0.0",
+      "columns": [
+        {
+          "title": "Angka",
+          "items": [
+            "Angka stabil dapat kembali ke satu putaran: periksa jumlahnya",
+            "Angka baca dapat berasal dari putaran ber-buffer",
+            "Dataset belum 4 TB per DBox"
+          ]
+        },
+        {
+          "title": "fio",
+          "items": [
+            "Satu proses per sasaran: tanpa sebaran",
+            "Memakai mount situs, bukan milik rencana",
+            "Belum masuk laporan"
+          ]
+        },
+        {
+          "title": "Rencana dan layar",
+          "items": [
+            "IOPS tulis S3 tidak diuji",
+            "Satu rencana pada satu waktu; jangan uji dari layar klasik saat itu",
+            "Menghapus rencana juga menghapus hasilnya"
+          ]
+        }
+      ],
+      "footnote": "Daftar lengkapnya ada di manual, bagian 13. Perbaikan dilacak di GitHub issues.",
+      "notes": "Periksa CHANGELOG untuk mengetahui apa yang diperbaiki di versi berikutnya."
+    }
+  ]
+}
