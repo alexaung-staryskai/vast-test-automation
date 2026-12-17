@@ -442,12 +442,12 @@
           "Ya"
         ],
         [
-          "Dalam laporan (2.0.0)",
+          "Dalam laporan",
           "Ya",
-          "Belum"
+          "Ya"
         ]
       ],
-      "notes": "fio memakai mount situs dari Jaringan dan mount. Mount folder uji di sana sebelum menjalankan rencana fio."
+      "notes": "fio memakai pengaturan mount dari rencana. Gunakan elbencho untuk angka utama; sasaran fio menambah data latensi."
     },
     {
       "id": "suggest",
@@ -788,7 +788,7 @@
           "Terapkan saran; terima mount ulang; tambah menit"
         ]
       ],
-      "notes": "Di 2.0.0, Batas QoS juga dapat muncul ketika hasilnya jauh di atas batas. Periksa dulu batasnya di layar Area uji."
+      "notes": "Batas QoS hanya muncul bila hasilnya dekat dengan batas. Lepaskan batas kecepatan di layar Area uji."
     },
     {
       "id": "repeat",
@@ -860,7 +860,7 @@
         ]
       },
       "good": "Pelanggan melihat setiap sasaran: target, angka stabil, sebaran, tercapai atau tidak.",
-      "notes": "Di 2.0.0, hasil fio belum dapat dimasukkan ke laporan, dan halaman laporan menampilkan putaran dengan pengaturan terbaik: kutip angka stabil dari Hasil."
+      "notes": "Laporan menampilkan angka stabil setiap sasaran: untuk elbencho, nilai tengah putaran pada pengaturan yang dipertahankan; untuk fio, proses berwaktu."
     },
     {
       "id": "cleanup",
@@ -981,7 +981,7 @@
         }
       ],
       "footnote": "Sumber: panduan benchmark VAST, di docs/v2/vast-testing-best-practices.md",
-      "notes": "Di 2.0.0 penyetel menentukan ukuran dataset dari memori mesin dan waktu sasaran, belum dari 4 TB per DBox. Untuk uji penerimaan formal, periksa ukuran dataset di log proses."
+      "notes": "Penyetel menentukan dataset baca sekitar 4 TB per DBox, dan minimal dua kali memori mesin. Bila penulisannya terlalu lama, ia menulis lebih sedikit dan menyebutkannya di log proses."
     },
     {
       "id": "glossary",
@@ -1055,29 +1055,29 @@
         {
           "title": "Angka",
           "items": [
-            "Angka stabil dapat kembali ke satu putaran: periksa jumlahnya",
-            "Angka baca dapat berasal dari putaran ber-buffer",
-            "Dataset belum 4 TB per DBox"
+            "fio menjalankan tiap sasaran sekali: tanpa sebaran",
+            "Putaran elbencho tanpa latensi",
+            "IOPS tulis S3 tidak diuji"
           ]
         },
         {
-          "title": "fio",
+          "title": "Cek dan setelan",
           "items": [
-            "Satu proses per sasaran: tanpa sebaran",
-            "Memakai mount situs, bukan milik rencana",
-            "Belum masuk laporan"
+            "Pemeriksaan jaringan tidak menjalankan iperf3",
+            "Cadangan pengaturan: pulihkan manual",
+            "Satu rencana dalam satu waktu"
           ]
         },
         {
-          "title": "Rencana dan layar",
+          "title": "Bahasa",
           "items": [
-            "IOPS tulis S3 tidak diuji",
-            "Satu rencana pada satu waktu; jangan uji dari layar klasik saat itu",
-            "Menghapus rencana juga menghapus hasilnya"
+            "Sebagian pesan aplikasi berbahasa Inggris",
+            "Sebagian pesan menyebut layar klasik",
+            "Terjemahan perlu ditinjau penutur asli"
           ]
         }
       ],
-      "footnote": "Daftar lengkapnya ada di manual, bagian 13. Perbaikan dilacak di GitHub issues.",
+      "footnote": "Daftar lengkap ada di manual, bagian 13. Masing-masing dicatat sebagai issue GitHub.",
       "notes": "Periksa CHANGELOG untuk mengetahui apa yang diperbaiki di versi berikutnya."
     }
   ]

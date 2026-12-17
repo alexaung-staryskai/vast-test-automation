@@ -46,8 +46,10 @@ feature. Existing sites open in both. Major version, because the start screen an
 - **Docs:** `docs/v2/manual.md` (the v2 tester manual), the v2 tester deck built from
   `docs/v2/deck/slides.en.json` by `docs/v2/deck/build_deck.py` (one JSON per language), and
   `docs/v2/vast-testing-best-practices.md`.
-- **Known limits:** fio gives one run per goal (no spread, no repeat) and cannot go in the report yet; S3 write IOPS is
-  not tested; the screens are in English only for now. The full list is in the manual, section 13.
+- **Languages:** the screens, the manual and the training deck come in English, 简体中文, 繁體中文, Bahasa Indonesia,
+  ไทย, Tiếng Việt, 한국어 and 日本語. Not yet reviewed by native speakers.
+- **Known limits:** fio gives one run per goal (no spread, no repeat); elbencho rounds report no latency; S3 write IOPS
+  is not tested; messages written by the app itself are in English. The full list is in the manual, section 13.
 
 ## 1.17.0
 - **UI languages: 한국어 and 日本語** join English, 简体中文, 繁體中文 and Bahasa Indonesia in the language picker, for

@@ -327,7 +327,7 @@ Anda juga dapat memulai dari **Templat rencana** (Plan templates) (`#/templates`
 | NFSv3, NFSv4 | Ya | Ya |
 | S3 | Ya | Tidak |
 | Latensi | Tidak pada putaran penyetelan | Ya |
-| Dalam laporan | Ya | Belum di 2.0.0 |
+| Dalam laporan | Ya | Ya (angka dari proses berwaktu) |
 
 Pilih elbencho kecuali pelanggan meminta fio. Sasaran S3 selalu memerlukan elbencho.
 
@@ -554,7 +554,7 @@ Layar **Hasil sasaran** (Goal result) (`#/site/goal/...`) menjelaskan **Apa yang
 |---|---|---|
 | Jaringan klien (Client network) | Kartu jaringan mesin sudah penuh | Tambahkan mesin, atau gunakan kartu yang lebih cepat |
 | CPU klien (Client CPU) | CPU mesin habis sebelum klaster sibuk | Tambahkan mesin; coba RDMA |
-| Batas QoS (QoS limit) | Batas kecepatan pada folder membatasi hasil | Lepaskan batas kecepatan di **Area uji**. Di 2.0.0 label ini juga dapat muncul ketika hasilnya jauh di atas batas: periksa batasnya terlebih dahulu. |
+| Batas QoS (QoS limit) | Batas kecepatan pada folder membatasi hasil | Lepaskan batas kecepatan di **Area uji**. Label ini hanya muncul bila hasilnya dekat dengan batas. |
 | Klaster (Cluster) | Klaster mencapai kurang lebih angka yang diharapkan | Ini adalah angka klaster; laporkan |
 | Belum ada yang penuh (Nothing full yet) | Tidak ada yang penuh: CPU mesin, jaringan, QoS, dan klaster | Lebih banyak thread atau mesin mungkin memberi angka lebih tinggi; terima usulan mount ulang |
 
@@ -606,9 +606,8 @@ and reports). Klik **Unduh templat awal** (Download a starter template) untuk me
 
 - Angka stabil setiap sasaran, tercapai atau tidak, sebarannya, dan penyiapan uji.
 - Bukan kata sandi, kunci, atau log.
-- Di 2.0.0, halaman laporan menampilkan putaran dengan pengaturan terbaik untuk setiap sasaran. Kutip angka stabil
-  dari **Hasil**.
-- Di 2.0.0, hasil fio belum dapat dimasukkan ke laporan.
+- Halaman laporan menampilkan angka stabil setiap sasaran: untuk elbencho, nilai tengah putaran pada pengaturan yang
+  dipertahankan; untuk fio, angka dari proses berwaktu. Putaran dengan pengaturan terbaik tidak pernah menjadi angka utama.
 
 ---
 
@@ -653,8 +652,9 @@ Aplikasi mengikuti panduan benchmark VAST. Delapan aturan berikut menjadi dasar 
 | 7 | **Ulangi dan ambil nilai tengahnya.** Angka stabil adalah median putaran dengan pengaturan terbaik, disertai sebarannya. | Satu putaran yang kebetulan bagus bukan angka yang adil |
 | 8 | **Periksa jaringan terlebih dahulu.** Pemeriksaan lingkungan dan vperfcheck dijalankan sebelum sasaran. | Penyimpanan tidak dapat lebih cepat daripada jaringannya |
 
-Catatan untuk 2.0.0: penyetel menentukan ukuran dataset dari memori mesin dan waktu sasaran, belum dari 4 TB per DBox.
-Untuk uji penerimaan formal, periksa ukuran dataset di log proses. Lihat [13. Batasan yang diketahui](#13-batasan-yang-diketahui-pada-200).
+Penyetel menentukan ukuran dataset baca sekitar 4 TB per DBox, dan minimal dua kali memori mesin. Bila penulisannya
+terlalu lama, ia menulis lebih sedikit dan menyebutkannya di log proses. Untuk uji penerimaan formal, periksa ukuran
+dataset di sana.
 
 Daftar lengkap aturan beserta sumbernya ada di
 [docs/v2/vast-testing-best-practices.md](vast-testing-best-practices.md).
@@ -679,7 +679,6 @@ Daftar lengkap aturan beserta sumbernya ada di
 | Hasil rendah, Dibatasi oleh: Belum ada yang penuh | Koneksi atau thread terlalu sedikit | Terapkan pengaturan yang disarankan; terima usulan mount ulang; beri sasaran lebih banyak menit |
 | "Hanya satu putaran yang memakai pengaturan terbaik" | Waktu sasaran terlalu singkat | Beri sasaran lebih banyak menit (12 untuk throughput) |
 | Uji baru tidak dapat dimulai: ada perubahan tersisa di mesin | Aplikasi berhenti di tengah uji | **Ikhtisar › Kembalikan mesin** |
-| Hentikan lama sekali pada rencana fio | Di 2.0.0, Hentikan menunggu sasaran fio yang sedang berjalan selesai | Tunggu, atau hentikan fio di konsol mesin (Mode lanjutan) |
 
 ---
 
@@ -754,41 +753,19 @@ Isi satu lembar per situs dan rencana. Simpan bersama laporan.
 
 ## 13. Batasan yang diketahui pada 2.0.0
 
-Batasan ini ditemukan dalam uji dewan ahli (council test) pada 2026-12-17. Perbaikannya dilacak di GitHub issues
-proyek. Periksa CHANGELOG untuk mengetahui apa yang diperbaiki di versi berikutnya.
+Uji dewan ahli pada 2026-12-17 menemukan sekitar 40 masalah, dan 2.0.0 memperbaikinya. Batasan berikut masih terbuka.
+Masing-masing dicatat sebagai issue GitHub dan di Notion proyek. Lihat CHANGELOG untuk perbaikan di versi berikutnya.
 
-**Angka**
-
-- Angka stabil dapat kembali menjadi putaran tunggal terbaik (satu putaran). Periksa **Sebaran antarputaran** dan
-  jumlah putaran sebelum Anda melaporkan sebuah angka.
-- Hasil satu putaran dapat menunjukkan sebaran "0.0 %". Satu putaran tidak memiliki sebaran.
-- Angka throughput baca dapat berasal dari putaran ber-buffer. Dataset bisa saja lebih kecil dari 2 × memori mesin,
-  sehingga sebagian pembacaan mungkin berasal dari memori mesin.
-- Ukuran dataset bergantung pada menit sasaran dan sasaran mana yang dijalankan. Ukurannya belum ditetapkan 4 TB per
-  DBox.
-- IOPS tulis dijalankan sebelum throughput baca, pada file yang sama. Tulis acak kecil dapat memperlambat baca besar
-  sesudahnya.
-- "Dibatasi oleh: Batas QoS" dapat muncul meskipun hasilnya jauh di atas batas.
-- Putaran penyetelan elbencho tidak melaporkan latensi.
-
-**fio**
-
-- fio memberi satu proses per sasaran: tanpa sebaran dan tanpa pengulangan.
-- fio memakai mount situs, bukan pengaturan mount atau jeda pendinginan rencana.
-- Penulisan awal (lay-down) fio berbasis waktu. Penulisan ini mungkin belum mengisi file sebelum sasaran baca.
-- Hasil fio belum dapat dimasukkan ke laporan.
-- **Hentikan** (Stop) tidak langsung mengakhiri sasaran fio yang sedang berjalan atau langkah vperfcheck.
-
-**Rencana dan layar**
-
-- IOPS tulis S3 tidak diuji.
-- Hanya satu rencana uji yang berjalan pada satu waktu. Jangan memulai uji dari layar klasik saat sebuah rencana
-  berjalan.
-- Menghapus rencana juga menghapus hasilnya, meskipun dialognya menyatakan hasil tetap ada. Ekspor situs terlebih
-  dahulu.
-- Beberapa saran untuk rencana fio ditulis untuk elbencho. Saran "spread reads and writes" tidak dapat diterapkan
-  dengan **Terapkan**: tambahkan ke opsi mount secara manual.
-- Beberapa pesan masih merujuk ke layar klasik, misalnya "Tenants tab → QoS switch". Di versi 2 ini adalah **Area uji ›
-  Batas kecepatan**.
-- Layar sudah diterjemahkan ke 8 bahasa, tetapi sebagian pesan dari aplikasi sendiri (alasan saran, baris **Mengapa**
-  dan detail pemeriksaan) masih berbahasa Inggris. Terjemahan masih perlu ditinjau penutur asli.
+- **fio menjalankan setiap sasaran sekali.** Sasaran fio tidak punya putaran konfirmasi, jadi tidak menampilkan
+  sebaran. Gunakan elbencho untuk angka utama, atau jalankan lagi sasaran fio untuk memeriksanya.
+- **Putaran elbencho tidak melaporkan latensi.** Gunakan sasaran fio bila Anda perlu angka latensi.
+- **IOPS tulis S3 tidak diuji.** Aplikasi menolak sasaran ini.
+- **Hanya satu rencana uji berjalan dalam satu waktu.** Layar klasik juga menolak memulai uji selama rencana berjalan.
+- **Pemeriksaan jaringan tidak mengukur bandwidth.** Pemeriksaan ini meminta Anda menjalankan iperf3 dari setiap mesin
+  ke alamat CNode, tetapi tidak menjalankannya untuk Anda.
+- **Cadangan pengaturan tidak bisa dipulihkan dari layar.** Pulihkan cadangan secara manual dari folder situs.
+- **Sebagian pesan masih menunjuk ke layar klasik**, misalnya "Tenants tab → QoS switch". Di versi 2 ini adalah
+  **Area uji › Batas kecepatan**.
+- **Sebagian pesan berbahasa Inggris di semua bahasa.** Layar sudah diterjemahkan ke 8 bahasa, tetapi pesan dari
+  aplikasi sendiri (alasan saran, baris **Mengapa** dan detail pemeriksaan) masih berbahasa Inggris. Terjemahan masih
+  perlu ditinjau penutur asli.

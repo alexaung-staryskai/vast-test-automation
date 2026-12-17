@@ -296,7 +296,7 @@ You can also start from **Plan templates** (`#/templates`) in the side menu of A
 | NFSv3, NFSv4 | Yes | Yes |
 | S3 | Yes | No |
 | Latency | Not in tuning rounds | Yes |
-| In the report | Yes | Not yet in 2.0.0 |
+| In the report | Yes | Yes (the figure of the timed run) |
 
 Pick elbencho unless the customer asks for fio. S3 goals always need elbencho.
 
@@ -498,7 +498,7 @@ The **Goal result** screen (`#/site/goal/...`) says **What held it back**:
 |---|---|---|
 | Client network | The machines' network cards are full | Add machines, or use faster cards |
 | Client CPU | The machines ran out of CPU before the cluster was busy | Add machines; try RDMA |
-| QoS limit | A speed limit on the folder capped the result | Lift the speed limit on **Test area**. In 2.0.0 this label can also show when the result is far above the limit: check the limit first. |
+| QoS limit | A speed limit on the folder capped the result | Lift the speed limit on **Test area**. It shows only when the result is close to the limit. |
 | Cluster | The cluster reached about its expected figure | This is the cluster's figure; report it |
 | Nothing full yet | Nothing was full: machine CPU, network, QoS and cluster | More threads or more machines may give a higher figure; accept the remount proposal |
 
@@ -544,9 +544,8 @@ with the target, the steady figure and the spread.
 
 - The steady figure of each goal, met or missed, the spread, and the test setup.
 - Not the passwords, keys or logs.
-- In 2.0.0, the report pages show the round with the best settings of each goal. Quote the steady figures from
-  **Results**.
-- In 2.0.0, fio results cannot go in the report yet.
+- The report pages show the steady figure of each goal: for elbencho, the middle of the rounds at the kept settings;
+  for fio, the figure of the timed run. The round with the best settings is never the headline.
 
 ---
 
@@ -590,8 +589,8 @@ The app follows VAST's benchmarking guides. These eight rules are behind every s
 | 7 | **Repeat and take the middle.** The steady figure is the median of the rounds at the best settings, with the spread. | One lucky round is not a fair figure |
 | 8 | **Check the network first.** The environment check and vperfcheck come before the goals. | Storage cannot be faster than the network |
 
-Note for 2.0.0: the tuner sizes the dataset from the machines' memory and the goal time, not yet from 4 TB per DBox.
-For a formal acceptance test, check the dataset size in the run log. See [13. Known limits](#13-known-limits-of-200).
+The tuner sizes the read dataset at about 4 TB per DBox, and at least twice the machines' memory. If writing it would
+take too long, it writes less and says so in the run log. For a formal acceptance test, check the dataset size there.
 
 The full list of rules, with their sources, is in
 [docs/v2/vast-testing-best-practices.md](vast-testing-best-practices.md).
@@ -616,7 +615,6 @@ The full list of rules, with their sources, is in
 | A low result, Limited by: Nothing full yet | Too few connections or threads | Apply the suggested settings; accept the remount proposal; give the goal more minutes |
 | "Only one round used the best settings" | The goal time was too short | Give the goal more minutes (12 for throughput) |
 | A new test cannot start: changes left on the machines | The app stopped in the middle of a test | **Overview › Put machines back** |
-| Stop takes a long time on a fio plan | In 2.0.0, Stop waits for the running fio goal to end | Wait, or stop fio in the machine's console (Advanced mode) |
 
 ---
 
@@ -687,37 +685,19 @@ Fill in one sheet per site and plan. Keep it with the report.
 
 ## 13. Known limits of 2.0.0
 
-These were found in the council test of 2026-12-17. Fixes are tracked in the project's GitHub issues. Check the
-CHANGELOG for what a later version fixed.
+The council test of 2026-12-17 found about 40 problems, and 2.0.0 fixes them. These limits are still open. Each one is
+tracked as a GitHub issue and in the project's Notion. Check the CHANGELOG for what a later version fixed.
 
-**Figures**
-
-- The steady figure can fall back to the best single round (one round). Check **Rounds varied by** and the round count
-  before you report a figure.
-- A one-round result can show a spread of "0.0 %". One round has no spread.
-- The read throughput figure can come from the buffered round. The dataset can then be smaller than 2 × the machines'
-  memory, so some reads may come from the machines' memory.
-- The dataset size depends on the goal minutes and on which goals run. It is not yet sized at 4 TB per DBox.
-- Write IOPS runs before read throughput, on the same files. Small random writes can slow the large reads after them.
-- "Limited by: QoS limit" can show even when the result is far above the limit.
-- elbencho tuning rounds report no latency.
-
-**fio**
-
-- fio gives one run per goal: no spread and no repeat.
-- fio uses the site's mount, not the plan's mount settings or cool-downs.
-- The fio lay-down write is time-based. It may not fill the files before a read goal.
-- fio results cannot go in the report yet.
-- **Stop** does not end a running fio goal or the vperfcheck step at once.
-
-**Plans and screens**
-
-- S3 write IOPS is not tested.
-- One test plan runs at a time. Do not start a test from the classic screens while a plan runs.
-- Deleting a plan deletes its results, although the dialog says they stay. Export the site first.
-- Some suggestions for fio plans are written for elbencho. The suggestion "spread reads and writes" cannot be applied
-  with **Apply**: add it to the mount options by hand.
-- Some messages still point to the classic screens, for example "Tenants tab → QoS switch". In version 2 this is
+- **fio runs each goal once.** A fio goal has no confirmation rounds, so it shows no spread. Use elbencho for the
+  headline figure, or run the fio goal again to check it.
+- **elbencho rounds report no latency.** Use a fio goal when you need latency figures.
+- **S3 write IOPS is not tested.** The app refuses this goal.
+- **One test plan runs at a time.** The classic screens also refuse to start a test while a plan runs.
+- **The network check does not measure bandwidth.** It tells you to run iperf3 from each machine to a CNode address,
+  but it does not run it for you.
+- **Settings backups cannot be restored from the screens.** Restore a backup by hand from the site folder.
+- **Some messages point to the classic screens**, for example "Tenants tab → QoS switch". In version 2 this is
   **Test area › Speed limits**.
-- The screens are translated into all 8 languages, but some messages that come from the app itself (advice reasons,
-  **Why** lines and check details) are still in English. The translations still need a review by native speakers.
+- **Some messages are in English in every language.** The screens are translated into all 8 languages, but messages
+  that come from the app itself (advice reasons, **Why** lines and check details) are still in English. The
+  translations still need a review by native speakers.

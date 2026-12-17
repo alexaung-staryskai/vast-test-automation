@@ -55,10 +55,10 @@ runs each goal, tunes it, and reports a **steady figure** with its **spread**. T
 
 **Known limits in 2.0.0:**
 
-- fio gives one run per goal: no spread and no repeat. fio results cannot go in the report yet.
+- fio gives one run per goal: no spread and no repeat. elbencho rounds report no latency.
 - S3 write IOPS is not tested.
 - One test plan runs at a time.
-- The screens are in English only. The other languages in the menu are not translated yet.
+- Some messages written by the app itself (advice reasons, Why lines, check details) are in English in every language.
 - The full list is in the manual, [section 13](docs/v2/manual.md#13-known-limits-of-200).
 
 ## Quick start

@@ -328,7 +328,7 @@ Bạn cũng có thể bắt đầu từ **Mẫu kế hoạch** (Plan templates) 
 | NFSv3, NFSv4 | Có | Có |
 | S3 | Có | Không |
 | Độ trễ | Không đo trong các vòng tinh chỉnh | Có |
-| Trong báo cáo | Có | Chưa có trong 2.0.0 |
+| Trong báo cáo | Có | Có (số liệu của lần chạy định giờ) |
 
 Hãy chọn elbencho trừ khi khách hàng yêu cầu fio. Mục tiêu S3 luôn cần elbencho.
 
@@ -552,7 +552,7 @@ Màn hình **Kết quả mục tiêu** (Goal result) (`#/site/goal/...`) cho bi�
 |---|---|---|
 | Mạng máy khách (Client network) | Card mạng của các máy đã đầy | Thêm máy, hoặc dùng card nhanh hơn |
 | CPU máy khách (Client CPU) | Các máy cạn CPU trước khi cluster bận | Thêm máy; thử RDMA |
-| Giới hạn QoS (QoS limit) | Giới hạn tốc độ trên thư mục đã chặn kết quả | Gỡ giới hạn tốc độ ở màn hình **Vùng kiểm thử**. Trong 2.0.0, nhãn này có thể xuất hiện cả khi kết quả cao hơn nhiều so với giới hạn: hãy kiểm tra giới hạn trước. |
+| Giới hạn QoS (QoS limit) | Giới hạn tốc độ trên thư mục đã chặn kết quả | Gỡ giới hạn tốc độ ở màn hình **Vùng kiểm thử**. Nhãn này chỉ hiện khi kết quả gần chạm giới hạn. |
 | Cluster | Cluster đạt xấp xỉ số liệu kỳ vọng | Đây là con số của cluster; hãy báo cáo |
 | Chưa có gì bị dùng hết (Nothing full yet) | Chưa có gì đầy: CPU máy, mạng, QoS và cluster | Thêm luồng hoặc thêm máy có thể cho con số cao hơn; chấp nhận đề xuất mount lại |
 
@@ -604,9 +604,8 @@ Running and reports). Bấm **Tải mẫu khởi đầu** (Download a starter te
 
 - Số liệu ổn định của từng mục tiêu, đạt hay không đạt, độ dao động và cấu hình kiểm thử.
 - Không gửi mật khẩu, khóa hay nhật ký.
-- Trong 2.0.0, các trang báo cáo hiển thị vòng có cài đặt tốt nhất của mỗi mục tiêu. Hãy trích dẫn số liệu ổn định
-  từ màn hình **Kết quả**.
-- Trong 2.0.0, kết quả fio chưa thể đưa vào báo cáo.
+- Các trang báo cáo hiển thị số liệu ổn định của mỗi mục tiêu: với elbencho là trung vị của các vòng ở cài đặt được
+  giữ lại; với fio là số liệu của lần chạy định giờ. Vòng có cài đặt tốt nhất không bao giờ là con số chính.
 
 ---
 
@@ -655,9 +654,9 @@ Mọi lần dọn dẹp và xóa đều được ghi trong **nhật ký xóa** (
 | 7 | **Lặp lại và lấy giá trị giữa.** Số liệu ổn định là trung vị của các vòng với cài đặt tốt nhất, kèm độ dao động. | Một vòng may mắn không phải con số công bằng |
 | 8 | **Kiểm tra mạng trước.** Kiểm tra môi trường và vperfcheck chạy trước các mục tiêu. | Hệ thống lưu trữ không thể nhanh hơn mạng |
 
-Lưu ý cho 2.0.0: bộ tinh chỉnh tính kích thước bộ dữ liệu dựa trên bộ nhớ của các máy và thời gian của mục tiêu, chưa
-dựa trên mức 4 TB cho mỗi DBox. Với bài nghiệm thu chính thức, hãy kiểm tra kích thước bộ dữ liệu trong nhật ký lần
-chạy. Xem [13. Giới hạn đã biết](#13-known-limits-of-200).
+Bộ tinh chỉnh đặt kích thước bộ dữ liệu đọc khoảng 4 TB cho mỗi DBox, và ít nhất gấp đôi bộ nhớ của các máy. Nếu
+ghi mất quá lâu, nó ghi ít hơn và nói rõ trong nhật ký lần chạy. Với bài nghiệm thu chính thức, hãy kiểm tra kích
+thước bộ dữ liệu ở đó.
 
 Danh sách đầy đủ các quy tắc, kèm nguồn, có trong
 [docs/v2/vast-testing-best-practices.md](vast-testing-best-practices.md).
@@ -684,7 +683,6 @@ Danh sách đầy đủ các quy tắc, kèm nguồn, có trong
 | Kết quả thấp, Bị giới hạn bởi: Chưa có gì bị dùng hết | Quá ít kết nối hoặc luồng | Áp dụng cài đặt đề xuất; chấp nhận đề xuất mount lại; cho mục tiêu thêm thời gian |
 | "Chỉ một vòng dùng cài đặt tốt nhất" | Thời gian của mục tiêu quá ngắn | Cho mục tiêu thêm thời gian (12 phút cho thông lượng) |
 | Không bắt đầu được bài kiểm thử mới: còn thay đổi trên các máy | Ứng dụng đã dừng giữa chừng một bài kiểm thử | **Tổng quan › Khôi phục máy** |
-| Dừng mất nhiều thời gian với kế hoạch fio | Trong 2.0.0, Dừng phải chờ mục tiêu fio đang chạy kết thúc | Chờ, hoặc dừng fio trong console của máy (Chế độ nâng cao) |
 
 ---
 
@@ -761,38 +759,20 @@ Danh sách đầy đủ các quy tắc, kèm nguồn, có trong
 
 ## 13. Giới hạn đã biết của 2.0.0
 
-Các giới hạn này được phát hiện trong đợt kiểm thử của hội đồng chuyên gia ngày 2026-12-17. Các bản sửa được theo dõi
-trong GitHub issues của dự án. Hãy xem CHANGELOG để biết phiên bản sau đã sửa những gì.
+Đợt kiểm thử của hội đồng chuyên gia ngày 2026-12-17 tìm ra khoảng 40 lỗi, và 2.0.0 đã sửa các lỗi đó. Các giới hạn
+dưới đây vẫn còn. Mỗi giới hạn được ghi thành một issue trên GitHub và trong Notion của dự án. Xem CHANGELOG để biết
+phiên bản sau đã sửa gì.
 
-**Số liệu**
-
-- Số liệu ổn định có thể quay về vòng đơn tốt nhất (một vòng). Hãy kiểm tra **Các vòng dao động** và số vòng trước
-  khi báo cáo một con số.
-- Kết quả chỉ có một vòng có thể hiển thị độ dao động "0.0 %". Một vòng không có độ dao động.
-- Con số thông lượng đọc có thể đến từ vòng đọc qua bộ đệm. Khi đó bộ dữ liệu có thể nhỏ hơn 2 × bộ nhớ của các máy,
-  nên một phần dữ liệu đọc có thể đến từ bộ nhớ của máy.
-- Kích thước bộ dữ liệu phụ thuộc vào số phút của mục tiêu và các mục tiêu được chạy. Chưa được tính theo mức 4 TB cho
-  mỗi DBox.
-- IOPS ghi chạy trước thông lượng đọc, trên cùng các tệp. Ghi ngẫu nhiên nhỏ có thể làm chậm các lần đọc lớn sau đó.
-- "Bị giới hạn bởi: Giới hạn QoS" có thể xuất hiện ngay cả khi kết quả cao hơn nhiều so với giới hạn.
-- Các vòng tinh chỉnh elbencho không báo cáo độ trễ.
-
-**fio**
-
-- fio cho một lần chạy mỗi mục tiêu: không có độ dao động và không lặp lại.
-- fio dùng mount của site, không dùng cài đặt mount hay thời gian nghỉ của kế hoạch.
-- Bước ghi tạo dữ liệu của fio dựa trên thời gian. Có thể chưa ghi đầy các tệp trước mục tiêu đọc.
-- Kết quả fio chưa thể đưa vào báo cáo.
-- **Dừng** (Stop) không kết thúc ngay mục tiêu fio đang chạy hoặc bước vperfcheck.
-
-**Kế hoạch và màn hình**
-
-- IOPS ghi S3 không được kiểm thử.
-- Mỗi lần chỉ chạy một kế hoạch kiểm thử. Không bắt đầu bài kiểm thử từ màn hình cổ điển khi một kế hoạch đang chạy.
-- Xóa một kế hoạch sẽ xóa kết quả của nó, dù hộp thoại báo kết quả vẫn được giữ. Hãy xuất site trước.
-- Một số đề xuất cho kế hoạch fio được viết cho elbencho. Đề xuất "spread reads and writes" không thể áp dụng bằng
-  **Áp dụng**: hãy thêm thủ công vào tùy chọn mount.
-- Một số thông báo vẫn trỏ tới màn hình cổ điển, ví dụ "Tenants tab → QoS switch". Trong phiên bản 2, mục này là
+- **fio chạy mỗi mục tiêu một lần.** Mục tiêu fio không có vòng xác nhận nên không hiển thị độ dao động. Hãy dùng
+  elbencho cho con số chính, hoặc chạy lại mục tiêu fio để kiểm tra.
+- **Các vòng elbencho không báo độ trễ.** Hãy dùng mục tiêu fio khi bạn cần số liệu độ trễ.
+- **Không kiểm thử IOPS ghi S3.** Ứng dụng từ chối mục tiêu này.
+- **Mỗi lần chỉ chạy một kế hoạch kiểm thử.** Màn hình cổ điển cũng từ chối bắt đầu kiểm thử khi một kế hoạch đang chạy.
+- **Bước kiểm tra mạng không đo băng thông.** Nó nhắc bạn chạy iperf3 từ mỗi máy đến một địa chỉ CNode, nhưng không
+  tự chạy giúp bạn.
+- **Không thể khôi phục bản sao lưu cài đặt từ màn hình.** Hãy khôi phục bản sao lưu thủ công từ thư mục của site.
+- **Một số thông báo vẫn trỏ về màn hình cổ điển**, ví dụ "Tenants tab → QoS switch". Trong phiên bản 2, mục này là
   **Vùng kiểm thử › Giới hạn tốc độ**.
-- Các màn hình đã được dịch sang cả 8 ngôn ngữ, nhưng một số thông báo do chính ứng dụng tạo ra (lý do gợi ý, dòng
-  **Tại sao** và chi tiết kiểm tra) vẫn bằng tiếng Anh. Bản dịch vẫn cần người bản ngữ rà soát.
+- **Một số thông báo bằng tiếng Anh ở mọi ngôn ngữ.** Các màn hình đã được dịch sang cả 8 ngôn ngữ, nhưng thông báo do
+  chính ứng dụng tạo ra (lý do gợi ý, dòng **Tại sao** và chi tiết kiểm tra) vẫn bằng tiếng Anh. Bản dịch vẫn cần
+  người bản ngữ rà soát.

@@ -442,12 +442,12 @@
           "Có"
         ],
         [
-          "Trong báo cáo (2.0.0)",
+          "Trong báo cáo",
           "Có",
-          "Chưa có"
+          "Có"
         ]
       ],
-      "notes": "fio dùng mount của site từ Mạng và mount. Hãy mount thư mục kiểm thử ở đó trước khi chạy kế hoạch fio."
+      "notes": "fio dùng cài đặt mount của kế hoạch. Dùng elbencho cho con số chính; mục tiêu fio bổ sung số liệu độ trễ."
     },
     {
       "id": "suggest",
@@ -788,7 +788,7 @@
           "Áp dụng đề xuất; chấp nhận mount lại; thêm thời gian"
         ]
       ],
-      "notes": "Trong 2.0.0, Giới hạn QoS có thể xuất hiện cả khi kết quả cao hơn nhiều so với giới hạn. Hãy kiểm tra giới hạn ở màn hình Vùng kiểm thử trước."
+      "notes": "Nhãn giới hạn QoS chỉ hiện khi kết quả gần chạm giới hạn. Gỡ giới hạn tốc độ ở màn hình Vùng kiểm thử."
     },
     {
       "id": "repeat",
@@ -860,7 +860,7 @@
         ]
       },
       "good": "Khách hàng thấy từng mục tiêu: mức đích, số liệu ổn định, độ dao động, đạt hay không đạt.",
-      "notes": "Trong 2.0.0, kết quả fio chưa thể đưa vào báo cáo, và các trang báo cáo hiển thị vòng có cài đặt tốt nhất: hãy trích dẫn số liệu ổn định từ màn hình Kết quả."
+      "notes": "Báo cáo hiển thị số liệu ổn định của mỗi mục tiêu: với elbencho là trung vị của các vòng ở cài đặt được giữ lại; với fio là lần chạy định giờ."
     },
     {
       "id": "cleanup",
@@ -981,7 +981,7 @@
         }
       ],
       "footnote": "Nguồn: hướng dẫn benchmark của VAST, trong docs/v2/vast-testing-best-practices.md",
-      "notes": "Trong 2.0.0, bộ tinh chỉnh tính kích thước bộ dữ liệu dựa trên bộ nhớ của các máy và thời gian của mục tiêu, chưa dựa trên mức 4 TB cho mỗi DBox. Với bài nghiệm thu chính thức, hãy kiểm tra kích thước bộ dữ liệu trong nhật ký lần chạy."
+      "notes": "Bộ tinh chỉnh đặt bộ dữ liệu đọc khoảng 4 TB cho mỗi DBox, và ít nhất gấp đôi bộ nhớ của các máy. Nếu ghi mất quá lâu, nó ghi ít hơn và nói rõ trong nhật ký lần chạy."
     },
     {
       "id": "glossary",
@@ -1055,29 +1055,29 @@
         {
           "title": "Số liệu",
           "items": [
-            "Số liệu ổn định có thể quay về một vòng: hãy kiểm tra số vòng",
-            "Con số đọc có thể đến từ vòng đọc qua bộ đệm",
-            "Bộ dữ liệu chưa đạt 4 TB mỗi DBox"
+            "fio chạy mỗi mục tiêu một lần: không có độ dao động",
+            "Vòng elbencho không báo độ trễ",
+            "Không kiểm thử IOPS ghi S3"
           ]
         },
         {
-          "title": "fio",
+          "title": "Kiểm tra và cài đặt",
           "items": [
-            "Một lần chạy mỗi mục tiêu: không có độ dao động",
-            "Dùng mount của site, không dùng của kế hoạch",
-            "Chưa có trong báo cáo"
+            "Kiểm tra mạng không chạy iperf3",
+            "Sao lưu cài đặt: khôi phục thủ công",
+            "Mỗi lần một kế hoạch"
           ]
         },
         {
-          "title": "Kế hoạch và màn hình",
+          "title": "Ngôn ngữ",
           "items": [
-            "IOPS ghi S3 không được kiểm thử",
-            "Mỗi lần một kế hoạch; không chạy kiểm thử cổ điển cùng lúc",
-            "Xóa kế hoạch sẽ xóa kết quả của nó"
+            "Một số thông báo của ứng dụng bằng tiếng Anh",
+            "Một số thông báo nhắc màn hình cổ điển",
+            "Bản dịch cần người bản ngữ rà soát"
           ]
         }
       ],
-      "footnote": "Danh sách đầy đủ có trong tài liệu hướng dẫn, mục 13. Các bản sửa được theo dõi trong GitHub issues.",
+      "footnote": "Danh sách đầy đủ ở mục 13 của hướng dẫn. Mỗi mục là một issue trên GitHub.",
       "notes": "Hãy xem CHANGELOG để biết phiên bản sau đã sửa những gì."
     }
   ]

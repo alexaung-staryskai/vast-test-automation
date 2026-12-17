@@ -442,12 +442,12 @@
           "Yes"
         ],
         [
-          "In the report (2.0.0)",
+          "In the report",
           "Yes",
-          "Not yet"
+          "Yes"
         ]
       ],
-      "notes": "fio uses the site's mount from Network and mounts. Mount the test folder there before a fio plan."
+      "notes": "fio uses the plan's mount settings. Use elbencho for the headline figure; a fio goal adds latency."
     },
     {
       "id": "suggest",
@@ -788,7 +788,7 @@
           "Apply suggestions; accept the remount; more minutes"
         ]
       ],
-      "notes": "In 2.0.0, QoS limit can also show when the result is far above the limit. Check the limit on the Test area screen first."
+      "notes": "QoS limit shows only when the result is close to the limit. Lift the speed limit on the Test area screen."
     },
     {
       "id": "repeat",
@@ -860,7 +860,7 @@
         ]
       },
       "good": "The customer sees each goal: target, steady figure, spread, met or missed.",
-      "notes": "In 2.0.0, fio results cannot go in the report yet, and the report pages show the round with the best settings: quote the steady figures from Results."
+      "notes": "The report shows the steady figure of each goal: for elbencho, the middle of the rounds at the kept settings; for fio, the timed run."
     },
     {
       "id": "cleanup",
@@ -981,7 +981,7 @@
         }
       ],
       "footnote": "Sources: VAST benchmarking guides, in docs/v2/vast-testing-best-practices.md",
-      "notes": "In 2.0.0 the tuner sizes the dataset from the machines' memory and the goal time, not yet from 4 TB per DBox. For a formal acceptance test, check the dataset size in the run log."
+      "notes": "The tuner sizes the read dataset at about 4 TB per DBox, and at least twice the machines' memory. If writing it would take too long, it writes less and says so in the run log."
     },
     {
       "id": "glossary",
@@ -1055,29 +1055,29 @@
         {
           "title": "Figures",
           "items": [
-            "Steady figure can fall back to one round: check the count",
-            "Read figure can come from the buffered round",
-            "Dataset not yet 4 TB per DBox"
+            "fio runs each goal once: no spread",
+            "elbencho rounds report no latency",
+            "S3 write IOPS is not tested"
           ]
         },
         {
-          "title": "fio",
+          "title": "Checks and settings",
           "items": [
-            "One run per goal: no spread",
-            "Uses the site's mount, not the plan's",
-            "Not in the report yet"
+            "Network check does not run iperf3",
+            "Settings backups: restore by hand",
+            "One plan at a time"
           ]
         },
         {
-          "title": "Plans and screens",
+          "title": "Languages",
           "items": [
-            "S3 write IOPS is not tested",
-            "One plan at a time; no classic tests meanwhile",
-            "Deleting a plan deletes its results"
+            "Some app messages are in English",
+            "Some messages name classic screens",
+            "Translations need a native review"
           ]
         }
       ],
-      "footnote": "The full list is in the manual, section 13. Fixes are tracked in GitHub issues.",
+      "footnote": "The full list is in the manual, section 13. Each one is a GitHub issue.",
       "notes": "Check the CHANGELOG for what a later version fixed."
     }
   ]
