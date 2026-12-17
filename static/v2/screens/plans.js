@@ -1,0 +1,458 @@
+/* VAST Test Bench v2: test plans. A site keeps several plans; a plan picks a tool (elbencho or fio), optional steps
+   (environment check, vperfcheck) and goals (protocol + test area + target + minutes).
+   Routes: /site/plans, /site/plans/new, /site/plan/:id, /site/plan/:id/suggest */
+(function () {
+  'use strict';
+  const t = V2.t, h = V2.html, $ = V2.$, $$ = V2.$$;
+  const AREAS = ['write_tp', 'read_tp', 'write_iops', 'read_iops'];
+  const PROTOS = ['nfs3', 'nfs4', 's3'];
+  const STEP_MIN = { env_check: 1, vperfcheck: 5 };   // rough minutes for the checks (shown as "about")
+
+  /* ---------- shared helpers ---------- */
+  const lastPlan = (id) => { if (id) localStorage.setItem('vtb.v2.plan', id); return localStorage.getItem('vtb.v2.plan'); };
+  V2.lastPlan = V2.lastPlan || lastPlan;
+  const clone = (o) => JSON.parse(JSON.stringify(o));
+  const toolHint = () => t('elbencho runs every machine as one test, tunes itself round by round and also tests S3. fio is the widely known Linux tool: each machine runs a fixed fio job on its mount at the same time and the results are added up. fio cannot test S3.');
+  const areaHint = (a) => ({ read_tp: t('big files, 1 MiB and larger, read back'), write_tp: t('big files written in large blocks'),
+    read_iops: t('small 4 KiB random reads'), write_iops: t('small 4 KiB random writes') })[a] || '';
+
+  /* Why a goal can't run, or '' when it can. */
+  function goalProblem(tool, g, all) {
+    if (tool === 'fio' && g.protocol === 's3') return t('fio cannot test S3: use elbencho for S3 goals.');
+    if (g.protocol === 's3' && g.area === 'write_iops') return t('S3 write IOPS is not tested (small-object writes need their own dataset).');
+    if (all && all.filter((x) => x.protocol === g.protocol && x.area === g.area).length > 1) return t('This goal is in the plan twice.');
+    if (g.target === '' || g.target == null || !(+g.target > 0)) return t('Set a target.');
+    const m = +g.minutes; if (!(m >= 1 && m <= 1440) || Math.round(m) !== m) return t('Time: 1 to 1440 whole minutes.');
+    return '';
+  }
+  /* Rough total minutes: goals + the checks + the cool-downs between write and read and between protocols. */
+  function estimate(plan) {
+    let m = (plan.goals || []).reduce((a, g) => a + (+g.minutes || 0), 0);
+    if (plan.steps && plan.steps.env_check) m += STEP_MIN.env_check;
+    if (plan.steps && plan.steps.vperfcheck) m += STEP_MIN.vperfcheck;
+    const cd = (plan.settings && plan.settings.cooldown) || { rw: 30, proto: 30 };
+    const protos = new Set((plan.goals || []).map((g) => g.protocol));
+    m += ((protos.size - 1 > 0 ? protos.size - 1 : 0) * (+cd.proto || 0) + protos.size * (+cd.rw || 0)) / 60;
+    return Math.round(m);
+  }
+  function lastRun(plan) { const r = plan.runs || []; return r.length ? r[r.length - 1] : null; }
+  function goalOutcome(run, g) {
+    if (!run) return null;
+    return (run.results || []).find((r) => r.goal_id === g.id) || null;
+  }
+  function outcomePill(res) {
+    if (!res) return h`<span class="pill">${t('not run')}</span>`;
+    if (res.status === 'running') return h`<span class="pill run">${t('running')}</span>`;
+    if (res.status === 'done' && res.reached) return h`<span class="pill ok">${t('met')}</span>`;
+    if (res.status === 'done') return h`<span class="pill warn">${t('missed')}</span>`;
+    if (res.status === 'failed') return h`<span class="pill bad">${t('failed')}</span>`;
+    return h`<span class="pill">${t('not measured')}</span>`;
+  }
+  /* "apply.path" from the advisor: workbench-style paths (protocols.nfs3.nconnect, round_seconds) or plan paths. */
+  function planPath(path) {
+    if (/^(settings|steps|goals|tool|name)\b/.test(path)) return path;
+    if (/^protocols\./.test(path)) return path.replace(/^protocols\./, 'settings.');
+    return 'settings.' + path;
+  }
+  function setPath(obj, path, value) {
+    const keys = path.split('.'); let o = obj;
+    keys.slice(0, -1).forEach((k) => { if (o[k] == null || typeof o[k] !== 'object') o[k] = {}; o = o[k]; });
+    o[keys[keys.length - 1]] = value;
+  }
+  function getPath(obj, path) { return path.split('.').reduce((o, k) => (o == null ? undefined : o[k]), obj); }
+  async function savePlan(plan) {
+    const body = clone(plan); delete body.runs; delete body.created; delete body.updated;
+    const r = await V2.post('/api/v2/plans', { plan: body });
+    return r.plan;
+  }
+  async function busy(btn, fn) {
+    if (btn) { btn.disabled = true; btn.setAttribute('aria-busy', 'true'); }
+    try { return await fn(); } catch (e) { /* the API helper already showed a toast */ if (!e.status) V2.toast(e.message || String(e), 'bad'); return undefined; }
+    finally { if (btn && btn.isConnected) { btn.disabled = false; btn.removeAttribute('aria-busy'); } }
+  }
+  /* main is the same element on every screen: listeners must go when the screen changes */
+  function on(el, type, fn) { el.addEventListener(type, fn); V2.onLeave(() => el.removeEventListener(type, fn)); }
+  /* redraw without losing the keyboard focus */
+  function keepFocus(root, draw) {
+    const a = document.activeElement; let sel = null;
+    if (a && root.contains(a)) {
+      const tr = a.closest('tr[data-i]');
+      if (a.id) sel = '#' + a.id;
+      else if (a.dataset.g && tr) sel = 'tr[data-i="' + tr.dataset.i + '"] [data-g="' + a.dataset.g + '"]';
+      else if (a.dataset.f) sel = '[data-f="' + a.dataset.f + '"]';
+      else if (a.name && a.value) sel = 'input[name="' + a.name + '"][value="' + a.value + '"]';
+      else if (a.classList.contains('pcl')) sel = '.pcl[value="' + a.value + '"]';
+    }
+    draw();
+    if (sel) { const n = root.querySelector(sel); if (n) n.focus(); }
+  }
+  const probSig = (plan) => plan.goals.map((g) => goalProblem(plan.tool, g, plan.goals)).join('|');
+  V2.planHelpers = { goalProblem, estimate, planPath, setPath, savePlan, on };
+
+  /* ---------- goals editor (used by New plan and Plan) ---------- */
+  function goalsTable(plan) {
+    const goals = plan.goals || [];
+    if (!goals.length) return h`<div class="empty">${t('No goals yet. A goal is one thing to measure, for example NFSv3 read throughput of at least 20 GB/s.')}
+      <div style="margin-top:12px"><button class="pri" data-act="add-goal">${t('Add a goal')}</button></div></div>`;
+    return h`<table class="goals"><thead><tr><th>${t('Protocol')}</th><th>${t('What to measure')}</th><th>${t('Target (at least)')}</th><th>${t('Minutes')}</th><th><span class="skip">${t('Remove')}</span></th></tr></thead><tbody>
+      ${goals.map((g, i) => {
+        const prob = goalProblem(plan.tool, g, goals);
+        const u = V2.unit(g.area);
+        return h`<tr data-i="${i}">
+          <td><select class="in" data-g="protocol" aria-label="${t('Protocol of goal {0}', i + 1)}">${PROTOS.map((p) =>
+            h`<option value="${p}" ${p === g.protocol ? V2.raw('selected') : ''} ${plan.tool === 'fio' && p === 's3' ? V2.raw('disabled') : ''}>${V2.protoLabel(p)}${plan.tool === 'fio' && p === 's3' ? ' ' + t('(not with fio)') : ''}</option>`)}</select></td>
+          <td><select class="in" data-g="area" aria-label="${t('What goal {0} measures', i + 1)}">${AREAS.map((a) =>
+            h`<option value="${a}" ${a === g.area ? V2.raw('selected') : ''} ${g.protocol === 's3' && a === 'write_iops' ? V2.raw('disabled') : ''}>${t(V2.areaLabel(a))}</option>`)}</select>
+            <div class="small muted">${areaHint(g.area)}</div></td>
+          <td><span style="display:flex;gap:6px;align-items:center"><input class="in" type="number" min="0" step="${u === 'IOPS' ? 1000 : 0.1}" data-g="target" value="${g.target == null ? '' : g.target}"
+            style="width:120px" aria-label="${t('Target of goal {0} in {1}', i + 1, u)}" placeholder="${u === 'IOPS' ? '500000' : '20'}"><span class="muted">${u}</span></span></td>
+          <td><input class="in" type="number" min="1" max="1440" step="1" data-g="minutes" value="${g.minutes}" style="width:80px" aria-label="${t('Minutes for goal {0}', i + 1)}"></td>
+          <td><button class="btn sm" data-act="del-goal" aria-label="${t('Remove goal {0}', i + 1)}">${t('Remove')}</button></td></tr>
+          ${prob ? h`<tr class="prob"><td colspan="5" style="border-top:0;padding-top:0"><span class="pill bad">${t('Fix')}</span> <span class="small">${prob}</span></td></tr>` : ''}`;
+      })}</tbody></table>
+      <div style="margin-top:10px"><button class="btn sm" data-act="add-goal">${t('Add a goal')}</button></div>`;
+  }
+  function readGoals(root, plan) {
+    $$('tr[data-i]', root).forEach((tr) => {
+      const g = plan.goals[+tr.dataset.i]; if (!g) return;
+      $$('[data-g]', tr).forEach((el) => {
+        const k = el.dataset.g;
+        g[k] = k === 'target' ? (el.value === '' ? null : +el.value) : k === 'minutes' ? (el.value === '' ? '' : +el.value) : el.value;
+      });
+      // S3 has no write IOPS goal: move to a test area S3 can do
+      if (g.protocol === 's3' && g.area === 'write_iops') g.area = plan.goals.some((x) => x !== g && x.protocol === 's3' && x.area === 'write_tp') ? 'read_iops' : 'write_tp';
+    });
+  }
+  function addGoal(plan) {
+    const used = new Set(plan.goals.map((g) => g.protocol + ':' + g.area));
+    let pick = null;
+    for (const p of PROTOS) { if (plan.tool === 'fio' && p === 's3') continue; for (const a of AREAS) { if (p === 's3' && a === 'write_iops') continue; if (!used.has(p + ':' + a)) { pick = { protocol: p, area: a }; break; } } if (pick) break; }
+    pick = pick || { protocol: 'nfs3', area: 'read_tp' };
+    plan.goals.push({ protocol: pick.protocol, area: pick.area, target: null, minutes: 10 });
+  }
+  function toolPicker(tool, name) {
+    return h`<fieldset class="tool" style="border:0;padding:0;margin:0"><legend class="h">${t('Test tool')}</legend>
+      <div class="grid2">${[['elbencho', t('Runs all machines as one test and tunes itself to reach the goal. Also tests S3. Recommended for newcomers.')],
+        ['fio', t('The widely known Linux tool. Each machine runs a fixed fio job at the same time; the results are added up. Cannot test S3.')]].map(([k, d]) =>
+        h`<label class="card" style="flex-direction:row;gap:12px;cursor:pointer"><input type="radio" name="${name}" value="${k}" ${tool === k ? V2.raw('checked') : ''}>
+          <span><b class="mono">${k}</b><br><span class="small muted">${d}</span></span></label>`)}</div>
+      <p class="small muted" style="margin:8px 0 0">${toolHint()}</p></fieldset>`;
+  }
+
+  /* ---------- /site/plans ---------- */
+  V2.route('/site/plans', { nav: 'plans', site: true, title: 'Test plans', render: async (main) => {
+    const data = await V2.get('/api/v2/plans');
+    let filter = sessionStorage.getItem('vtb.v2.planFilter') || 'all';
+    const running = data.running && data.running.status === 'running' ? data.running : null;
+    const needs = (p) => { const r = lastRun(p); return r && ((r.results || []).some((x) => !x.reached) || r.status === 'failed'); };
+    const notRun = (p) => !lastRun(p);
+    const draw = () => {
+      const plans = data.plans.filter((p) => filter === 'all' || (filter === 'attention' ? needs(p) : notRun(p)));
+      const allGoals = data.plans.flatMap((p) => p.goals.map((g) => goalOutcome(lastRun(p), g)));
+      const met = allGoals.filter((r) => r && r.status === 'done' && r.reached).length;
+      const below = allGoals.filter((r) => r && r.status === 'done' && !r.reached).length;
+      V2.set(main, h`${V2.header({ crumb: V2.crumb(t('Test')), title: t('Test plans'),
+        lead: t('A plan is a set of goals the customer cares about, for example "read big files at 50 GB/s". One plan runs at a time.'),
+        actions: h`<a class="btn" href="#/site/preflight">${t('Environment check')}</a><a class="btn" href="#/site/vperfcheck">${t('VAST health check')}</a><a class="pri" href="#/site/plans/new">${t('New plan')}</a>` })}
+        ${running ? h`<div class="tile" style="border-color:var(--cyan)" role="status"><div class="row" style="border:0;padding:0">
+          <span class="dot run"></span><b>${t('Running now: {0}', running.plan_name)}</b>
+          <span class="muted">${(running.steps.find((s) => s.status === 'running') || {}).name ? t((running.steps.find((s) => s.status === 'running') || {}).name) : ''}</span>
+          <a class="pri sm" style="margin-left:auto" href="#/site/run">${t('Watch the run')}</a></div></div>` : ''}
+        ${data.plans.length ? h`<div class="tabs" role="group" aria-label="${t('Show')}">${[['all', t('All'), data.plans.length], ['attention', t('Needs attention'), data.plans.filter(needs).length], ['notrun', t('Not run'), data.plans.filter(notRun).length]].map(([k, l, n]) =>
+          h`<button class="btn sm" data-filter="${k}" aria-pressed="${filter === k}">${l} <span class="muted">${n}</span></button>`)}
+          <span class="small muted" style="margin-left:auto">${t('{0} goals on this site: {1} met, {2} below the target, {3} not run yet', allGoals.length, met, below, allGoals.filter((r) => !r).length)}</span></div>` : ''}
+        ${!data.plans.length ? h`<div class="empty"><h2>${t('No test plans on this site yet')}</h2><p>${t('Start from a ready-made plan (throughput, IOPS, full acceptance or NFSv3 against NFSv4) and set the targets the customer expects.')}</p>
+          <a class="pri" href="#/site/plans/new">${t('Make the first plan')}</a></div>` : ''}
+        ${data.plans.length && !plans.length ? h`<div class="empty">${t('No plan matches this filter.')}</div>` : ''}
+        <div class="grid2">${plans.map((p) => planCard(p, running))}</div>`);
+    };
+    const planCard = (p, run) => {
+      const lr = lastRun(p), isRun = run && run.plan_id === p.id;
+      const protos = [...new Set(p.goals.map((g) => V2.protoLabel(g.protocol)))].join(', ');
+      return h`<div class="card" data-plan="${p.id}">
+        <div style="display:flex;gap:10px;align-items:flex-start"><div style="flex:1"><h2><a href="#/site/plan/${encodeURIComponent(p.id)}" style="color:inherit;text-decoration:none">${p.name}</a></h2>
+          <div class="small muted">${protos} · <span class="mono">${p.tool}</span> · ${t('{0} machine(s)', (p.settings.clients || []).length)} · ${t('about {0}', V2.fmt.mins(estimate(p)))}</div></div>
+          ${isRun ? h`<span class="pill run">${t('running')}</span>` : lr ? h`<span class="pill ${lr.status === 'done' ? (lr.results.every((r) => r.reached) ? 'ok' : 'warn') : lr.status === 'failed' ? 'bad' : ''}">${t(lr.status === 'done' ? (lr.results.every((r) => r.reached) ? 'all goals met' : 'goals below target') : lr.status)}</span>` : h`<span class="pill">${t('not run')}</span>`}</div>
+        ${p.note ? h`<div class="small muted">${p.note}</div>` : ''}
+        <div>${p.goals.map((g) => { const res = goalOutcome(lr, g); return h`<div class="row" style="padding:7px 0">
+          <span style="flex:1">${t(V2.areaLabel(g.area))} · ${V2.protoLabel(g.protocol)} <span class="muted small">${t('goal {0}', V2.value(g.area, g.target))} · ${V2.fmt.mins(g.minutes)}</span></span>
+          ${res && res.value != null ? h`<span class="mono small">${V2.value(g.area, res.value)}</span>` : ''}${outcomePill(res)}
+          ${res && res.goal_id && lr ? h`<a class="small" href="#/site/goal/${encodeURIComponent(p.id)}/${encodeURIComponent(lr.run_id)}/${encodeURIComponent(res.goal_id)}">${t('Result')}</a>` : ''}</div>`; })}</div>
+        ${lr ? h`<div class="small muted">${t('Last run {0}', V2.fmt.when(lr.started))}${lr.error ? ' · ' + lr.error : ''}</div>` : ''}
+        <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:auto">
+          <button class="pri sm" data-act="run" ${run ? V2.raw('disabled') : ''} title="${run ? t('Another plan is running') : ''}">${t('Run')}</button>
+          <a class="btn sm" href="#/site/plan/${encodeURIComponent(p.id)}">${t('Edit')}</a>
+          <button class="btn sm" data-act="dup">${t('Duplicate')}</button>
+          <button class="danger sm" data-act="del" ${isRun ? V2.raw('disabled') : ''}>${t('Delete')}</button></div></div>`;
+    };
+    draw();
+    on(main, 'click', async (e) => {
+      const f = e.target.closest('[data-filter]');
+      if (f) { filter = f.dataset.filter; sessionStorage.setItem('vtb.v2.planFilter', filter); draw(); return; }
+      const b = e.target.closest('button[data-act]'); if (!b) return;
+      const card = b.closest('[data-plan]'); const p = data.plans.find((x) => x.id === card.dataset.plan); if (!p) return;
+      if (b.dataset.act === 'run') {
+        const ok = await V2.ask({ title: t('Run {0}?', p.name), body: t('It runs {0} goal(s) on {1} machine(s), about {2}. Test data is written to the cluster and removed afterwards.', p.goals.length, (p.settings.clients || []).length, V2.fmt.mins(estimate(p))), ok: t('Run') });
+        if (!ok) return;
+        await busy(b, async () => { await V2.post('/api/v2/plans/' + encodeURIComponent(p.id) + '/run', {}); lastPlan(p.id); V2.go('/site/run'); });
+      } else if (b.dataset.act === 'dup') {
+        await busy(b, async () => { const r = await V2.post('/api/v2/plans/' + encodeURIComponent(p.id) + '/duplicate'); V2.toast(t('Copied as {0}', r.plan.name), 'ok'); V2.reload(); });
+      } else if (b.dataset.act === 'del') {
+        const ok = await V2.ask({ title: t('Delete {0}?', p.name), body: t('The plan and its run history are removed from this site. Results already saved stay in Results.'), ok: t('Delete'), danger: true });
+        if (!ok) return;
+        await busy(b, async () => { await V2.del('/api/v2/plans/' + encodeURIComponent(p.id)); V2.toast(t('Plan deleted'), 'ok'); V2.reload(); });
+      }
+    });
+  } });
+
+  /* ---------- /site/plans/new ---------- */
+  V2.route('/site/plans/new', { nav: 'plans', site: true, title: 'New test plan', render: async (main) => {
+    const data = await V2.get('/api/v2/plans');
+    const exp = data.expected || {};
+    const starters = data.starters || [];
+    let from = null;
+    const plan = { name: '', note: '', tool: 'elbencho', steps: { env_check: true, vperfcheck: false }, goals: [], settings: { clients: (data.clients || []).slice() } };
+    const pick = (key) => {
+      from = key;
+      const s = starters.find((x) => x.key === key);
+      plan.name = s ? t(s.name) : '';
+      plan.note = s ? t(s.note) : '';
+      plan.goals = s ? s.goals.map((g) => ({ protocol: g.protocol, area: g.area, minutes: g.minutes,
+        target: g.area === 'read_tp' ? (exp.read_gbps || null) : g.area === 'write_tp' ? (exp.write_gbps || null) : null })) : [];
+      if (!s) addGoal(plan);
+      if (plan.goals.some((g) => g.protocol === 's3')) plan.tool = 'elbencho';
+    };
+    const draw = () => {
+      const probs = plan.goals.map((g) => goalProblem(plan.tool, g, plan.goals)).filter(Boolean);
+      V2.set(main, h`${V2.header({ crumb: V2.crumb(h`<a href="#/site/plans">${t('Test plans')}</a>`, t('New')), title: t('New test plan'),
+        lead: t('Pick where the goals come from. You can change every goal and setting afterwards.') })}
+        <section class="tile"><h2 class="h">${t('1 · Start from')}</h2>
+          <div class="grid">${starters.map((s) => h`<button class="card" style="text-align:left;cursor:pointer;${from === s.key ? 'border-color:var(--pri)' : ''}" data-start="${s.key}" aria-pressed="${from === s.key}">
+            <b>${t(s.name)}</b><span class="small muted">${t(s.note)}</span><span class="small">${t('{0} goals', s.goals.length)}</span></button>`)}
+            <button class="card" style="text-align:left;cursor:pointer;${from === 'blank' ? 'border-color:var(--pri)' : ''}" data-start="blank" aria-pressed="${from === 'blank'}"><b>${t('Empty plan')}</b><span class="small muted">${t('Add goals one by one.')}</span></button></div></section>
+        ${from ? h`<section class="tile"><h2 class="h">${t('2 · Name, tool and machines')}</h2>
+          <div class="form"><label class="fld">${t('Plan name')}<input class="in" id="pname" maxlength="80" value="${plan.name}" required></label>
+            <label class="fld">${t('Note (optional)')}<input class="in" id="pnote" maxlength="300" value="${plan.note}"></label></div>
+          <div style="margin-top:14px">${toolPicker(plan.tool, 'ptool')}</div>
+          <fieldset style="border:0;padding:0;margin:14px 0 0"><legend class="h">${t('Machines')}</legend>
+            ${(data.clients || []).length ? h`<div class="tabs">${data.clients.map((c) => h`<label class="btn sm"><input type="checkbox" class="pcl" value="${c}" ${plan.settings.clients.includes(c) ? V2.raw('checked') : ''}> ${c}</label>`)}</div>
+              <div class="small muted" style="margin-top:6px">${t('The first ticked machine coordinates the test. More machines can push more load.')}</div>`
+              : h`<div class="empty">${t('No machines on this site yet.')} <a href="#/site/machines">${t('Add machines')}</a></div>`}</fieldset>
+          <fieldset style="border:0;padding:0;margin:14px 0 0"><legend class="h">${t('Checks at the start of the plan')}</legend>
+            <label class="row" style="border:0"><input type="checkbox" id="penv" ${plan.steps.env_check ? V2.raw('checked') : ''}> ${t('Environment check')} <span class="small muted">${t('machines, network, mounts, space and tools; recommended so the results can be trusted')}</span></label>
+            <label class="row"><input type="checkbox" id="pvpc" ${plan.steps.vperfcheck ? V2.raw('checked') : ''}> ${t('VAST health check (vperfcheck)')} <span class="small muted">${t('VAST\'s own standard test, about 5 minutes; a baseline VAST support recognises')}</span></label></fieldset></section>
+        <section class="tile"><h2 class="h">${t('3 · Goals')}</h2>
+          <p class="small muted" style="margin-top:0">${t('A goal is met when the steady result (the middle of the rounds with the best settings) reaches the target. Throughput targets come from the expected figures of this site when set.')}</p>
+          <div id="goals">${goalsTable(plan)}</div></section>
+        <div class="tile" style="display:flex;flex-wrap:wrap;gap:12px;align-items:center">
+          <span>${t('{0} checks and {1} goals', (plan.steps.env_check ? 1 : 0) + (plan.steps.vperfcheck ? 1 : 0), plan.goals.length)} · <b id="nestimate">${t('about {0}', V2.fmt.mins(estimate(plan)))}</b> <span class="small muted">${t('(estimate)')}</span></span>
+          ${probs.length ? h`<span class="pill warn">${t('{0} goal(s) to fix', probs.length)}</span>` : ''}
+          <span style="margin-left:auto;display:flex;gap:10px"><a class="btn" href="#/site/plans">${t('Cancel')}</a><button class="pri" id="create">${t('Create plan')}</button></span></div>` : ''}`);
+    };
+    const read = () => {
+      if (!$('#pname', main)) return;
+      plan.name = $('#pname', main).value.trim(); plan.note = $('#pnote', main).value.trim();
+      const tl = $('input[name=ptool]:checked', main); if (tl) plan.tool = tl.value;
+      plan.settings.clients = $$('.pcl:checked', main).map((x) => x.value);
+      plan.steps = { env_check: $('#penv', main).checked, vperfcheck: $('#pvpc', main).checked };
+      readGoals(main, plan);
+    };
+    const draw2 = () => { const est = $('#nestimate', main); if (est) est.textContent = t('about {0}', V2.fmt.mins(estimate(plan))); };
+    draw();
+    on(main, 'click', async (e) => {
+      const s = e.target.closest('[data-start]');
+      if (s) { pick(s.dataset.start); draw(); const n = $('#pname', main); if (n) n.focus(); return; }
+      const b = e.target.closest('[data-act],#create'); if (!b) return;
+      read();
+      if (b.dataset.act === 'add-goal') { addGoal(plan); draw(); return; }
+      if (b.dataset.act === 'del-goal') { plan.goals.splice(+b.closest('tr').dataset.i, 1); draw(); return; }
+      if (b.id === 'create') {
+        if (!plan.name) { V2.toast(t('Give the plan a name.'), 'bad'); $('#pname', main).focus(); return; }
+        if (!plan.settings.clients.length) { V2.toast(t('Tick at least one machine.'), 'bad'); return; }
+        const probs = plan.goals.map((g) => goalProblem(plan.tool, g, plan.goals)).filter(Boolean);
+        if (!plan.goals.length || probs.length) { V2.toast(plan.goals.length ? t('Fix the goals marked "Fix" first.') : t('Add at least one goal.'), 'bad'); return; }
+        await busy(b, async () => { const p = await savePlan(plan); lastPlan(p.id); V2.toast(t('Plan created'), 'ok'); V2.go('/site/plan/' + encodeURIComponent(p.id)); });
+      }
+    });
+    on(main, 'change', (e) => {
+      if (e.target.name === 'ptool' || e.target.dataset.g === 'protocol' || e.target.dataset.g === 'area' || e.target.id === 'penv' || e.target.id === 'pvpc' || e.target.dataset.g) {
+        const before = probSig(plan); read();
+        if ((e.target.dataset.g === 'target' || e.target.dataset.g === 'minutes') && probSig(plan) === before) { draw2(); return; }
+        keepFocus(main, draw);
+      }
+    });
+  } });
+
+  /* ---------- /site/plan/:id ---------- */
+  V2.route('/site/plan/:id', { nav: 'plans', site: true, title: 'Test plan', render: async (main, params) => {
+    const data = await V2.get('/api/v2/plans');
+    const orig = data.plans.find((p) => p.id === params.id);
+    if (!orig) { V2.set(main, h`<div class="empty"><h2>${t('This plan is not on this site')}</h2><a class="pri" href="#/site/plans">${t('Back to test plans')}</a></div>`); return; }
+    lastPlan(orig.id);
+    const plan = clone(orig);
+    const s = plan.settings;
+    let dirty = false;
+    const running = data.running && data.running.status === 'running' ? data.running : null;
+    const lr = lastRun(plan);
+    const num = (v) => (v == null ? '' : v);
+    const draw = () => {
+      const probs = plan.goals.map((g) => goalProblem(plan.tool, g, plan.goals)).filter(Boolean);
+      V2.set(main, h`${V2.header({ crumb: V2.crumb(h`<a href="#/site/plans">${t('Test plans')}</a>`, plan.name), title: plan.name,
+        lead: t('{0} steps: {1} check(s), then {2} goal(s). Each result is the steady middle of the rounds with the best settings.', (plan.steps.env_check ? 1 : 0) + (plan.steps.vperfcheck ? 1 : 0) + plan.goals.length, (plan.steps.env_check ? 1 : 0) + (plan.steps.vperfcheck ? 1 : 0), plan.goals.length),
+        actions: h`<span id="dirty" class="pill warn" ${dirty ? '' : V2.raw('hidden')}>${t('Unsaved changes')}</span>
+          <button class="btn" data-act="suggest">${t('Suggest settings')}</button>
+          <button class="btn" data-act="save">${t('Save')}</button>
+          <button class="pri" data-act="run" ${running ? V2.raw('disabled') : ''}>${running && running.plan_id === plan.id ? t('Running…') : t('Run plan')}</button>` })}
+        ${running ? h`<div class="tile" role="status"><span class="dot run"></span> ${running.plan_id === plan.id ? t('This plan is running.') : t('{0} is running; this plan can run when it ends.', running.plan_name)} <a href="#/site/run">${t('Watch the run')}</a></div>` : ''}
+        <section class="tile"><h2 class="h">${t('Name')}</h2><div class="form">
+          <label class="fld">${t('Plan name')}<input class="in" data-f="name" maxlength="80" value="${plan.name}"></label>
+          <label class="fld">${t('Note (optional)')}<input class="in" data-f="note" maxlength="300" value="${plan.note || ''}"></label></div></section>
+        <section class="tile">${toolPicker(plan.tool, 'tool')}</section>
+        <section class="tile"><h2 class="h">${t('Steps before the goals')}</h2>
+          <label class="row" style="border:0"><input type="checkbox" data-f="steps.env_check" ${plan.steps.env_check ? V2.raw('checked') : ''}> <b>${t('Environment check')}</b>
+            <span class="small muted">${t('machines, network, mounts, space and tools; a failed check stops the plan before any test data is written')}</span> <a class="small" href="#/site/preflight">${t('Open')}</a></label>
+          <label class="row"><input type="checkbox" data-f="steps.vperfcheck" ${plan.steps.vperfcheck ? V2.raw('checked') : ''}> <b>${t('VAST health check (vperfcheck)')}</b>
+            <span class="small muted">${t('VAST\'s standard test from the first machine; about 5 minutes; needs SSH trust between the machines')}</span> <a class="small" href="#/site/vperfcheck">${t('Open')}</a></label></section>
+        <section class="tile"><h2 class="h">${t('Goals')}</h2><div id="goals">${goalsTable(plan)}</div>
+          ${lr ? h`<div class="small muted" style="margin-top:10px">${t('Last run {0}: ', V2.fmt.when(lr.started))}${plan.goals.map((g) => { const r = goalOutcome(lr, g); return r ? h`<span style="margin-right:12px">${V2.protoLabel(g.protocol)} ${t(V2.areaLabel(g.area))} ${outcomePill(r)}${r.value != null ? ' ' + V2.value(g.area, r.value) : ''} <a href="#/site/goal/${encodeURIComponent(plan.id)}/${encodeURIComponent(lr.run_id)}/${encodeURIComponent(r.goal_id)}">${t('Result')}</a></span>` : ''; })}</div>` : ''}
+          ${plan.goals.length > 1 ? h`<div class="small muted" style="margin-top:10px">${t('Run one goal only:')} ${plan.goals.map((g, i) => g.id ? h`<button class="btn sm" data-act="run-one" data-gid="${g.id}" ${running ? V2.raw('disabled') : ''}>${V2.protoLabel(g.protocol)} ${t(V2.areaLabel(g.area))}</button> ` : '')}</div>` : ''}</section>
+        <section class="tile"><h2 class="h">${t('Machines')}</h2>
+          ${(data.clients || []).length ? h`<div class="tabs">${data.clients.map((c) => h`<label class="btn sm"><input type="checkbox" class="pcl" value="${c}" ${s.clients.includes(c) ? V2.raw('checked') : ''}> ${c}${s.clients[0] === c ? ' ' + t('(coordinator)') : ''}</label>`)}</div>
+            <div class="small muted" style="margin-top:6px">${t('The first ticked machine coordinates the test (it sends the commands to the others and adds up the results).')}</div>`
+            : h`<div class="empty">${t('No machines on this site yet.')} <a href="#/site/machines">${t('Add machines')}</a></div>`}
+          ${s.clients.filter((c) => !(data.clients || []).includes(c)).length ? h`<div class="small" style="color:var(--amber)">${t('Not on this site any more: {0}', s.clients.filter((c) => !(data.clients || []).includes(c)).join(', '))}</div>` : ''}</section>
+        <details class="tile" ${sessionStorage.getItem('vtb.v2.more') === '1' ? V2.raw('open') : ''} id="more"><summary class="h" style="cursor:pointer">${t('More settings')}</summary>
+          <div class="form" style="margin-top:12px">
+            <label class="fld">${t('Round length (seconds)')}<input class="in" type="number" min="15" max="3600" data-f="settings.round_seconds" value="${s.round_seconds}"><span class="hint">${t('Each tuning round runs this long; 60 s or more gives steady figures.')}</span></label>
+            <label class="fld">${t('Cool-down between rounds (s)')}<input class="in" type="number" min="0" data-f="settings.cooldown.round" value="${num(s.cooldown && s.cooldown.round)}"></label>
+            <label class="fld">${t('Cool-down from write to read (s)')}<input class="in" type="number" min="0" data-f="settings.cooldown.rw" value="${num(s.cooldown && s.cooldown.rw)}"><span class="hint">${t('Lets the cluster finish writing before reads are measured.')}</span></label>
+            <label class="fld">${t('Cool-down between protocols (s)')}<input class="in" type="number" min="0" data-f="settings.cooldown.proto" value="${num(s.cooldown && s.cooldown.proto)}"></label></div>
+          ${['nfs3', 'nfs4'].map((p) => h`<h3 class="h" style="margin-top:18px">${V2.protoLabel(p)}</h3><div class="form">
+            <label class="fld">${t('Mount point on the machines')}<input class="in mono" data-f="settings.${p}.path" value="${(s[p] || {}).path || ''}"><span class="hint">${t('An empty folder the test mounts and removes again.')}</span></label>
+            <label class="fld">${t('Read-ahead (KB)')}<input class="in" type="number" min="0" data-f="settings.${p}.read_ahead_kb" value="${num((s[p] || {}).read_ahead_kb)}"><span class="hint">${t('How much the machine reads ahead for big files; 16384 is a good start.')}</span></label>
+            <label class="fld">${t('Connections per mount (nconnect)')}<input class="in" type="number" min="1" max="64" data-f="settings.${p}.nconnect" value="${num((s[p] || {}).nconnect)}" placeholder="${t('as in the mount settings')}"><span class="hint">${t('More TCP connections carry more data; empty keeps the site\'s mount settings.')}</span></label>
+            <label class="fld" style="justify-content:center"><span><input type="checkbox" data-f="settings.${p}.spread" ${(s[p] || {}).spread ? V2.raw('checked') : ''}> ${t('Use all VIPs (VAST multipath)')}</span><span class="hint">${t('Spreads each mount over every CNode; needs the VAST NFS driver on the machines.')}</span></label></div>`)}
+          <h3 class="h" style="margin-top:18px">S3</h3><div class="form">
+            <label class="fld">${t('Bucket')}<input class="in mono" data-f="settings.s3.bucket" value="${(s.s3 || {}).bucket || ''}" placeholder="${t('the view\'s bucket')}"><span class="hint">${t('Empty uses the bucket of the test area.')}</span></label></div>
+        </details>
+        <div class="tile" style="display:flex;flex-wrap:wrap;gap:12px;align-items:center">
+          <span>${t('Estimated total time')}: <b id="est">${V2.fmt.mins(estimate(plan))}</b> <span class="small muted">${t('(goals, checks and cool-downs; an estimate)')}</span></span>
+          ${probs.length ? h`<span class="pill warn">${t('{0} goal(s) to fix', probs.length)}</span>` : ''}
+          <span style="margin-left:auto;display:flex;gap:10px"><a class="btn" href="#/site/plan/${encodeURIComponent(plan.id)}/suggest">${t('Suggested settings')}</a><button class="btn" data-act="save">${t('Save')}</button></span></div>
+        ${lr ? h`<details class="tile adv-only"><summary class="h" style="cursor:pointer">${t('Commands of the last run')}</summary>
+          ${(lr.results || []).filter((r) => r.command).map((r) => h`<div style="margin-top:10px"><div class="small muted">${r.name}</div><pre>${r.command}</pre></div>`)}</details>` : ''}`);
+      const more = $('#more', main); if (more) more.addEventListener('toggle', () => sessionStorage.setItem('vtb.v2.more', more.open ? '1' : '0'));
+    };
+    const read = () => {
+      $$('[data-f]', main).forEach((el) => {
+        const k = el.dataset.f;
+        let v = el.type === 'checkbox' ? el.checked : el.type === 'number' ? (el.value === '' ? null : +el.value) : el.value;
+        if (k === 'name' || k === 'note') v = String(v).trim();
+        setPath(plan, k, v);
+      });
+      const tl = $('input[name=tool]:checked', main); if (tl) plan.tool = tl.value;
+      const ticked = $$('.pcl', main).filter((x) => x.checked).map((x) => x.value);
+      // keep the order the plan had (the first is the coordinator), new ticks go to the end
+      s.clients = s.clients.filter((c) => ticked.includes(c) || !(data.clients || []).includes(c)).concat(ticked.filter((c) => !s.clients.includes(c)));
+      readGoals(main, plan);
+    };
+    const markDirty = () => { dirty = true; const d = $('#dirty', main); if (d) d.hidden = false; const est = $('#est', main); if (est) est.textContent = V2.fmt.mins(estimate(plan)); };
+    const save = async () => {
+      read();
+      if (!plan.goals.length) { V2.toast(t('Add at least one goal.'), 'bad'); return null; }
+      const probs = plan.goals.map((g) => goalProblem(plan.tool, g, plan.goals)).filter(Boolean);
+      if (probs.length) { V2.toast(t('Fix the goals marked "Fix" first.'), 'bad'); return null; }
+      const p = await savePlan(plan);
+      Object.assign(plan, clone(p)); Object.assign(s, plan.settings); plan.settings = s;
+      dirty = false; draw(); V2.toast(t('Plan saved'), 'ok');
+      return p;
+    };
+    draw();
+    on(main, 'click', async (e) => {
+      const b = e.target.closest('button[data-act]'); if (!b) return;
+      const act = b.dataset.act;
+      if (act === 'add-goal') { read(); addGoal(plan); markDirty(); draw(); return; }
+      if (act === 'del-goal') { read(); plan.goals.splice(+b.closest('tr').dataset.i, 1); markDirty(); draw(); return; }
+      if (act === 'save') { await busy(b, save); return; }
+      if (act === 'suggest') {
+        if (dirty && !(await busy(b, save))) return;
+        V2.go('/site/plan/' + encodeURIComponent(plan.id) + '/suggest'); return;
+      }
+      if (act === 'run' || act === 'run-one') {
+        if (dirty && !(await busy(b, save))) return;
+        if (!plan.settings.clients.length) { V2.toast(t('Tick at least one machine first.'), 'bad'); return; }
+        const only = act === 'run-one' ? [b.dataset.gid] : [];
+        const g = only.length ? plan.goals.find((x) => x.id === only[0]) : null;
+        const ok = await V2.ask({ title: g ? t('Run one goal: {0}?', g.name || (V2.protoLabel(g.protocol) + ' ' + t(V2.areaLabel(g.area)))) : t('Run {0}?', plan.name),
+          body: t('Test data is written to the cluster and removed afterwards; the machines are put back the way they were. You can stop at any time.'), ok: t('Run') });
+        if (!ok) return;
+        await busy(b, async () => { await V2.post('/api/v2/plans/' + encodeURIComponent(plan.id) + '/run', { only }); V2.go('/site/run'); });
+      }
+    });
+    on(main, 'input', (e) => { if (e.target.closest('[data-f],[data-g],.pcl')) { read(); markDirty(); } });
+    on(main, 'change', (e) => {
+      if (e.target.name === 'tool' || e.target.dataset.g || e.target.classList.contains('pcl')) {
+        const before = probSig(plan); read(); markDirty();
+        if ((e.target.dataset.g === 'target' || e.target.dataset.g === 'minutes') && probSig(plan) === before) return;
+        keepFocus(main, draw);
+      } else if (e.target.closest('[data-f]')) { read(); markDirty(); }
+    });
+  } });
+
+  /* ---------- /site/plan/:id/suggest ---------- */
+  const LEVELS = [['change', 'Suggested changes', 'pri'], ['warn', 'Worth a look before you run', 'warn'], ['info', 'Good to know', ''], ['ok', 'Already right', 'ok']];
+  V2.route('/site/plan/:id/suggest', { nav: 'plans', site: true, title: 'Suggested settings', render: async (main, params) => {
+    const data = await V2.get('/api/v2/plans');
+    const found = data.plans.find((p) => p.id === params.id);
+    if (!found) { V2.set(main, h`<div class="empty"><h2>${t('This plan is not on this site')}</h2><a class="pri" href="#/site/plans">${t('Back to test plans')}</a></div>`); return; }
+    let plan = clone(found);
+    lastPlan(plan.id);
+    let adv = null;
+    const fmtv = (v) => (v == null ? '–' : typeof v === 'boolean' ? (v ? t('on') : t('off')) : typeof v === 'object' ? JSON.stringify(v) : String(v));
+    const draw = () => {
+      const items = adv.advice || [];
+      const applicable = items.filter((a) => a.apply && getPath(plan, planPath(a.apply.path)) !== a.apply.value);
+      const real = Object.entries(adv.realistic || {}).filter(([a, r]) => r && r.value != null && plan.goals.some((g) => g.area === a && +g.target > r.value));
+      V2.set(main, h`${V2.header({ crumb: V2.crumb(h`<a href="#/site/plans">${t('Test plans')}</a>`, h`<a href="#/site/plan/${encodeURIComponent(plan.id)}">${plan.name}</a>`, t('Suggested settings')),
+        title: t('Suggested settings for this plan'),
+        lead: t('These suggestions come from VAST\'s published testing best practice and from what the environment check found on this site\'s machines and cluster. Each one says why, so you can explain it to the customer.'),
+        actions: h`<a class="btn" href="#/site/preflight">${t('Run the environment check')}</a><button class="btn" data-act="again">${t('Find again')}</button>
+          <button class="pri" data-act="all" ${applicable.length ? '' : V2.raw('disabled')}>${t('Apply all changes ({0})', applicable.length)}</button>` })}
+        ${!adv.checked ? h`<div class="tile" role="note"><b>${t('No environment check yet')}</b><p class="small muted" style="margin:4px 0 0">${t('Without it the suggestions are general. Run the environment check for advice that fits these machines (their cores, memory, network cards and NFS driver).')}</p></div>` : ''}
+        ${real.length ? h`<div class="tile" style="border-color:var(--amber)"><b>${t('Some targets are above what this setup can reach')}</b>
+          <ul class="small">${real.map(([a, r]) => h`<li>${t(V2.areaLabel(a))}: ${t('realistic about {0}, limited by {1}', V2.value(a, r.value), r.limit || '–')}</li>`)}</ul>
+          <button class="btn sm" data-act="realistic">${t('Use realistic goals')}</button> <span class="small muted">${t('or add machines to show the cluster\'s own limit')}</span></div>` : ''}
+        ${LEVELS.map(([lvl, label, pill]) => { const list = items.filter((a) => a.level === lvl); if (!list.length) return ''; return h`<section class="tile"><h2 class="h">${t(label)} <span class="pill ${pill}">${list.length}</span></h2>
+          ${list.map((a) => { const done = a.apply && getPath(plan, planPath(a.apply.path)) === a.apply.value; return h`<div class="row" style="align-items:flex-start" data-id="${a.id}">
+            <div style="flex:1;min-width:260px"><b>${a.title}</b>${a.unverified ? h` <span class="pill warn" title="${t('We could not confirm this at a primary source; use your judgement.')}">${t('unverified')}</span>` : ''}
+              <div class="why" style="margin-top:6px"><span class="small muted">${t('Why')}: </span>${a.reason}</div>
+              ${a.current != null || a.suggested != null ? h`<div class="small" style="margin-top:6px">${t('Now')}: <span class="mono">${fmtv(a.current != null ? a.current : a.apply ? getPath(plan, planPath(a.apply.path)) : null)}</span> → ${t('Suggested')}: <b class="mono">${fmtv(a.suggested != null ? a.suggested : a.apply && a.apply.value)}</b></div>` : ''}
+              ${(a.sources || []).length ? h`<div class="small" style="margin-top:6px">${t('Sources')}: ${a.sources.map((s) => h`<a href="${/^https:\/\//.test(s.url) ? s.url : '#'}" target="_blank" rel="noopener noreferrer">${s.key}</a> `)}</div>` : ''}</div>
+            ${a.apply ? (done ? h`<span class="pill ok">${t('applied')}</span>` : h`<button class="btn sm" data-act="apply" data-id="${a.id}">${t('Apply')}</button>`) : ''}</div>`; })}</section>`; })}
+        ${!items.length ? h`<div class="empty">${t('No suggestions for this plan.')}</div>` : ''}
+        <div><a class="btn" href="#/site/plan/${encodeURIComponent(plan.id)}">${t('Back to the plan')}</a></div>`);
+    };
+    const load = async () => { adv = await V2.post('/api/v2/advice', { plan }); draw(); };
+    const applyAll = async (list) => {
+      list.forEach((a) => setPath(plan, planPath(a.apply.path), a.apply.value));
+      plan = await savePlan(plan);
+      V2.toast(t('{0} change(s) saved in the plan', list.length), 'ok');
+      await load();
+    };
+    await load();
+    on(main, 'click', async (e) => {
+      const b = e.target.closest('button[data-act]'); if (!b) return;
+      const act = b.dataset.act;
+      if (act === 'again') await busy(b, load);
+      else if (act === 'apply') { const a = adv.advice.find((x) => x.id === b.dataset.id); if (a && a.apply) await busy(b, () => applyAll([a])); }
+      else if (act === 'all') {
+        const list = adv.advice.filter((a) => a.apply && getPath(plan, planPath(a.apply.path)) !== a.apply.value);
+        const ok = await V2.ask({ title: t('Apply {0} change(s)?', list.length), body: list.map((a) => a.title).join(' · '), ok: t('Apply all') });
+        if (ok) await busy(b, () => applyAll(list));
+      } else if (act === 'realistic') {
+        const n = plan.goals.filter((g) => { const r = (adv.realistic || {})[g.area]; if (r && r.value != null && +g.target > r.value) { g.target = r.value; return true; } return false; }).length;
+        await busy(b, async () => { plan = await savePlan(plan); V2.toast(t('{0} goal target(s) lowered to what is realistic', n), 'ok'); await load(); });
+      }
+    });
+  } });
+})();

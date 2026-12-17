@@ -267,7 +267,7 @@ class PlanRunner:
                     "results": [{"goal_id": g["id"], "name": g["name"], "protocol": g["protocol"], "area": g["area"],
                                  "target": g["target"], "unit": unit(g["area"]), "minutes": g["minutes"], "status": "pending",
                                  "value": None, "best": None, "reached": None} for g in goals],
-                    "error": ""}
+                    "error": "", "log": []}
         self._stop = False
         self.task = asyncio.create_task(self._flow(plan, goals))
         return self.view()
@@ -278,9 +278,17 @@ class PlanRunner:
         if wb.active:
             await wb.stop()
 
+    def _say(self, msg: str) -> None:
+        """A line for the live run screen (kept short: the last 300 lines)."""
+        log = self.run.setdefault("log", [])
+        log.append({"t": now_iso(), "msg": msg})
+        del log[:-300]
+
     def _step(self, key: str, status: str, detail: str = "") -> None:
         for s in self.run["steps"]:
             if s["key"] == key:
+                if s["status"] != status or (detail and detail != s["detail"]):
+                    self._say(f"{s['name']}: {status}" + (f" - {detail}" if detail else ""))
                 s["status"], s["detail"] = status, detail or s["detail"]
 
     async def _wait(self, cond: Callable[[], bool], timeout: float = 24 * 3600) -> None:
@@ -400,6 +408,7 @@ class PlanRunner:
                 break
             r = next(x for x in self.run["results"] if x["goal_id"] == g["id"])
             r["status"] = "running"
+            self._say(f"fio: {g['name']} for {g['minutes']} min on {len(sessions)} machine(s)")
             section = "mount" if g["protocol"] == "nfs3" else "mount_nfs4"
             mp = self.d["mount_point"](section) if "mount_point" in self.d else ""
             mp = mp or "${" + section + ".mount_point}"
@@ -423,6 +432,7 @@ class PlanRunner:
             # the goal's figure: the timed fio (the second-to-last command's result per client, summed)
             total = 0.0
             got = False
+            lats = []
             for c in done.get("clients") or []:
                 res = [x.get("fio") for x in c.get("commands") or [] if x.get("fio")]
                 if res:
@@ -430,6 +440,11 @@ class PlanRunner:
                     if v is not None:
                         total += v
                         got = True
+                    lat = res[-1].get(("read" if g["area"].startswith("read") else "write") + "_lat_ms")
+                    if lat is not None:
+                        lats.append(lat)
+            if lats:
+                r["lat_ms"] = round(sum(lats) / len(lats), 3)
             if not got:
                 errs = [x.get("error") or (x.get("output") or "")[-200:] for c in done.get("clients") or []
                         for x in c.get("commands") or [] if x.get("error") or x.get("exit_code") not in (0, None)]
@@ -438,3 +453,5 @@ class PlanRunner:
                      command=fiom.command(g["area"], folder, g["minutes"]),
                      status="done" if got and done.get("status") == "done" else "failed")
             r["reached"] = bool(got and r["target"] and r["value"] >= float(r["target"]))
+            self._say(f"fio: {g['name']} " + (f"measured {r['value']} {unit(g['area'])}" + (" - target reached" if r["reached"] else " - below target")
+                                              if got else f"gave no figure: {r.get('error', '')}"))
