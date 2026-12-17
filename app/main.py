@@ -683,6 +683,20 @@ def _after_save(res: dict) -> dict:
     return {"ok": True, "backup": res.get("backup"), "warnings": state.warnings}
 
 
+@app.get("/api/config/backups")
+def get_config_backups() -> dict:
+    return {"backups": config_store.list_backups(config_path())}
+
+
+class RestoreIn(BaseModel):
+    name: str
+
+
+@app.post("/api/config/restore")
+def post_config_restore(body: RestoreIn) -> dict:
+    return _after_save(config_store.restore_backup(config_path(), body.name))
+
+
 @app.put("/api/config/raw")
 def put_config_raw(body: RawIn) -> dict:
     _not_stale(body.base_mtime)
@@ -1084,7 +1098,11 @@ def _int_field(v, name: str, lo: int, hi: int) -> int:
 @app.get("/api/vip/settings")
 def get_vip_settings() -> dict:
     vp = state.cfg.get("vip_pool", {})
-    return {k: vp.get(k, d) for k, d in VIP_DEFAULTS.items()}
+    out = {k: vp.get(k, d) for k, d in VIP_DEFAULTS.items()}
+    # the networks the pool may use, so the screen can check a typed prefix before asking the cluster
+    out["ranges"] = [{"start": str(r.get("start", "")), "end": str(r.get("end", ""))}
+                     for r in (vp.get("ranges") or []) if isinstance(r, dict)]
+    return out
 
 
 @app.put("/api/vip/settings")
@@ -1277,7 +1295,17 @@ def results_now() -> str:
 @app.get("/api/tenants")
 def list_tenants() -> dict:
     ts = state.tenants.load()
-    return {"path": str(state.tenants.path), "tenants": [{**t, "key": TenantStore.key(t)} for t in ts]}
+    return {"path": str(state.tenants.path), "tenants": [{**_public_tenant(t), "key": TenantStore.key(t)} for t in ts]}
+
+
+def _public_tenant(t: dict) -> dict:
+    """A tenant record without its saved secrets: the admin password and the S3 secret key are only sent by
+    /api/tenants/secrets, when the user clicks Show or Copy."""
+    out = {**t}
+    for part, key in (("admin", "password"), ("s3", "secret_key")):
+        if isinstance(out.get(part), dict) and key in out[part]:
+            out[part] = {k: v for k, v in out[part].items() if k != key}
+    return out
 
 
 class TenantKeyIn(BaseModel):
@@ -3223,6 +3251,96 @@ def _site_plan_counts(path: str) -> dict:
             if last else None,
             "goals_met": sum(1 for r in (last or {}).get("results") or [] if r.get("reached")),
             "goals_total": len((last or {}).get("results") or [])}
+
+
+class SiteCheckIn(BaseModel):
+    checks: list[str] = ["env"]          # "env": the environment check; "path": tracepath + iperf3
+
+
+def _site_protocols() -> list[str]:
+    """The protocols that are on for this site: the test area's view if there is one, else the setting."""
+    view = state.provisioner.outputs.get("view")
+    protos = (view.get("protocols") if isinstance(view, dict) else None) or (state.vars or {}).get("view_protocols") or ["NFS"]
+    m = {"NFS": "nfs3", "NFS4": "nfs4", "S3": "s3"}
+    return [m[p] for p in protos if p in m]
+
+
+@app.get("/api/v2/site-protocols")
+def v2_site_protocols() -> dict:
+    return {"protocols": _site_protocols()}
+
+
+@app.post("/api/v2/site-check")
+async def v2_site_check(b: SiteCheckIn) -> dict:
+    """Checks for the whole site without a plan: every machine, every protocol that is on. What the environment check
+    finds is kept and feeds the suggested settings of every new plan."""
+    _need_site()
+    _no_plan_running()
+    wb = _wb()
+    if wb.active:
+        raise HTTPException(409, "The workbench is running - wait for it to finish")
+    names = [str(c.get("name")) for c in state.cfg.get("clients") or [] if c.get("name")]
+    if not names:
+        raise HTTPException(400, "Add a machine first (Get ready › Machines)")
+    started = []
+    if "env" in b.checks:
+        protos = _site_protocols() or ["nfs3"]
+        raw = {"clients": names, "round_seconds": wb.settings.get("round_seconds", 60),
+               "protocols": {p: {"enabled": p in protos, "goals": {"read_tp": {"target": 1, "minutes": 15}} if p in protos else {}}
+                             for p in ("nfs3", "nfs4", "s3")}}
+        for p in ("nfs3", "nfs4"):
+            old = (wb.settings.get("protocols") or {}).get(p) or {}
+            if old.get("path"):
+                raw["protocols"][p]["path"] = old["path"]
+        try:
+            s = wbm.validate(raw)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        # the check needs workbench settings; the ones the classic workbench saved are put back afterwards
+        before = (copy.deepcopy(wb.settings), copy.deepcopy(wb.plan), wb._file("settings").exists())
+        wb.make_plan(s)
+        wb.site_only = True
+        try:
+            wb.start_check()
+        except RuntimeError as e:
+            _restore_wb(before)
+            raise HTTPException(409, str(e))
+        started.append("env")
+        asyncio.create_task(_after_site_check(before, names if "path" in b.checks else None))
+    if "path" in b.checks:
+        if "env" in started:
+            pass   # started by _after_site_check once the environment check is done
+        else:
+            try:
+                wb.start_path_check(names)
+            except RuntimeError as e:
+                raise HTTPException(409, str(e))
+        started.append("path")
+    return {"started": started}
+
+
+def _restore_wb(before: tuple) -> None:
+    wb = _wb()
+    wb.site_only = False
+    settings, plan, had_file = before
+    if had_file:
+        wb.save_settings(settings)
+    else:
+        wb.settings = settings
+        wb._file("settings").unlink(missing_ok=True)
+    wb.plan = plan
+
+
+async def _after_site_check(before: tuple, path_names: list[str] | None) -> None:
+    wb = _wb()
+    while wb.task and not wb.task.done():
+        await asyncio.sleep(1)
+    _restore_wb(before)
+    if path_names:
+        try:
+            wb.start_path_check(path_names)
+        except RuntimeError:
+            pass
 
 
 @app.get("/api/v2/sites")

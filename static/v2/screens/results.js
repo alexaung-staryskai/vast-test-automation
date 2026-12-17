@@ -105,9 +105,9 @@ tr.rs-steady td:first-child{box-shadow:inset 3px 0 0 var(--cyan)}
 
   const gname = (r) => V2.goalName(r);
   /* A steady figure is confirmed when the kept settings ran at least 3 times ("repeat"); older records have no
-     repeat flag and count 2 rounds as steady. fio (steady_rounds null) measures once. */
+     repeat flag and count 2 rounds as steady. fio runs each goal 3 times (older fio records: steady_rounds 1 or null). */
   const confirmed = (r) => (r.repeat === undefined ? (r.steady_rounds || 0) >= 2 : !!r.repeat);
-  const isFio = (r) => r.steady_rounds == null;
+  const isFio = (r) => r.steady_rounds == null || (r.steady_rounds === 1 && r.spread_pct == null && r.best == null);
   const spreadText = (r) => (r.status !== 'done' || isFio(r) ? '–' : !confirmed(r) || r.spread_pct == null ? t('not confirmed yet') : V2.fmt.num(r.spread_pct, 1) + '%');
   const notConfirmedPill = (r) => (r.status === 'done' && !isFio(r) && !confirmed(r) ? h` <span class="pill warn">${t('not confirmed')}</span>` : '');
   /* the buffered read round, shown apart from the goal figure (direct I/O) when the backend reports it */
@@ -139,7 +139,7 @@ tr.rs-steady td:first-child{box-shadow:inset 3px 0 0 var(--cyan)}
   }
   function steadyText(r) {
     if (r.status !== 'done') return '';
-    if (r.steady_rounds == null) return t('fio measured this goal once, for the full time of the goal; the figure is the sum over the machines.');
+    if (isFio(r)) return t('fio measured this goal once, for the full time of the goal; the figure is the sum over the machines.');
     if (!confirmed(r)) {
       return V2.plural(r.steady_rounds || 0, 'The figure is not confirmed yet: the best settings ran only {0} time, and a steady figure needs at least 3 runs of them. Give the goal more minutes, or run it again, before you report it.',
         'The figure is not confirmed yet: the best settings ran only {0} times, and a steady figure needs at least 3 runs of them. Give the goal more minutes, or run it again, before you report it.');

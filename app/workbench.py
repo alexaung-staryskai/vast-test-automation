@@ -25,6 +25,7 @@ import math
 import re
 import shlex
 import time
+from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Awaitable, Callable
@@ -40,6 +41,8 @@ AREAS = {"read_tp": ("Read throughput", "GB/s"), "write_tp": ("Write throughput"
          "read_iops": ("Read IOPS", "IOPS"), "write_iops": ("Write IOPS", "IOPS")}
 HOSTS = "$HOME/.vast-test-bench/workbench.hosts"
 DATA_DIR = "vast-bench-{proto}"                                  # inside the protocol's mount point
+S3_SMALL = "vast-bench-s3-small/"   # S3 write IOPS: 4 KiB objects under their own prefix, deleted after the test
+S3_SMALL_PER_THREAD = 2000          # objects each thread writes (again and again until the round's time is up)
 MP_RE = re.compile(r"^/[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)+$")
 BUCKET_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{1,62}$")
 SYSTEM_DIRS = ("/bin", "/boot", "/dev", "/etc", "/lib", "/lib64", "/proc", "/root", "/run", "/sbin", "/sys", "/usr", "/var")
@@ -235,7 +238,9 @@ def facts_script(port: int, mount_points: list[str], vip: str | None, s3_port: i
         'echo "$H" | grep -q -- "--$f" && echo "@@WB|flag|$f"; done; else echo "@@WB|elbencho|"; fi',
         f'echo "@@WB|port|$( (ss -ltnH 2>/dev/null || netstat -ltn 2>/dev/null) | awk \'{{print $4}}\' | grep -c ":{int(port)}$")"',
         "V=$(dpkg-query -W -f='${Version}\\n' 'vastnfs*' 2>/dev/null | grep -v '^$' | head -1); "
-        "[ -z \"$V\" ] && V=$(rpm -q --qf '%{VERSION}' vastnfs 2>/dev/null | grep -v 'not installed'); echo \"@@WB|vastnfs|$V\"",
+        "[ -z \"$V\" ] && V=$(rpm -q --qf '%{VERSION}' vastnfs 2>/dev/null | grep -v 'not installed'); echo \"@@WB|vastnfs|$V\"",        # RDMA: devices under /sys/class/infiniband, and whether the NFS RDMA module is loaded or loadable
+        'echo "@@WB|rdma|$(ls /sys/class/infiniband 2>/dev/null | wc -l)|$( (lsmod 2>/dev/null | grep -Eq \'^(rpcrdma|xprtrdma)\' && echo loaded) || '
+        '(modinfo rpcrdma >/dev/null 2>&1 && echo available) || echo missing)"',
     ]
     for mp in mount_points:
         q = shlex.quote(mp)
@@ -271,6 +276,8 @@ def parse_facts(out: str) -> dict:
             f["route"] = {"dev": rest[0], "speed": _int(rest[1]), "mtu": _int(rest[2]) if len(rest) > 2 else None}
         elif k == "tcp" and len(rest) >= 2:
             f["tcp"][rest[0]] = rest[1] == "ok"
+        elif k == "rdma" and len(rest) >= 2:
+            f["rdma"] = {"devices": _int(rest[0]) or 0, "module": rest[1].strip() or "missing"}
         elif k in ("nproc", "numa", "port"):
             f[k] = _int(rest[0] if rest else "")
         elif k == "mem":
@@ -293,6 +300,65 @@ def _int(v: str) -> int | None:
     except (TypeError, ValueError):
         return None
     return n if n >= 0 else None          # /sys/class/net/*/speed is -1 when unknown
+
+
+def path_script(vip: str | None) -> str:
+    """Which tools are there, the data card's MTU and the path MTU to the first VIP. Read-only."""
+    v = shlex.quote(vip) if vip else ""
+    lines = [
+        'echo "@@NP|iperf3|$(command -v iperf3 >/dev/null 2>&1 && echo 1 || echo 0)"',
+        'echo "@@NP|tracepath|$(command -v tracepath >/dev/null 2>&1 && echo 1 || echo 0)"',
+    ]
+    if vip:
+        lines += [
+            f'D=$(ip -o route get {v} 2>/dev/null | sed -n "s/.* dev \\([^ ]*\\).*/\\1/p"); '
+            '[ -n "$D" ] && echo "@@NP|mtu|$(cat /sys/class/net/$D/mtu 2>/dev/null)"',
+            f'command -v tracepath >/dev/null 2>&1 && timeout 20 tracepath -n -m 8 {v} 2>/dev/null | '
+            'grep -o "pmtu [0-9]*" | tail -1 | sed "s/pmtu /@@NP|pmtu|/"',
+        ]
+    return "; ".join(lines) + "; true"
+
+
+def parse_path(out: str) -> dict:
+    f: dict[str, Any] = {}
+    for line in out.splitlines():
+        if not line.startswith("@@NP|"):
+            continue
+        parts = line.strip().split("|")[1:]
+        if len(parts) < 2:
+            continue
+        k, v = parts[0], parts[1]
+        if k in ("iperf3", "tracepath"):
+            f[k] = v == "1"
+        elif k in ("mtu", "pmtu"):
+            f[k] = _int(v)
+    return f
+
+
+def iperf_server_cmd(port: int) -> str:
+    return (f"(timeout 30 iperf3 -s -1 -p {int(port)} >/dev/null 2>&1 &) ; "
+            f"echo 'iperf3 server listening on port {int(port)}'")
+
+
+def iperf_client_cmd(host: str, port: int) -> str:
+    return f"timeout 30 iperf3 -c {shlex.quote(host)} -p {int(port)} -t 5 -P 4 -f g 2>&1 | tail -4"
+
+
+def parse_iperf(out: str) -> float | None:
+    """The receiver's total in Gbit/s from iperf3 -f g output."""
+    best = None
+    for line in out.splitlines():
+        m = re.search(r"([\d.]+)\s+Gbits/sec.*receiver", line)
+        if m:
+            v = float(m.group(1))
+            best = v if "[SUM]" in line or best is None else best
+    return best
+
+
+def s3small_delete_cmd(endpoint: str, bucket: str, threads: int) -> str:
+    """Delete every small object the S3 write IOPS rounds could have written (missing ones are fine)."""
+    return (f"elbencho -F --nodelerr -t {int(threads)} -n 1 -N {S3_SMALL_PER_THREAD} --s3objprefix {S3_SMALL} "
+            f"--s3endpoints {shlex.quote(endpoint)} {shlex.quote(bucket)}")
 
 
 def service_cmd(port: int) -> str:
@@ -368,6 +434,7 @@ class Workbench:
         self.phase = "idle"       # idle | planned | checking | check_failed | preparing | tuning | restoring | done | stopped | failed
         self.settings: dict = merged(self._load("settings"))
         self.plan: dict | None = None
+        self.site_only = False   # a whole-site check (no plan): no goal rows, the workbench settings are put back
         self.checks: list[dict] = []
         self.facts: dict = {}           # client name -> facts
         self.cluster: dict = {}
@@ -393,6 +460,16 @@ class Workbench:
         if last.get("rounds"):
             self.rounds, self.results, self.plan = last["rounds"], last.get("results") or {}, last.get("plan")
             self.phase = last.get("phase") or "done"
+        self.checked_at = ""            # when the last environment check finished (its facts feed new plans' advice)
+        self.path: dict = {"rows": [], "at": "", "running": False}   # the network path check (tracepath, iperf3)
+        self._path_task: asyncio.Task | None = None
+        saved = self._load("facts")     # the last environment check, kept across restarts
+        if not self.facts and isinstance(saved.get("facts"), dict):
+            self.facts, self.cluster = saved["facts"], saved.get("cluster") or {}
+            self.checks = saved.get("checks") or []
+            self.checked_at = saved.get("at") or ""
+        if isinstance(saved.get("path"), dict):
+            self.path = {**saved["path"], "running": False}
 
     # ---- persistence
 
@@ -412,6 +489,14 @@ class Workbench:
             p.write_text(json.dumps({"ledger": self.ledger, "saved_at": time.strftime("%Y-%m-%dT%H:%M:%S%z")}, indent=1))
         else:
             p.unlink(missing_ok=True)
+
+    def _save_facts(self) -> None:
+        """Keep what the last checks found, so the advice for new plans can use it after a restart."""
+        try:
+            self._file("facts").write_text(json.dumps({"facts": self.facts, "cluster": self.cluster, "checks": self.checks,
+                                                       "at": self.checked_at, "path": {**self.path, "running": False}}, indent=1))
+        except OSError:
+            pass
 
     def save_settings(self, s: dict) -> None:
         self.settings = s
@@ -437,7 +522,8 @@ class Workbench:
                 "leftover": bool(self.ledger) and not self.active, "tuning_ready": TUNING_READY,
                 "coordinator": (self.settings.get("clients") or [None])[0],
                 "realistic": self.cluster.get("realistic") or {}, "suggest": self.cluster.get("suggest") or {},
-                "advice": self.cluster.get("advice") or [],
+                "advice": self.cluster.get("advice") or [], "checked_at": self.checked_at,
+                "path": self.path,
                 "rounds": self.rounds, "results": self.results, "proposal": self.proposal, "skip": self._skip}
 
     def series_since(self, since: int) -> dict:
@@ -589,7 +675,7 @@ class Workbench:
         steps.append({"what": "Stop the elbencho services and remove the hostsfile", "detail": ""})
         steps.append({"what": "Results", "detail": "best result per protocol and area, against the target; report on request"})
         if missing:
-            out["notes"].append(f"Not connected: {', '.join(missing)} - open their consoles in tab ② before Start")
+            out["notes"].append(f"Not connected: {', '.join(missing)} - connect them on Get ready › Machines before Start")
         out["notes"].append("A remount (e.g. a higher nconnect) is asked for before it happens.")
         out["notes"].append("Stop & restore at any time: the services stop, the dataset is deleted, read-ahead is restored "
                             "and the workbench's mounts are unmounted.")
@@ -615,7 +701,7 @@ class Workbench:
         self.log("Checking the environment", "step")
         sessions, missing = self._sessions_for(s["clients"])
         for n in missing:
-            self._row(n, "Console", "fail", "not connected - open its console in tab ② (Clients · Mount · Performance)")
+            self._row(n, "Console", "fail", "not connected - connect it on Get ready › Machines")
         hosts = [x.client["host"] for x in sessions]
         if len(set(hosts)) != len(hosts):
             self._row("Clients", "Duplicates", "fail", "two of the ticked clients are the same host")
@@ -659,7 +745,7 @@ class Workbench:
             elif sudo == "ok":
                 self._row(n, "sudo", "ok", "works")
             if not f.get("elbencho"):
-                self._row(n, "elbencho", "fail", "not installed - tab ② → Packages → Install missing")
+                self._row(n, "elbencho", "fail", "not installed - Get ready › Machines › Missing packages › Install")
             else:
                 versions[n] = f["elbencho"]
                 self._row(n, "elbencho", "ok", f["elbencho"])
@@ -745,12 +831,12 @@ class Workbench:
         self._row(G, "Cluster", "ok", " · ".join(p for p in parts if p))
         ips = self.d.vip_ips()
         self._row(G, "VIP pool", "ok" if ips else "fail", f"{len(ips)} VIPs ({ips[0]} … {ips[-1]})" if ips
-                  else "no tenant VIPs - run onboarding (tab ①) first")
+                  else "no tenant VIPs - set up the test area first (Get ready › Test area)")
         out = self.d.outputs()
         obj = lambda k: out.get(k) if isinstance(out.get(k), dict) else {}  # noqa: E731
         view = obj("view")
         if not view.get("id"):
-            self._row(G, "View", "fail", "no view - run onboarding (tab ①) first")
+            self._row(G, "View", "fail", "no view - set up the test area first (Get ready › Test area)")
             return
         try:
             r = await client.request("GET", f"/views/{view['id']}/")
@@ -800,7 +886,7 @@ class Workbench:
             self.cluster["qos"] = st
             self._row(G, "QoS", "warn" if lim else "ok",
                       f"policy {pol.get('name') or pol_id} limits " + ", ".join(lim) + " - targets above these can't be reached "
-                      "(Tenants tab → QoS switch)" if lim else f"policy {pol.get('name') or pol_id}: no limits")
+                      "(Get ready › Test area › Speed limits)" if lim else f"policy {pol.get('name') or pol_id}: no limits")
         else:
             self._row(G, "QoS", "ok", "no QoS policy on the view")
 
@@ -834,6 +920,10 @@ class Workbench:
                 self._row(G, f"{label}: expected", "ok", f"{float(exp[ek]):g} GB/s (Performance report settings"
                           + (f": {exp['basis']}" if exp.get("basis") else "") + ")")
             r = self._realistic(a, client_gbs, fe, exp.get(ek), qos.get(qk))
+            if getattr(self, "site_only", False):   # no plan, so no goal to compare: keep the ceiling only
+                if r:
+                    real[a] = r
+                continue
             if not r:
                 self._row(G, f"{label} target", "ok", f"{t:g} GB/s (no network speeds to compare with)")
                 continue
@@ -986,6 +1076,94 @@ class Workbench:
 
     # ---- flow
 
+    # ---- network path check (tracepath for the path MTU, iperf3 between the machines)
+
+    IPERF_PORT = 5299
+
+    def start_path_check(self, names: list[str]) -> None:
+        if self.active or (self._path_task and not self._path_task.done()):
+            raise RuntimeError("A check or a test is running - wait for it to finish")
+        self.path = {"rows": [], "at": "", "running": True, "clients": list(names)}
+        self._path_task = asyncio.create_task(self._path_wrap(names))
+
+    async def _path_wrap(self, names: list[str]) -> None:
+        try:
+            await self.path_check(names)
+        except Exception as e:  # noqa: BLE001
+            self.path["rows"].append({"group": "Network path", "item": "Check", "status": "fail",
+                                      "detail": f"{type(e).__name__}: {e}"})
+        self.path["running"] = False
+        self.path["at"] = datetime.now().astimezone().isoformat(timespec="seconds")
+        self._save_facts()
+
+    def _prow(self, group: str, item: str, status: str, detail: str = "", **extra) -> None:
+        self.path["rows"].append({"group": group, "item": item, "status": status, "detail": detail, **extra})
+        self.log(f"Network path · {group} · {item}: {detail}", {"ok": "ok", "warn": "warn", "fail": "err"}.get(status, "info"))
+
+    async def path_check(self, names: list[str]) -> None:
+        """Read-only: path MTU to the first VIP (tracepath) and TCP throughput from each machine to the first one (iperf3)."""
+        sessions, missing = self._sessions_for(names)
+        for n in missing:
+            self._prow(n, "Console", "fail", "not connected - connect it on Get ready › Machines")
+        if not sessions:
+            return
+        ips = self.d.vip_ips()
+        vip = ips[0] if ips else None
+        tools: dict[str, dict] = {}
+        for x in sessions:
+            n = x.client["name"]
+            script = path_script(vip)
+            rc, out = await self._run(x, script, display=f"network path check: tools, MTU, path MTU to {vip or 'the VIPs'}", timeout=45)
+            f = parse_path(out)
+            tools[n] = f
+            nic = (self.facts.get(n) or {}).get("route") or {}
+            mtu = f.get("mtu") or nic.get("mtu")
+            if not vip:
+                self._prow(n, "Path MTU", "warn", "no tenant VIPs yet - set up the test area first")
+            elif not f.get("tracepath"):
+                self._prow(n, "Path MTU", "warn", "tracepath is not installed (package iputils-tracepath or iputils)")
+            elif f.get("pmtu"):
+                pm = f["pmtu"]
+                low = mtu and pm < mtu
+                self._prow(n, "Path MTU", "warn" if low else "ok",
+                           f"{pm} bytes to {vip}" + (f", but the card uses {mtu}: a switch on the way has a smaller MTU, "
+                                                     "so large packets are split or dropped" if low else
+                                                     (f" (the card uses {mtu})" if mtu else "")), pmtu=pm, mtu=mtu)
+            else:
+                self._prow(n, "Path MTU", "warn", f"tracepath found no path MTU to {vip}")
+        # iperf3: the first machine listens, every other one sends for 5 seconds
+        server = sessions[0]
+        sname, shost = server.client["name"], server.client["host"]
+        if len(sessions) < 2:
+            self._prow(sname, "iperf3", "warn", "needs two machines: add another one to measure the network between them")
+            return
+        lacking = [n for n, f in tools.items() if not f.get("iperf3")]
+        if lacking:
+            self._prow("Machines", "iperf3", "warn", "not installed on " + ", ".join(lacking) +
+                       " - Get ready › Machines › Missing packages can install it")
+            return
+        for x in sessions[1:]:
+            n = x.client["name"]
+            await self._run(server, iperf_server_cmd(self.IPERF_PORT), display=f"iperf3 server on {sname} (one test, then it stops)",
+                            timeout=20)
+            await asyncio.sleep(0.5)
+            rc, out = await self._run(x, iperf_client_cmd(shost, self.IPERF_PORT),
+                                      display=f"iperf3 from {n} to {sname} for 5 seconds", timeout=40)
+            gbps = parse_iperf(out)
+            nic = (self.facts.get(n) or {}).get("route") or {}
+            line = (nic.get("speed") or 0) / 1000
+            if gbps is None:
+                self._prow(n, "iperf3", "fail", f"no result from {n} to {sname}: " + ((out.strip().splitlines() or ["?"])[-1])[:160]
+                           + f" - check that a firewall on {sname} lets TCP port {self.IPERF_PORT} in")
+                continue
+            share = gbps / line if line else None
+            status = "ok" if share is None or share >= 0.6 else "warn"
+            detail = f"{gbps:.1f} Gb/s from {n} to {sname}" + (
+                f" ({share:.0%} of the {line:g} Gb/s card)" if share is not None else " (card speed unknown: run the environment check)")
+            if status == "warn":
+                detail += " - below 60% of the card: check the switch ports, MTU and the card's driver before testing"
+            self._prow(n, "iperf3", status, detail, gbps=round(gbps, 2), line_gbps=line or None)
+
     def start_check(self) -> None:
         """Check the environment only (read-only); Start runs the test afterwards."""
         if self.active:
@@ -1000,6 +1178,8 @@ class Workbench:
         try:
             ok = await self.check()
             self.phase = "checked" if ok else "check_failed"
+            self.checked_at = datetime.now().astimezone().isoformat(timespec="seconds")
+            self._save_facts()
         except asyncio.CancelledError:
             self.phase = "planned"
             self.log("Check stopped", "warn")
@@ -1232,6 +1412,8 @@ class Workbench:
 
     def _start_cfg(self, p: str, area: str) -> dict:
         cores = min([f.get("nproc") or 16 for f in self.facts.values()] or [16])
+        if p == "s3" and area == "write_iops":       # small-object PUTs: many threads, one 4 KiB object per request
+            return {"threads": max(32, min(128, cores)), "iodepth": 1, "block": "4k", "rand": False, "direct": False}
         if area.endswith("iops"):
             return {"threads": max(16, min(64, cores // 2)), "iodepth": 1 if p == "s3" else 8, "block": "4k",
                     "rand": True, "direct": p != "s3"}
@@ -1261,6 +1443,17 @@ class Workbench:
             parts.append(f"--timelimit {int(timelimit)}")
             if "infloop" in flags:
                 parts.append("--infloop")        # restart from the beginning until the time is up
+        if p == "s3" and area == "write_iops":
+            # its own dataset: 4 KiB objects, S3_SMALL_PER_THREAD per thread, under their own prefix
+            small = ["elbencho"] + parts[1:parts.index("-w")] + [
+                "-w", f"-t {cfg['threads']}", "-n 1", f"-N {S3_SMALL_PER_THREAD}", "-s 4k", "-b 4k",
+                f"--s3objprefix {S3_SMALL}", f"--s3endpoints {shlex.quote(s3['endpoint'])}"]
+            if timelimit:
+                small.append(f"--timelimit {int(timelimit)}")
+                if "infloop" in flags:
+                    small.append("--infloop")
+            cmd = " ".join(small + [shlex.quote(s3["bucket"])])
+            return f'. "{S3ENV}" && rm -f "{S3ENV}" && {cmd}', cmd + "   (S3 keys from the onboarded S3 user, via the environment)"
         if p == "s3":
             parts.append(f"--s3endpoints {shlex.quote(s3['endpoint'])}")
             target = f"{s3['bucket']}/{DATA_DIR.format(proto=p)}/f[1-{ds['files']}]"
@@ -1454,9 +1647,6 @@ class Workbench:
         budget = s["protocols"][p]["budget_min"] * 60
         self.stage = {"name": "tune", "proto": p}
         todo = [a for a in AREA_ORDER if a in p_areas(s, p)]
-        if p == "s3" and "write_iops" in todo:
-            todo.remove("write_iops")
-            self.log("S3: write IOPS is not tuned (small-object PUTs need their own dataset) - skipped", "warn")
         s3 = None
         if p == "s3":
             s3 = self.d.s3() if self.d.s3 else None
@@ -1479,6 +1669,9 @@ class Workbench:
             if p == "s3":       # NFS: the dataset folder's ledger entry (made when preparing) deletes the files
                 self._add(kind="s3data", proto=p, client=coord.client["name"], host=coord.client["host"],
                           files=ds["files"], size_g=ds["size_g"], bucket=s3["bucket"])
+                if "write_iops" in todo:     # the small objects of the write IOPS rounds: deleted with the rest
+                    self._add(kind="s3small", proto=p, client=coord.client["name"], host=coord.client["host"],
+                              bucket=s3["bucket"], threads=self._max_threads())
             wcfg = self._start_cfg(p, "write_tp")
             first = await self._round(p, "dataset", wcfg, sessions, ds, None, "dataset (write)", s3)
             if first is None:
@@ -1788,7 +1981,7 @@ class Workbench:
         async def client(host: str, entries: list[dict]) -> None:
             x = self._session_by_host(host)
             if x is None:
-                self.log(f"{entries[0]['client']}: not connected - open its console in tab ② and click Restore clients", "err")
+                self.log(f"{entries[0]['client']}: not connected - connect it on Get ready › Machines, then click Put the machines back", "err")
                 return
             for e in entries:
                 try:
@@ -1825,6 +2018,17 @@ class Workbench:
             cmd = f"elbencho -F --s3endpoints {shlex.quote(s3['endpoint'])} -t 16 -s {int(e['size_g'])}g {target}"
             rc, out = await self._run(x, f'. "{S3ENV}" && rm -f "{S3ENV}" && {cmd}', display=f"delete the S3 dataset: {cmd}",
                                       timeout=3600)
+            return rc == 0
+        if k == "s3small":
+            s3 = self.d.s3() if self.d.s3 else None
+            if not s3 or not s3.get("secret"):
+                self.log(f"{e['client']}: small S3 objects not deleted: no S3 keys", "err")
+                return False
+            await self.d.sh(x, write_file_cmd(S3ENV), input=f"export AWS_ACCESS_KEY_ID={shlex.quote(s3['access'])}\n"
+                                                           f"export AWS_SECRET_ACCESS_KEY={shlex.quote(s3['secret'])}\n")
+            cmd = s3small_delete_cmd(s3["endpoint"], e["bucket"], int(e.get("threads") or 128))
+            rc, out = await self._run(x, f'. "{S3ENV}" && rm -f "{S3ENV}" && {cmd}',
+                                      display=f"delete the small S3 objects: {cmd}", timeout=3600)
             return rc == 0
         if k == "read_ahead":
             q = shlex.quote(mp)

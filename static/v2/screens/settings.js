@@ -425,6 +425,24 @@
           if (!isObj(g) || !g.id) throw new Error(t('A menu item needs an id')); list[+el.dataset.group] = g; setValue('command_groups', list); after(el, 'command_groups'); return; }
       } catch (err) { msg(h`<span style="color:var(--red)">${t('Not taken: {0}', err.message)}</span>`); el.classList.add('st-changed'); }
     });
+    /* sign-in to the cluster: show only the fields of the chosen method, and offer to clear the one no longer used */
+    const AUTH_FIELDS = { 'vms.api_token': (a) => a === 'api_token', 'vms.username': (a) => a !== 'api_token', 'vms.password': (a) => a !== 'api_token', 'vms.token_endpoint': (a) => a === 'bearer' };
+    const authVis = () => { const a = getAt(ST.data, 'vms.auth_type') || 'api_token';
+      Object.entries(AUTH_FIELDS).forEach(([p, ok]) => { const el = V2.$('[data-p="' + p + '"]', main); const w = el && el.closest('.fld'); if (w) w.hidden = !ok(a); }); };
+    authVis();
+    main.addEventListener('change', async (e) => {
+      if (!e.target.dataset || e.target.dataset.p !== 'vms.auth_type') return;
+      authVis();
+      const a = getAt(ST.data, 'vms.auth_type') || 'api_token';
+      const unused = a === 'api_token' ? ['vms.password'] : ['vms.api_token'];
+      const left = unused.filter((p) => getAt(ST.data, p));
+      if (!left.length) return;
+      const tok = left[0] === 'vms.api_token';
+      if (await V2.ask({ title: tok ? t('Clear the saved API token?') : t('Clear the saved password?'), ok: t('Clear it'), cancel: t('Keep it'), body: tok ? t('You now sign in with a user name and password, so the API token is not used. Clearing it means it is no longer kept in this site\'s settings.') : t('You now sign in with an API token, so the password is not used. Clearing it means it is no longer kept in this site\'s settings.') })) {
+        left.forEach((p) => { setValue(p, ''); const el = V2.$('[data-p="' + p + '"]', main); if (el) el.value = ''; after(el, p); });
+        msg(t('Cleared. Click Save to keep the change.'));
+      }
+    });
     main.addEventListener('click', async (e) => {
       const b = e.target.closest('[data-rowact]');
       if (b) {
@@ -532,7 +550,31 @@
         await V2.post('/api/config/reload'); await load(true); ST.cc = null; V2.toast(t('Read the file from disk again.'), 'ok'); rerender();
       });
       const sf = $('#saveFormFirst'); if (sf) sf.onclick = () => V2.go('/site/settings/' + (ST.lastTab || 'access'));
+      drawBackups();
     }
+
+  async function drawBackups() {
+    const box = $('#bkList'); if (!box) return;
+    let list = [];
+    try { list = (await V2.get('/api/config/backups', { quiet: true })).backups || []; } catch (_) { box.textContent = t('Could not read the backups folder.'); return; }
+    if (!$('#bkList')) return;
+    if (!list.length) { box.textContent = t('No backups yet. One is kept each time you save.'); return; }
+    const shown = list.slice(0, 8);
+    const when = (b) => new Date(b.mtime * 1000).toLocaleString(V2.lang);
+    const tile = $('#bkTile'); if (!tile) return;
+    V2.set(tile, h`<div class="h">${t('Backups')}</div>
+      <p class="small muted">${t('Put an earlier copy back. The current file is kept as a backup first, so you can undo this.')}</p>
+      <div style="display:flex;flex-direction:column;gap:6px;margin-top:8px">${shown.map((b) => h`<div style="display:flex;align-items:center;gap:8px;justify-content:space-between"><span class="small">${when(b)}</span><button class="btn sm" data-restore="${b.name}">${t('Restore')}</button></div>`)}</div>
+      ${list.length > shown.length ? h`<p class="small muted">${t('{0} older backups are in the folder.', list.length - shown.length)}</p>` : ''}`);
+    tile.querySelectorAll('[data-restore]').forEach((b) => { b.onclick = (e) => busy(e.currentTarget, null, async () => {
+      const name = e.currentTarget.dataset.restore;
+      const it = list.find((x) => x.name === name);
+      if ((textDirty() || dirtyPaths().length) && !(await V2.ask({ title: t('Discard your unsaved changes?'), ok: t('Discard and restore'), body: t('Your unsaved changes are lost.') }))) return;
+      if (!(await V2.ask({ title: t('Restore the settings from {0}?', it ? when(it) : name), ok: t('Restore'), body: t('The site settings go back to this copy. The current file is kept as a backup first.') }))) return;
+      const r = await V2.post('/api/config/restore', { name });
+      await load(true); ST.cc = null; V2.toast(t('Restored the settings from the backup.'), 'ok'); (r.warnings || []).forEach((w) => V2.toast(w)); rerender();
+    }); });
+  }
   } });
   function yamlTab(block) {
     const sections = (ST.fileText.match(/^[A-Za-z_][\w-]*(?=:)/gm) || []);
@@ -546,7 +588,8 @@
         <section class="tile"><div class="h">${t('Jump to')}</div><div style="display:flex;flex-wrap:wrap;gap:6px">${sections.map((s) => h`<button class="btn sm mono" data-jump="${s}">${s}</button>`)}</div></section>
         <section class="tile"><div class="h">${t('The file')}</div><p class="small mono" style="word-break:break-all">${ST.path || ''}</p>
           <p class="small muted">${t('Every save keeps the one before in the config-backups folder next to it.')}</p>
-          <button class="btn sm" id="reread">${t('Re-read the file from disk')}</button></section></aside></div>`;
+          <button class="btn sm" id="reread">${t('Re-read the file from disk')}</button></section>
+        <section class="tile" id="bkTile"><div class="h">${t('Backups')}</div><p class="small muted" id="bkList">${t('Loading…')}</p></section></aside></div>`;
   }
 
   /* ======================================================================

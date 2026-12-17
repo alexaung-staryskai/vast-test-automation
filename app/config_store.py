@@ -73,9 +73,38 @@ def _backup(path: Path) -> str | None:
         return None
     bdir = path.parent / "config-backups"
     bdir.mkdir(exist_ok=True)
-    dest = bdir / f"{path.stem}-{time.strftime('%Y%m%d-%H%M%S')}{path.suffix}"
+    stamp = time.strftime('%Y%m%d-%H%M%S')
+    dest = bdir / f"{path.stem}-{stamp}{path.suffix}"
+    n = 2
+    while dest.exists():   # two saves in the same second keep both copies
+        dest = bdir / f"{path.stem}-{stamp}-{n}{path.suffix}"
+        n += 1
     shutil.copy2(path, dest)
     return str(dest)
+
+
+def list_backups(path: Path) -> list[dict]:
+    """Backups of this settings file, newest first."""
+    bdir = path.parent / "config-backups"
+    if not bdir.is_dir():
+        return []
+    out = []
+    for p in bdir.glob(f"{path.stem}-*{path.suffix}"):
+        st = p.stat()
+        out.append({"name": p.name, "size": st.st_size, "mtime": st.st_mtime})
+    return sorted(out, key=lambda b: (b["mtime"], b["name"]), reverse=True)
+
+
+def restore_backup(path: Path, name: str) -> dict:
+    """Put a backup back as the settings file. The current file is kept as a new backup first,
+    so a restore can itself be undone. The backup is checked like any other save."""
+    if not name or "/" in name or "\\" in name or name.startswith(".") \
+            or not name.startswith(f"{path.stem}-") or not name.endswith(path.suffix):
+        return {"ok": False, "errors": ["That is not a backup of this settings file."]}
+    src = path.parent / "config-backups" / name
+    if not src.is_file():
+        return {"ok": False, "errors": ["That backup is no longer in the config-backups folder."]}
+    return save_text(path, src.read_text())
 
 
 def save_text(path: Path, text: str) -> dict:

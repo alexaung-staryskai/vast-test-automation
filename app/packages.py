@@ -141,7 +141,7 @@ def build_commands(pkg_cfg: dict, status: dict, mode: str, only: list[str] | Non
 
 # Reinstall / remove commands when package_managers.<pm> doesn't set them (older site configs).
 PM_DEFAULTS = {
-    "apt": {"reinstall": "apt-get install -y --reinstall ${pkg.names}", "remove": "apt-get remove -y ${pkg.names}"},
+    "apt": {"reinstall": "DEBIAN_FRONTEND=noninteractive apt-get install -y --reinstall ${pkg.names}", "remove": "apt-get remove -y ${pkg.names}"},
     "dnf": {"reinstall": "dnf reinstall -y ${pkg.names}", "remove": "dnf remove -y ${pkg.names}"},
     "yum": {"reinstall": "yum reinstall -y ${pkg.names}", "remove": "yum remove -y ${pkg.names}"},
     "zypper": {"reinstall": "zypper --non-interactive install -f ${pkg.names}",

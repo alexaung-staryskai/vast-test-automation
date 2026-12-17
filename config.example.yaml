@@ -394,6 +394,8 @@ packages:
     - pciutils         # lspci: NIC model and PCIe slot
     - lsof
     - rsync
+    - iperf3           # Network path check: speed between the machines
+    - { name: tracepath, package: { apt: iputils-tracepath, dnf: iputils } }   # path MTU to the cluster
     # RDMA clients (NFS over RDMA): uncomment
     # - rdma-core
     # - infiniband-diags   # ibstat
@@ -495,9 +497,9 @@ packages:
       uninstall: 'rm -rf /usr/local/aws-cli /usr/local/bin/aws /usr/local/bin/aws_completer && echo "AWS CLI removed"'
   package_managers:
     apt:
-      install: apt-get update && apt-get install -y ${pkg.names}
-      update: apt-get update && apt-get install -y --only-upgrade ${pkg.names}
-      reinstall: apt-get install -y --reinstall ${pkg.names}
+      install: apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y ${pkg.names}
+      update: apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --only-upgrade ${pkg.names}
+      reinstall: DEBIAN_FRONTEND=noninteractive apt-get install -y --reinstall ${pkg.names}
       remove: apt-get remove -y ${pkg.names}
       upgradable: apt list --upgradable 2>/dev/null
     dnf:

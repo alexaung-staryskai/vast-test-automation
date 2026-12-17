@@ -349,16 +349,20 @@ def test_fio_read_goal_lays_down_then_counts_only_the_timed_run(tmp_path, monkey
     assert v["status"] == "done", v
     kinds = [g["label"] for g, _, _ in fakes.groups]
     # VAST order: the write goal first, then the lay-down and the read goal, then the clean-up
-    assert kinds == ["fio NFSv3 write throughput", "fio lay down the data to read", "fio NFSv3 read throughput",
-                     "fio delete the test files"], kinds
+    runs = lambda name: [f"fio {name} (run {i} of 3)" for i in (1, 2, 3)]  # noqa: E731
+    assert kinds == runs("NFSv3 write throughput") + ["fio lay down the data to read"] + runs("NFSv3 read throughput") + [
+        "fio delete the test files"], kinds
     res = {x["area"]: x for x in v["results"]}
     assert res["read_tp"]["value"] == 8.0           # 2 clients x 4 GB/s from the timed run, not the 9 GB/s lay-down
     assert res["write_tp"]["value"] == 6.0
+    # three timed runs per goal: the figure is their median, with the spread, like elbencho's steady figure
+    assert res["read_tp"]["steady_rounds"] == 3 and res["read_tp"]["spread_pct"] == 0.0
+    assert len(res["read_tp"]["run_ids"]) == 3
     assert cools == [(7, "between goals"), (30, "between writing and reading")]
     assert "mount nfs3" in wb.calls and "restore" in wb.calls and not wb.ledger
     assert v["dataset"]["basis"] == "ram" and v["dataset"]["per_client_gib"] == 128
     assert v["ignored_settings"] == plansm.FIO_IGNORES
-    timed = fakes.groups[2][0]["commands"][0]["run"]
+    timed = fakes.groups[4][0]["commands"][0]["run"]
     assert "mountpoint -q" in timed and "date +%s" in timed and "--size=$(( 131072 / $(nproc) ))m" in timed
 
 
@@ -491,3 +495,15 @@ def test_report_runs_use_the_steady_figure():
     from app import perf_report
     rows = perf_report.rows_for(out[2])
     assert rows[0]["tp_last"] and rows[0]["window"] is not None
+
+
+def test_fio_steady_is_the_median_with_spread():
+    assert plansm.fio_steady([4.0, 5.0, 4.5], "read_tp") == {"value": 4.5, "best": 5.0, "n": 3, "spread_pct": 20.0}
+    assert plansm.fio_steady([4.0, 5.0], "read_tp")["spread_pct"] is None      # fewer than 3: not confirmed
+    assert plansm.fio_steady([], "read_iops")["value"] is None
+
+
+def test_s3_write_iops_goal_is_accepted():
+    clean = plansm.validate({"name": "S3 small", "tool": "elbencho",
+                             "goals": [{"protocol": "s3", "area": "write_iops", "target": 20000, "minutes": 5}]}, {})
+    assert clean["goals"][0]["area"] == "write_iops"

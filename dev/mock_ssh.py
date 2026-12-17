@@ -55,8 +55,21 @@ def workbench(cmd: str) -> str | None:
             out.append("@@WB|route|ens1f0|100000")
         for port in re.findall(r"/dev/tcp/'[^']*'/(\d+)", cmd):
             out.append(f"@@WB|tcp|{port}|ok")
-        out += ["@@WB|nic|eno1|up|1000", "@@WB|nic|ens1f0|up|100000"]
+        out += ["@@WB|nic|eno1|up|1000", "@@WB|nic|ens1f0|up|100000", "@@WB|rdma|0|missing"]
         return "\n".join(out) + "\n"
+    if "@@NP|iperf3" in cmd:                         # network path check: tools, MTU, path MTU
+        out = ["@@NP|iperf3|1", "@@NP|tracepath|1"]
+        if "route get" in cmd:
+            out += ["@@NP|mtu|9000", "@@NP|pmtu|9000"]
+        return "\n".join(out) + "\n"
+    m = re.search(r"iperf3 -s -1 -p (\d+)", cmd)
+    if m:
+        return f"iperf3 server listening on port {m.group(1)}\n"
+    if re.search(r"iperf3 -c \S+ -p \d+", cmd):
+        gb = round(random.uniform(80, 90), 1)
+        return (f"[SUM]   0.00-5.00   sec  {gb * 5 / 8:.1f} GBytes  {gb} Gbits/sec    0             sender\n"
+                f"[SUM]   0.00-5.00   sec  {gb * 5 / 8:.1f} GBytes  {gb} Gbits/sec                  receiver\n\n"
+                "iperf Done.\n")
     m = re.match(r"^mkdir -p '?([^' ]+)'?$", cmd.strip())
     if m:
         DIRS.add(m.group(1))

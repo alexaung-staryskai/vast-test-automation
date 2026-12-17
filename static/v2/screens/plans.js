@@ -32,7 +32,6 @@
   /* Why a goal can't run, or '' when it can. */
   function goalProblem(tool, g, all) {
     if (tool === 'fio' && g.protocol === 's3') return t('fio cannot test S3: use elbencho for S3 goals.');
-    if (g.protocol === 's3' && g.area === 'write_iops') return t('S3 write IOPS is not tested (small-object writes need their own dataset).');
     if (all && all.filter((x) => x.protocol === g.protocol && x.area === g.area).length > 1) return t('This goal is in the plan twice.');
     if (g.target === '' || g.target == null || !(+g.target > 0)) return t('Set a target.');
     const m = +g.minutes; if (!(m >= 1 && m <= 1440) || Math.round(m) !== m) return t('Time: 1 to 1440 whole minutes.');

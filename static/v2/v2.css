@@ -1,3 +1,4 @@
+[hidden]{display:none!important}
 /* VAST Test Bench v2: dark design from the "Sites and plans" design (IBM Plex, orange primary). */
 :root{--bg:#0D1117;--side:#10151D;--tile:#151B24;--line:#263041;--line2:#222B39;--hover:#18202B;--cur:#1C2633;
 --text:#E6EAF0;--text2:#C4CCD8;--muted:#9AA4B5;--muted2:#8B96A8;--pri:#FB923C;--pri-ink:#1A0E04;--cyan:#38BDF8;--green:#34D399;--amber:#FBBF24;--red:#F87171;--link:#7DD3FC;

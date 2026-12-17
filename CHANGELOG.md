@@ -4,6 +4,37 @@ The app's version is in [`VERSION`](VERSION) and shows next to the title in the 
 Bump it with every change you push: **major** for changes that break existing sites or configs,
 **minor** for new features, **patch** for fixes and docs.
 
+## 2.1.0
+Fixes and screen changes reported on 2.0.0, built to the mockups in row 8 of the design canvas. Minor version: new
+features, existing sites and settings keep working, and /classic is unchanged. The manual, deck, runbook and screen
+translations are not updated in this release; they follow once the fixes are done.
+
+- **Machines:** add and edit a machine in a pop-up; each row has Edit, Connect or Disconnect, and Delete; **Connect
+  all** and **Disconnect all**; a **Missing packages** card with Install per machine and **Install all missing**.
+- **Network and mounts:** **Checks for this site** runs the environment check and a network path check (path MTU
+  with tracepath, iperf3 speed between the machines) without a test plan, and shows RDMA ready per machine. Its
+  suggestions are saved for new plans. Only the protocols that are on are shown. Each NFS version has a **Transport**
+  choice, TCP or RDMA with its port (20049 by default), and a mount command preview. RDMA is a transport, not a
+  protocol.
+- **Test area:** **Mount examples** for each NFS version that is on, over TCP and over RDMA, each with Copy, using
+  the saved nconnect and mount point. **S3 sign-in** shows the endpoint, bucket and access key, and the secret key
+  masked, with Show (hidden again after 30 seconds) and Copy. `/api/tenants` no longer returns saved secrets.
+- **Address pool:** type one network (first three parts of the address), pick the first and last free address on
+  the map; Start and End fill in. A network outside the allowed ranges gets a lasting message and keeps what you
+  typed.
+- **Sign-in:** Cluster connection and Site settings › Access show only the chosen method's fields, and offer to clear
+  the secret that is no longer used.
+- **Environment check** can run for the whole site with no plan. Check row names and short details are shown in the
+  screen language once translations are added.
+- **fio goals** run 3 timed rounds and report the median and spread. **S3 write IOPS** goals are allowed (small
+  objects under their own prefix, deleted after the test).
+- **Settings backups:** Site settings › Text (YAML) lists the backups with **Restore**; the current file is kept as a
+  backup first. Two saves in the same second now keep both copies.
+- Messages from the app name the v2 screens. Package installs on apt never stop to ask a question. `iperf3` and
+  `tracepath` are in the example package list.
+- Tests: 86 unit tests, the mock end-to-end run, the screen smoke test in 8 languages and a new click-through test
+  (`tests/ui_flows.js`).
+
 ## 2.0.0
 Version 2: **sites and test plans**. A new interface opens at `/`; the version 1 screens stay at **/classic** with every
 feature. Existing sites open in both. Major version, because the start screen and the way tests are run changed.

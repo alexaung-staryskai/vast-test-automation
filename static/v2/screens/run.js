@@ -293,19 +293,19 @@
       const clients = [...new Set(checks.map((c) => c.group))].filter((g) => g !== 'VMS' && g !== 'Estimate' && ((wb.facts || {})[g] || sessions.some((s) => s.name === g) || ((wb.settings || {}).clients || []).includes(g)));
       const items = [...new Set(checks.filter((c) => clients.includes(c.group)).map((c) => c.item))];
       const others = checks.filter((c) => !clients.includes(c.group));
-      const sg = Object.entries(wb.suggest || {}).filter(([p]) => plan && plan.goals.some((g) => g.protocol === p));
+      const sg = Object.entries(wb.suggest || {}).filter(([p]) => !plan || plan.goals.some((g) => g.protocol === p));
       const real = plan ? Object.entries(wb.realistic || {}).filter(([a, r]) => r && r.value != null && plan.goals.some((g) => g.area === a && +g.target > r.value)) : [];
       const checkedFor = wb.settings ? ((wb.settings.clients || []).join(', ') + ' · ' + PROTO_KEYS.filter((p) => ((wb.settings.protocols || {})[p] || {}).enabled).map(V2.protoLabel).join(', ')) : '';
       V2.set(main, h`${V2.header({ crumb: V2.crumb(h`<a href="#/site/plans">${t('Test plans')}</a>`, plan ? h`<a href="#/site/plan/${encodeURIComponent(plan.id)}">${plan.name}</a>` : '', t('Environment check')),
         title: t('Environment check'),
         lead: t('The first step of every plan. It looks at the machines, the network, the mounts, the space and the cluster so the numbers are fair and the run can be repeated. It only reads: nothing is changed.'),
         actions: h`${checking ? h`<button class="danger" data-act="stop">${t('Stop the check')}</button>` : ''}
-          <button class="${plan ? 'pri' : 'btn'}" data-act="check" ${checking || busyNow || !plan ? V2.raw('disabled') : ''}>${checking ? t('Checking…') : checks.length ? t('Check again') : t('Run environment check')}</button>` })}
+          <button class="pri" data-act="check" ${checking || busyNow ? V2.raw('disabled') : ''}>${checking ? t('Checking…') : checks.length ? t('Check again') : t('Run environment check')}</button>` })}
         ${leftoverHtml(wb)}
-        ${!data.plans.length ? h`<div class="empty">${t('The check runs for a test plan (its machines and protocols). Make a plan first.')} <div style="margin-top:12px"><a class="pri" href="#/site/plans/new">${t('New plan')}</a></div></div>` : h`
+        ${h`
         <div class="tile" style="display:flex;flex-wrap:wrap;gap:14px;align-items:flex-end">
-          <label class="fld" style="min-width:260px">${t('Check for this plan')}<select class="in" id="pfplan">${data.plans.map((p) => h`<option value="${p.id}" ${plan && p.id === plan.id ? V2.raw('selected') : ''}>${p.name}</option>`)}</select></label>
-          <span class="small muted">${plan ? t('Machines: {0}', (plan.settings.clients || []).join(', ') || '–') : ''}</span>
+          <label class="fld" style="min-width:260px">${t('Check for')}<select class="in" id="pfplan"><option value="" ${plan ? '' : V2.raw('selected')}>${t('The whole site (no plan needed)')}</option>${data.plans.map((p) => h`<option value="${p.id}" ${plan && p.id === plan.id ? V2.raw('selected') : ''}>${p.name}</option>`)}</select></label>
+          <span class="small muted">${plan ? t('Machines: {0}', (plan.settings.clients || []).join(', ') || '–') : t('Every machine, every protocol that is on. What it finds becomes the suggested settings of new plans.')}</span>
           ${busyNow ? h`<span class="small" style="color:var(--amber)">${t('A test is running; the check can run when it ends.')} <a href="#/site/run">${t('Watch the run')}</a></span>` : ''}
           ${checkedFor && checks.length ? h`<span class="small muted" style="margin-left:auto">${t('Last check was for: {0}', checkedFor)}</span>` : ''}</div>`}
         ${wb.error ? h`<div class="why" style="border-left-color:var(--red)" role="alert">${V2.errorHtml(wb.error)}</div>` : ''}
@@ -314,17 +314,17 @@
           <div class="card"><span class="h">${t('Passed')}</span><span class="big" style="color:var(--green)">${oks.length}</span></div>
           <div class="card"><span class="h">${t('Worth a look')}</span><span class="big" style="color:var(--amber)">${warns.length}</span></div>
           <div class="card"><span class="h">${t('Blocking')}</span><span class="big" style="color:${fails.length ? 'var(--red)' : 'inherit'}">${fails.length}</span>
-            <span class="small muted">${fails.length ? t('Fix these first; the plan will not start with them.') : t('Nothing stops the plan.')}</span></div></section>
-        ${fails.length || warns.length ? h`<section class="tile"><h2 class="h">${t('To fix or look at')}</h2>${fails.concat(warns).map((c) => h`<div class="row">${icon(c.status)}<span style="flex:1"><b>${c.group === 'Estimate' ? c.item : c.group + ' · ' + c.item}</b><div class="small muted">${c.detail}</div></span></div>`)}</section>` : ''}
+            <span class="small muted">${plan ? (fails.length ? t('Fix these first; the plan will not start with them.') : t('Nothing stops the plan.')) : (fails.length ? t('Checks for the whole site: fix these before you run a plan.') : t('Nothing here stops a plan.'))}</span></div></section>
+        ${fails.length || warns.length ? h`<section class="tile"><h2 class="h">${t('To fix or look at')}</h2>${fails.concat(warns).map((c) => h`<div class="row">${icon(c.status)}<span style="flex:1"><b>${c.group === 'Estimate' ? V2.chkItem(c.item) : c.group + ' · ' + V2.chkItem(c.item)}</b><div class="small muted">${V2.chkDetail(c.detail)}</div></span></div>`)}</section>` : ''}
         ${clients.length ? h`<section class="tile"><h2 class="h">${t('Each machine')}</h2><div style="overflow:auto"><table><thead><tr><th>${t('Check')}</th>${clients.map((c, i) => h`<th>${c}${i === 0 ? h` <span class="pill">${t('coordinator')}</span>` : ''}</th>`)}</tr></thead><tbody>
-          ${items.map((it) => h`<tr><th scope="row" style="font-size:14px;color:var(--text2)">${it}</th>${clients.map((c) => { const r = checks.find((x) => x.group === c && x.item === it); return r ? h`<td>${icon(r.status)} <span class="small">${V2.errorHtml(r.detail)}</span></td>` : h`<td class="muted small">–</td>`; })}</tr>`)}</tbody></table></div></section>` : ''}
-        ${others.length ? h`<section class="tile"><h2 class="h">${t('Cluster and estimates')}</h2>${others.map((c) => h`<div class="row">${icon(c.status)}<span style="flex:1"><b>${c.group === 'VMS' ? t('Cluster') : c.group === 'Estimate' ? t('Estimate') : c.group} · ${c.item}</b><div class="small muted">${c.detail}</div></span></div>`)}</section>` : ''}
+          ${items.map((it) => h`<tr><th scope="row" style="font-size:14px;color:var(--text2)">${V2.chkItem(it)}</th>${clients.map((c) => { const r = checks.find((x) => x.group === c && x.item === it); return r ? h`<td>${icon(r.status)} <span class="small">${V2.errorHtml(V2.chkDetail(r.detail))}</span></td>` : h`<td class="muted small">–</td>`; })}</tr>`)}</tbody></table></div></section>` : ''}
+        ${others.length ? h`<section class="tile"><h2 class="h">${t('Cluster and estimates')}</h2>${others.map((c) => h`<div class="row">${icon(c.status)}<span style="flex:1"><b>${c.group === 'VMS' ? t('Cluster') : c.group === 'Estimate' ? t('Estimate') : c.group} · ${V2.chkItem(c.item)}</b><div class="small muted">${V2.chkDetail(c.detail)}</div></span></div>`)}</section>` : ''}
         ${sg.length ? h`<section class="tile"><h2 class="h">${t('Mount settings for these machines')}</h2>
           ${sg.map(([p, g]) => h`<h3 class="small" style="margin:10px 0 4px">${V2.protoLabel(p)} <span class="muted">${g.vastnfs ? t('VAST NFS driver on every machine') : t('Linux NFS client')}</span></h3>
             <table><thead><tr><th>${t('Setting')}</th><th>${t('Now')}</th><th>${t('Suggested')}</th><th>${t('Why')}</th></tr></thead><tbody>
             ${[[t('Connections per mount (nconnect)'), g.nconnect.cur, g.nconnect.value, g.nconnect.why], [t('Use the whole address pool'), g.spread.cur ? t('yes') : t('no'), g.spread.value ? t('yes') : t('no'), g.spread.why], [t('Read-ahead (KB)'), g.read_ahead.cur, g.read_ahead.value, g.read_ahead.why]].map(([l, a, b, w]) =>
               h`<tr><td>${l}</td><td class="mono">${a == null ? '–' : a}</td><td class="mono"><b>${b == null ? '–' : b}</b>${String(a) !== String(b) ? h` <span class="pill pri">${t('change')}</span>` : ''}</td><td class="small muted">${w}</td></tr>`)}</tbody></table>`)}
-          <div style="margin-top:12px"><button class="btn" data-act="use-mount" ${!plan || busyNow ? V2.raw('disabled') : ''}>${t('Use these in the plan')}</button> <a href="#/site/plan/${plan ? encodeURIComponent(plan.id) : ''}/suggest">${t('All suggested settings for this plan')}</a></div></section>` : ''}
+          <div style="margin-top:12px">${plan ? h`<button class="btn" data-act="use-mount" ${busyNow ? V2.raw('disabled') : ''}>${t('Use these in the plan')}</button> <a href="#/site/plan/${encodeURIComponent(plan.id)}/suggest">${t('All suggested settings for this plan')}</a>` : h`<span class="small muted">${t('Saved for this site: new plans start with these settings.')}</span> <a href="#/site/plans/new">${t('New plan')}</a>`}</div></section>` : ''}
         ${real.length ? h`<section class="tile" style="border-color:var(--amber)"><h2 class="h">${t('Goals against what the hardware allows')}</h2>
           ${real.map(([a, r]) => h`<div class="row"><span style="flex:1"><b>${t(V2.areaLabel(a))}</b>: ${t('goal {0}, realistic about {1}', V2.value(a, Math.max(...plan.goals.filter((g) => g.area === a).map((g) => +g.target))), V2.value(a, r.value))}
             <div class="small muted">${t('Limited by the {0}.', r.limit || '–')} ${(r.caps || []).map((c) => c.name + ' ' + V2.fmt.gbs(c.gbs)).join(' · ')}</div></span></div>`)}
@@ -332,7 +332,7 @@
           <button class="btn" data-act="realistic">${t('Use realistic goals')}</button></section>` : ''}
         ${wb.plan && (wb.plan.steps || []).length && plan && plan.tool !== 'fio' ? h`<details class="tile"><summary class="h" style="cursor:pointer">${t('What the test will do')}</summary>
           <table><tbody>${wb.plan.steps.map((s, i) => h`<tr><td class="muted">${i + 1}</td><td>${s.what}</td><td class="mono small adv-only">${s.detail || ''}</td></tr>`)}</tbody></table>
-          <ul class="small muted">${(wb.plan.notes || []).map((n) => h`<li>${n}</li>`)}</ul></details>` : ''}` : (!checking && plan ? h`<div class="empty">${t('No check has run yet for this site.')} <div style="margin-top:12px"><button class="btn" data-act="check" ${busyNow ? V2.raw('disabled') : ''}>${t('Run environment check')}</button></div></div>` : '')}
+          <ul class="small muted">${(wb.plan.notes || []).map((n) => h`<li>${n}</li>`)}</ul></details>` : ''}` : (!checking ? h`<div class="empty">${t('No check has run yet for this site.')} <div style="margin-top:12px"><button class="btn" data-act="check" ${busyNow ? V2.raw('disabled') : ''}>${t('Run environment check')}</button></div></div>` : '')}
         <div class="tile"><h2 class="h">${t('After the plan')}</h2><p class="small" style="margin:0">${t('The app puts the machines back the way it found them: test data removed, read-ahead restored, its own mounts removed. You can stop at any time and the same clean-up runs.')}</p></div>
         ${plan ? h`<div><a class="btn" href="#/site/plan/${encodeURIComponent(plan.id)}">${t('Back to the plan')}</a> ${plan.steps.vperfcheck ? h`<a class="btn" href="#/site/vperfcheck">${t('Next: VAST health check')}</a>` : ''}</div>` : ''}`);
     };
@@ -350,12 +350,17 @@
     if (wb.phase === 'checking') poll();
     const savePlan = async () => { plan = await V2.planHelpers.savePlan(plan); const i = data.plans.findIndex((p) => p.id === plan.id); if (i >= 0) data.plans[i] = plan; };
     const runCheck = async () => {
+      if (!plan) {
+        await V2.post('/api/v2/site-check', { checks: ['env'] });
+        wb = await V2.get('/api/workbench?since=999999999', { quiet: true });
+        draw(); poll(); return;
+      }
       await V2.post('/api/workbench/plan', { settings: wbSettings(plan) });
       await V2.post('/api/workbench/check');
       wb = await V2.get('/api/workbench?since=999999999', { quiet: true });
       draw(); poll();
     };
-    on(main, 'change', (e) => { if (e.target.id === 'pfplan') { plan = data.plans.find((p) => p.id === e.target.value); if (V2.lastPlan) V2.lastPlan(plan.id); draw(); } });
+    on(main, 'change', (e) => { if (e.target.id === 'pfplan') { plan = data.plans.find((p) => p.id === e.target.value) || null; if (V2.lastPlan && plan) V2.lastPlan(plan.id); draw(); } });
     on(main, 'click', async (e) => {
       const b = e.target.closest('button[data-act]'); if (!b) return;
       const act = b.dataset.act;

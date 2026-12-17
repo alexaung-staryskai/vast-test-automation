@@ -44,6 +44,7 @@ RUNNING_MSG = "A test plan is running. Stop it on the Live run screen first."
 # writes fragment the files that the big reads use)
 FIO_ORDER = ("write_tp", "read_tp", "read_iops", "write_iops")
 FIO_IGNORES = [f"settings.{k}" for k in fiom.IGNORED_SETTINGS]   # plan settings a fio plan does not use
+FIO_ROUNDS = 3                 # fio: each goal's time is split into this many timed runs; the figure is their median
 START_LEAD_S = 8               # fio: every client waits for the same start second, this far ahead
 
 
@@ -146,8 +147,6 @@ def validate(raw: dict, expected: dict | None = None) -> dict:
         seen.add((proto, area))
         if tool == "fio" and proto == "s3":
             errs.append(f"{where}: fio does not test S3 - use elbencho for S3 goals")
-        if proto == "s3" and area == "write_iops":
-            errs.append(f"{where}: S3 write IOPS is not tested (small-object PUTs need their own dataset)")
         label, u = AREAS[area]
         tgt = g.get("target")
         if tgt in (None, "") and expected and area in ("read_tp", "write_tp"):
@@ -323,6 +322,18 @@ def steady(rounds: list[dict], proto: str, area: str, best_cfg: dict | None) -> 
     spread = round((max(vals) - min(vals)) / max(vals) * 100, 1) if n >= 3 and max(vals) else None
     return {"value": round(statistics.median(vals), 3 if unit(area) != "IOPS" else 0), "n": n,
             "spread_pct": spread, "repeat": n >= 3}
+
+
+def fio_steady(vals: list[float], area: str) -> dict:
+    """A fio goal's figure: the median of its timed runs; the spread (lowest to highest, as % of the highest) only
+    with 3 or more runs, like the elbencho steady figure."""
+    vals = [float(v) for v in vals if v is not None]
+    if not vals:
+        return {"value": None, "best": None, "n": 0, "spread_pct": None}
+    n = len(vals)
+    spread = round((max(vals) - min(vals)) / max(vals) * 100, 1) if n >= 3 and max(vals) else None
+    return {"value": round(statistics.median(vals), 3 if unit(area) != "IOPS" else 0),
+            "best": round(max(vals), 3 if unit(area) != "IOPS" else 0), "n": n, "spread_pct": spread}
 
 
 _LOCKS: dict[str, threading.RLock] = {}
@@ -853,34 +864,57 @@ class PlanRunner:
         return True
 
     async def _fio_goal(self, g: dict, r: dict, mp: str, folder: str, mib: int, sids: list[str]) -> None:
+        """FIO_ROUNDS timed runs of the goal (its minutes split between them, at least 30 s each); the goal's figure is
+        their median, with the spread between the lowest and the highest, like an elbencho goal's steady figure."""
         r["status"] = "running"
         r["started"] = now_iso()
-        start_at = int(time.time()) + START_LEAD_S
-        cmd = fiom.command(g["area"], folder, g["minutes"], size_mib=mib, start_at=start_at)
-        plain = fiom.command(g["area"], folder, g["minutes"], size_mib=mib)
-        self._say(f"fio: {g['name']} for {g['minutes']} min on {len(sids)} machine(s), all starting together")
-        group = {"id": "fio", "label": f"fio {g['name']}", "parse": "fio",
-                 "commands": [{"run": self._mounted(mp) + cmd, "display": f"fio: {g['name']} (every client starts at "
-                                                                          f"the same second): {plain}"}],
-                 "delay_between_commands_seconds": 0,
-                 "command_timeout_seconds": int(g["minutes"] * 60) + START_LEAD_S + fiom.BARRIER_MAX_S + 900}
-        done = await self._group(group, sids)
+        n = FIO_ROUNDS
+        per = max(0.5, float(g["minutes"]) / n)
+        plain = fiom.command(g["area"], folder, per, size_mib=mib)
+        self._say(f"fio: {g['name']} - {n} runs of {per:g} min on {len(sids)} machine(s), all starting together; "
+                  "the figure is their median")
+        vals, lats, runs, err = [], [], [], ""
+        for i in range(n):
+            start_at = int(time.time()) + START_LEAD_S
+            cmd = fiom.command(g["area"], folder, per, size_mib=mib, start_at=start_at)
+            group = {"id": "fio", "label": f"fio {g['name']} (run {i + 1} of {n})", "parse": "fio",
+                     "commands": [{"run": self._mounted(mp) + cmd, "display": f"fio: {g['name']}, run {i + 1} of {n} "
+                                                                              f"(every client starts at the same second): {plain}"}],
+                     "delay_between_commands_seconds": 0,
+                     "command_timeout_seconds": int(per * 60) + START_LEAD_S + fiom.BARRIER_MAX_S + 900}
+            done = await self._group(group, sids)
+            runs.append(done.get("run_id"))
+            if self._stop:
+                break
+            fig = fiom.goal_figure(g["area"], done.get("clients") or [], len(sids), 0)
+            if fig["value"] is None:
+                err = fig["error"] or done.get("error") or "no fio result"
+                self._say(f"fio: {g['name']} run {i + 1} gave no figure: {err}")
+                continue
+            vals.append(fig["value"])
+            if fig.get("lat_ms") is not None:
+                lats.append(fig["lat_ms"])
+            self._say(f"fio: {g['name']} run {i + 1} of {n}: {fig['value']} {unit(g['area'])}")
         r["finished"] = now_iso()
         r["window"] = [r["started"], r["finished"]]
-        r["run_id"] = done.get("run_id")
+        r["run_id"] = runs[-1] if runs else None
+        r["run_ids"] = [x for x in runs if x]
         r["command"] = plain
         r["dataset_gib"] = round(mib / 1024, 1)
         if self._stop:
             r.update(status="stopped", value=None, best=None, reached=None)
             raise Stopped()
-        fig = fiom.goal_figure(g["area"], done.get("clients") or [], len(sids), 0)
+        fig = fio_steady(vals, g["area"])
         got = fig["value"] is not None
-        r.update(value=fig["value"], best=None, lat_ms=fig["lat_ms"], steady_rounds=1, spread_pct=None,
+        r.update(value=fig["value"], best=fig["best"], lat_ms=statistics.median(lats) if lats else None,
+                 steady_rounds=fig["n"], spread_pct=fig["spread_pct"], repeat=fig["n"] >= 3, rounds_values=vals,
                  status="done" if got else "failed")
         if not got:
-            r["error"] = fig["error"] or done.get("error") or "no fio result"
+            r["error"] = err or "no fio result"
         r["reached"] = bool(got and r["target"] and r["value"] >= float(r["target"]))
-        self._say(f"fio: {g['name']} " + (f"measured {r['value']} {unit(g['area'])}" + (" - target reached" if r["reached"] else " - below target")
+        self._say(f"fio: {g['name']} " + (f"median of {fig['n']} runs {r['value']} {unit(g['area'])}"
+                                          + (f" (spread {fig['spread_pct']}%)" if fig["spread_pct"] is not None else "")
+                                          + (" - target reached" if r["reached"] else " - below target")
                                           if got else f"gave no figure: {r.get('error', '')}"))
 
     async def _fio_cleanup(self, proto: str, mp: str, folder: str, sids: list[str]) -> None:

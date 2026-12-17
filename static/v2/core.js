@@ -72,6 +72,36 @@
   };
   V2.areaLabel = (a) => ({ read_tp: 'Read throughput', write_tp: 'Write throughput', read_iops: 'Read IOPS', write_iops: 'Write IOPS' })[a] || a;
   V2.protoLabel = (p) => ({ nfs3: 'NFSv3', nfs4: 'NFSv4.1', s3: 'S3' })[p] || p;
+  /* Environment check rows come from the app in English. Fixed item names and the most common short
+     details are translated here; longer advice keeps its English wording. */
+  const CHK_ITEMS = ['Console', 'sudo', 'CPU', 'Memory', 'Data NIC', 'Connection', 'Cluster', 'VIP pool', 'View', 'S3 keys',
+    'S3 bucket', 'Quota', 'QoS', "Clients' network", 'Cluster front-end network', 'Read dataset', 'Duplicates', 'Check',
+    'elbencho versions'];
+  V2.chkItem = (it) => {
+    if (!it) return it;
+    if (CHK_ITEMS.includes(it)) return V2.t(it);
+    let m;
+    if ((m = /^Port (\d+)$/.exec(it))) return V2.t('Port {0}', m[1]);
+    if ((m = /^VIP (.+)$/.exec(it))) return V2.t('Address {0}', m[1]);
+    if ((m = /^(.+) path$/.exec(it))) return V2.t('{0} mount point', m[1]);
+    if ((m = /^(.+) mount$/.exec(it))) return V2.t('{0} mount', m[1]);
+    if ((m = /^(.+) on the view$/.exec(it))) return V2.t('{0} on the view', m[1]);
+    if ((m = /^(.+): expected$/.exec(it))) return V2.t('{0}: expected', V2.t(m[1]));
+    if ((m = /^(.+) target$/.exec(it))) return V2.t('Goal for {0}', V2.t(m[1]));
+    return it;
+  };
+  const CHK_DETAILS = ['works', 'free', 'no hard limit', 'no QoS policy on the view', 'not connected - connect it on Get ready › Machines',
+    'not installed - Get ready › Machines › Missing packages › Install'];
+  V2.chkDetail = (d) => {
+    if (!d) return d;
+    if (CHK_DETAILS.includes(d)) return V2.t(d);
+    let m;
+    if ((m = /^(\S+) reachable$/.exec(d))) return V2.t('{0} reachable', m[1]);
+    if ((m = /^(\S+) not reachable$/.exec(d))) return V2.t('{0} not reachable', m[1]);
+    if ((m = /^(\S+) \(empty folder\)$/.exec(d))) return V2.t('{0} (empty folder)', m[1]);
+    if ((m = /^(\S+) \(will be created\)$/.exec(d))) return V2.t('{0} (will be created)', m[1]);
+    return d;
+  };
   V2.unit = (a) => /iops/.test(a) ? 'IOPS' : 'GB/s';
   V2.value = (a, v) => /iops/.test(a) ? V2.fmt.iops(v) : V2.fmt.gbs(v);
 
@@ -134,7 +164,7 @@
       V2.set(d, V2.html`<h2>${o.title}</h2>${o.body ? V2.html`<p class="lead">${o.body}</p>` : ''}
         ${o.input ? V2.html`<label class="fld" style="margin:12px 0">${o.input}<input class="in" id="askin" autocomplete="off"></label>` : ''}
         <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:16px">
-        <button class="btn" value="no">${V2.t('Cancel')}</button><button class="${o.danger ? 'danger' : 'pri'}" value="yes">${o.ok || V2.t('OK')}</button></div>`);
+        <button class="btn" value="no">${o.cancel || V2.t('Cancel')}</button><button class="${o.danger ? 'danger' : 'pri'}" value="yes">${o.ok || V2.t('OK')}</button></div>`);
       document.body.appendChild(d);
       const done = (v) => { d.close(); d.remove(); resolve(v); };
       d.addEventListener('cancel', () => done(false));
@@ -143,6 +173,19 @@
       d.showModal();
       if (o.input) V2.$('#askin', d).focus();
     });
+  };
+  /* V2.dialog(title, body) → the open <dialog>; d.done() closes and removes it. Esc closes it too. */
+  V2.dialog = function (title, body, o) {
+    const d = document.createElement('dialog');
+    if (o && o.wide) d.style.maxWidth = 'min(860px, 96vw)';
+    V2.set(d, V2.html`<div style="display:flex;align-items:center;gap:10px"><h2 style="flex:1">${title}</h2>
+      <button class="btn sm" type="button" data-close aria-label="${V2.t('Close')}">${V2.t('Close')}</button></div>${body}`);
+    document.body.appendChild(d);
+    d.done = () => { if (d.open) d.close(); d.remove(); if (o && o.onclose) o.onclose(); };
+    d.addEventListener('cancel', (e) => { e.preventDefault(); d.done(); });
+    d.querySelector('[data-close]').onclick = () => d.done();
+    d.showModal();
+    return d;
   };
   /* ---------- help ---------- */
   V2.MANUAL_URL = 'https://github.com/alexaung-staryskai/vast-test-automation/blob/version-2/docs/v2/manual.md';
