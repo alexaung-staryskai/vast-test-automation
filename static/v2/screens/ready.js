@@ -685,7 +685,7 @@
       vers.forEach(([, label, v]) => { ex.push([label + ' ' + t('over TCP'), cmd(v, 'tcp')]); ex.push([label + ' ' + t('over RDMA · port {0}', rdmaPortOf(saved(secOf[v], 'options'))), cmd(v, 'rdma')]); });
       V2.set(box, h`<div class="h">${t('Mount examples')}</div>
         <p class="small muted">${t('For one machine, by hand. The test plans mount every machine for you with the settings on Get ready › Network.')}</p>
-        ${ex.map(([l, c]) => h`<div style="margin-top:10px"><div style="display:flex;gap:8px;align-items:center"><b class="small" style="flex:1">${l}</b>${copyBtn(c)}</div><pre class="mono small" style="white-space:pre-wrap;margin:4px 0 0">${c}</pre></div>`)}
+        ${ex.map(([l, c]) => h`<div style="margin-top:10px">${V2.cmdCard(c, { title: l })}</div>`)}
         <p class="small muted" style="margin-top:10px">${t('RDMA needs RDMA cards on the machine and the VAST NFS driver. With the VAST NFS driver you can add remoteports={0}-{1} to spread the mount over every address.', ips[0], ips[ips.length - 1])}</p>`);
       wireCopy(box);
     }
@@ -1103,6 +1103,7 @@
     const wbChecks = () => (wb && wb.checks) || [];
     const envRunning = () => !!(wb && wb.phase === 'checking');
     const pathRunning = () => !!(wb && wb.path && wb.path.running);
+    const prog = (k) => (wb && wb.progress && wb.progress[k]) || null;
     const nfsOn = () => PROTOS.filter((x) => on.has(x.p));
 
     /* ---- checks for the whole site, no plan needed */
@@ -1113,7 +1114,7 @@
       wb = await V2.get('/api/workbench?since=999999999', q).catch(() => wb);
       if (!$('#checks')) return;
       drawPath(); drawChecks();
-      if (envRunning() || pathRunning()) timer = setTimeout(poll, 2000);
+      if (envRunning() || pathRunning()) timer = setTimeout(poll, 1000);
       else { advice = null; drawAdvice(); }
     }
     async function runChecks(list, btn) {
@@ -1177,14 +1178,16 @@
       const iperf = (P.rows || []).filter((r) => r.item === 'iperf3');
       const items = ((wb && wb.advice) || []).filter((a) => a.level === 'change' || a.level === 'warn').slice(0, 4);
       V2.set($('#checks'), h`<div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center"><h2 style="flex:1">${t('Checks for this site')} ${pill('', t('no plan needed'))}</h2>
-          <button class="${has ? 'btn' : 'pri'}" id="runAll"${anyRun ? raw(' disabled') : ''}>${t('Run all checks')}</button></div>
+          <button class="${has ? 'btn' : 'pri'}" id="runAll"${anyRun ? raw(' disabled aria-busy="true"') : ''}>${anyRun ? t('Checking…') : t('Run all checks')}</button></div>
         <p class="small muted">${t('Read-only checks on every machine, for the protocols that are on. They change nothing on the machines or the cluster.')}</p>
         ${row(envSt, t('Environment check'), t('Signs in to each machine and reads its network card, MTU, software and whether it reaches the address pool.'), when(envRunning(), wb && wb.checked_at),
-          h`<button class="btn sm" data-run="env"${anyRun ? raw(' disabled') : ''}>${t('Run')}</button><a class="btn sm" href="#/site/preflight">${t('Details')}</a>`)}
+          h`<button class="btn sm" data-run="env"${anyRun ? raw(envRunning() ? ' disabled aria-busy="true"' : ' disabled') : ''}>${envRunning() ? t('Running…') : t('Run')}</button><a class="btn sm" href="#/site/preflight">${t('Details')}</a>`)}
+        ${envRunning() ? V2.progressHtml(prog('env'), wb.now, { label: t('Environment check') }) : ''}
         ${row('', t('VAST health check (vperfcheck)'), t('VAST\'s own short test of read and write speed. Runs elbencho on the machines for a few minutes and writes test data.'), t('opens on its own screen'),
           h`<a class="btn sm" href="#/site/vperfcheck">${t('Open')}</a>`)}
         ${row(pathSt, t('Network path'), t('Measures the largest packet that reaches the cluster (path MTU) and the speed between the machines (iperf3, 5 seconds each).'), when(pathRunning(), P.at),
-          h`<button class="btn sm" data-run="path"${anyRun ? raw(' disabled') : ''}>${t('Run')}</button><button class="btn sm" id="pathDet"${(P.rows || []).length ? '' : raw(' disabled')} aria-expanded="${showPath}">${showPath ? t('Hide details') : t('Details')}</button>`)}
+          h`<button class="btn sm" data-run="path"${anyRun ? raw(pathRunning() ? ' disabled aria-busy="true"' : ' disabled') : ''}>${pathRunning() ? t('Running…') : t('Run')}</button><button class="btn sm" id="pathDet"${(P.rows || []).length ? '' : raw(' disabled')} aria-expanded="${showPath}">${showPath ? t('Hide details') : t('Details')}</button>`)}
+        ${pathRunning() ? V2.progressHtml(prog('path'), wb.now, { label: t('Network path') }) : ''}
         ${has ? h`<div style="overflow-x:auto"><table style="margin-top:10px"><thead><tr><th scope="col">${t('Machine')}</th><th scope="col">${t('Reaches all addresses')}</th><th scope="col">MTU 9000</th><th scope="col">${t('Link')}</th><th scope="col">${t('RDMA ready')}</th></tr></thead><tbody>
             ${names.map((n) => { const f = F[n] || {};
               return h`<tr><td><b>${n}</b></td><td>${reach(n)}</td><td>${mtuCell(n)}</td><td>${f.route && f.route.speed ? Math.round(f.route.speed / 1000) + ' Gb/s' : '–'}</td><td>${rdmaCell(n)}</td></tr>`; })}</tbody></table></div>` : ''}
@@ -1295,7 +1298,7 @@
             <label class="fld">${t('Mount point')}<input class="in mono" data-k="${x.sec}.mount_point" value="${cur(x.sec, 'mount_point')}"></label>
             <label class="fld" style="grid-column:1/-1">${t('Mount options')}<input class="in mono" data-k="${x.sec}.options" value="${opts}" spellcheck="false"><span class="hint">${x.p === 'nfs3' ? t('Filled in from your choices above; you can still edit it. remoteports= and spread_reads need the VAST NFS driver.') : t('Filled in from your choices above; you can still edit it. Must contain vers=4.1 (or another vers=4.x).')}</span></label>
           </div>
-          <div class="small muted" style="margin-top:8px">${t('Mount command preview')}</div><pre class="mono" style="white-space:pre-wrap">${preview(x)}</pre></fieldset>`; })}
+          <div class="small muted" style="margin-top:8px">${t('Mount command preview')}</div>${V2.cmdCard(preview(x), { title: t('Mount command preview') })}</fieldset>`; })}
         ${on.has('s3') && !nfsOn().length ? h`<p class="small muted">${t('S3 needs no mount.')}</p>` : ''}
         <div style="display:flex;gap:10px"><button class="btn" id="saveMs"${dirty ? '' : raw(' disabled')}>${t('Save mount settings')}</button><button class="btn" id="undoMs"${dirty ? '' : raw(' disabled')}>${t('Undo')}</button></div>`);
       V2.$$('[data-k]', $('#settings')).forEach((el) => { el.onchange = () => { const [sec, key] = el.dataset.k.split('.'); setEdit(sec, key, el.value.trim()); }; });
@@ -1375,6 +1378,6 @@
       V2.$$('[data-fix]', box).forEach((b) => { b.onclick = () => { const f = fix(items[+b.dataset.fix]); if (f) { f(); V2.toast(t('Filled in. Check it, then save.')); } }; });
     }
     drawPath(); drawChecks(); drawMounts(); drawSettings(); drawAdvice();
-    if (envRunning() || pathRunning()) timer = setTimeout(poll, 2000);
+    if (envRunning() || pathRunning()) timer = setTimeout(poll, 1000);
   } });
 })();

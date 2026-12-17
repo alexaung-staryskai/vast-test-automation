@@ -253,6 +253,135 @@ const api = async (p) => (await fetch(new URL(p, base))).json();
   check('advanced: switched off again hides them', advWasOn || $$('.adv-only').every((el) => cs(el).display === 'none'));
   check('advanced: no script errors', !errsSince(e0).length, errsSince(e0).join(' | ').slice(0, 300));
 
+
+  /* ---- 2.1.2: progress while checks run (the workbench answer is replaced so the check looks busy) */
+  e0 = errors.length;
+  const realFetch = w.fetch; let fakeWb = null;
+  w.fetch = async (u, i) => {
+    if (fakeWb && /^\/api\/workbench(\?|$)/.test(String(u))) {
+      const j = await (await realFetch(u, i)).json();
+      return new Response(JSON.stringify(fakeWb(j)), { status: 200, headers: { 'content-type': 'application/json' } });
+    }
+    return realFetch(u, i);
+  };
+  const nowS = Date.now() / 1000;
+  fakeWb = (j) => ({ ...j, phase: 'checking', now: Date.now() / 1000, progress: { env: { started: nowS - 65, finished: null, done: 1, total: 3, step: 'Reading the machines (1 of 2 done)',
+    machines: { 'client-01': 'ok', 'client-02': 'running' } } } });
+  await go('/site/network');
+  await waitFor(() => $('#checks .prog'), 4000);
+  const pb = $('#checks [role=progressbar]');
+  check('progress: the running check shows a progress bar with its step count', !!pb && pb.getAttribute('aria-valuenow') === '1' && pb.getAttribute('aria-valuemax') === '3',
+    pb ? pb.outerHTML.slice(0, 200) : text($('#checks')).slice(0, 200));
+  check('progress: step x of y, the step and the elapsed time', /Step 2 of 3/.test(text($('#checks .prog'))) && /1 of 2 done/.test(text($('#checks .prog'))) && /1:0\d elapsed/.test(text($('#checks .prog'))),
+    text($('#checks .prog')).slice(0, 200));
+  check('progress: each machine with its state, a spinner on the one still running', $$('#checks .prog-chip').length === 2 && !!$('#checks .prog-chip.running .spin') && /client-01 done/.test(text($('#checks .prog'))),
+    text($('#checks .prog-m')));
+  const envBtn = $('#checks [data-run=env]');
+  check('progress: the Run button is turned off and says it is running', !!envBtn && envBtn.disabled && envBtn.getAttribute('aria-busy') === 'true' && /Running/.test(text(envBtn)) && /Checking/.test(text($('#runAll'))),
+    envBtn ? envBtn.outerHTML.slice(0, 160) : 'no button');
+  check('progress: only the step text is announced to screen readers', $$('#checks .prog [aria-live]').length === 1 && !!$('#checks .prog .prog-step[aria-live=polite]'));
+  const el0 = text($('#checks [data-since]')); await sleep(2100);
+  check('progress: the elapsed time keeps counting', !!$('#checks [data-since]') && text($('#checks [data-since]')) !== el0, el0 + ' → ' + text($('#checks [data-since]')));
+  await go('/site/preflight');
+  check('progress: the environment check screen shows the same progress', !!$('main .prog [role=progressbar]') && !!$('main button[data-act=check][aria-busy=true]'),
+    text($('main')).slice(0, 160));
+  fakeWb = null;
+  await go('/site/network'); await sleep(1500);
+  check('progress: gone when the check has ended', !$('#checks .prog') && !$('#checks [aria-busy=true]'));
+  const css = await (await fetch(new URL('/static/v2/v2.css', base))).text();
+  check('progress: the animations stop for people who ask for less motion', /@media \(prefers-reduced-motion:reduce\)\{[^}]*\.prog\.live \.prog-bar>i[^}]*animation:none/.test(css));
+  check('progress: no script errors', !errsSince(e0).length, errsSince(e0).join(' | ').slice(0, 300));
+
+  /* ---- 2.1.2: commands on their own card */
+  e0 = errors.length;
+  const elb = 'elbencho --hostsfile "$HOME/h" --port 1619 -w -t 64 -b 1m -s 4g --iodepth 4 --direct --timelimit 60 /mnt/x/f{1..8}';
+  const lines = w.V2.cmdLines(elb);
+  check('command card: elbencho shows one option per line with its value', lines.length === 11 && lines.includes('-t 64') && lines.includes('--direct') && lines[0] === 'elbencho'
+    && lines[lines.length - 1] === '/mnt/x/f{1..8}', lines.join(' | '));
+  const keys = w.V2.cmdKeys(elb).join(' | ');
+  check('command card: the main settings in plain words', /writes/.test(keys) && /64 threads per machine/.test(keys) && /block size 1m/.test(keys) && /file size 4g/.test(keys) && /direct I\/O/.test(keys), keys);
+  const fioK = w.V2.cmdKeys("fio --name=vtb --rw=randread --bs=4k --iodepth=16 --numjobs=$(nproc) --direct=1").join(' | ');
+  check('command card: fio settings in plain words', /randread/.test(fioK) && /block size 4k/.test(fioK) && /one job per CPU core/.test(fioK) && /queue depth 16/.test(fioK), fioK);
+  check('command card: quotes and $(…) stay in one word', w.V2.cmdWords("a 'b c' \"d e\" $(f g) x&&y").join('|') === "a|'b c'|\"d e\"|$(f g)|x|&&|y", w.V2.cmdWords("a 'b c' \"d e\" $(f g) x&&y").join('|'));
+  const box = doc.createElement('div'); w.V2.set(box, w.V2.cmdCard(elb)); doc.body.appendChild(box);
+  const body = $('.cmd-body', box);
+  check('command card: a card with Copy, the tool name and continuation marks', !!$('.cmd [data-cmd-copy]', box) && text($('.cmd-tool', box)) === 'elbencho' && (body.textContent.match(/\\\n/g) || []).length === 10,
+    body.textContent.slice(0, 120));
+  let copied = null; w.navigator.clipboard = { writeText: async (s) => { copied = s; } };
+  $('[data-cmd-copy]', box).click(); await sleep(100);
+  check('command card: Copy copies the command as one line, exactly', copied === elb, String(copied).slice(0, 80));
+  $('[data-cmd-one]', box).click(); await sleep(50);
+  check('command card: Show as one line', body.textContent === elb && $('[data-cmd-one]', box).getAttribute('aria-pressed') === 'true', body.textContent.slice(0, 80));
+  $('[data-cmd-one]', box).click(); await sleep(50);
+  check('command card: and back to one option per line', body.textContent.split('\n').length === 11, JSON.stringify(body.textContent.slice(0, 120)));
+  box.remove();
+  check('command card: colours are variables, set again for a light theme', /:root\{--cmd-bg:/.test(css) && /body\.light\{--cmd-bg:/.test(css) && /\.cmd\{[^}]*var\(--cmd-bg\)/.test(css));
+  await go('/site/test-area');
+  await waitFor(() => $$('#mountExTile .cmd').length, 4000);
+  check('command card: mount examples are on command cards with their settings in words', $$('#mountExTile .cmd').length >= 2 && /NFS version/.test(text($('#mountExTile .cmd-keys'))),
+    text($('#mountExTile')).slice(0, 160));
+  await go('/site/network');
+  check('command card: the mount preview is a command card', !on.has('nfs3') && !on.has('nfs4') || $$('#settings .cmd').length >= 1, $$('#settings .cmd').length + ' cards');
+  check('command card: no script errors', !errsSince(e0).length, errsSince(e0).join(' | ').slice(0, 300));
+
+  /* ---- 2.1.2: cards keep a gap between them on Live run */
+  await go('/site/run');
+  const rbd = $('#rbody');
+  check('spacing: Live run lays its cards out with a gap', !!rbd && rbd.classList.contains('stack') && cs(rbd).display === 'flex' && parseFloat(cs(rbd).gap || cs(rbd).rowGap || '0') >= 12,
+    rbd ? 'display=' + cs(rbd).display + ' gap=' + cs(rbd).gap : 'no #rbody');
+
+  /* ---- 2.1.2: Logs as a list on the left and a reader on the right */
+  e0 = errors.length;
+  await go('/site/logs');
+  await waitFor(() => $('#logread .lg-pre') && !/Loading/.test(text($('#logread .lg-pre'))), 6000);
+  const lb = $('#loglist'), opts = $$('#loglist [role=option]');
+  check('logs: the list is a listbox and the newest log is picked', lb.getAttribute('role') === 'listbox' && opts.length > 1 && opts[0].getAttribute('aria-selected') === 'true'
+    && lb.getAttribute('aria-activedescendant') === opts[0].id, opts.length + ' options');
+  check('logs: the reader shows the picked log', !!$('#logread .lg-head') && text($('#logread .lg-head')).includes(text($('.lg-l2', opts[0]))), text($('#logread')).slice(0, 120));
+  lb.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })); await sleep(200);
+  await waitFor(() => $('#logread .lg-pre') && !/Loading/.test(text($('#logread .lg-pre'))), 6000);
+  const opts2 = $$('#loglist [role=option]');
+  check('logs: the down arrow moves to the next log and opens it', opts2[1].getAttribute('aria-selected') === 'true' && opts2[0].getAttribute('aria-selected') === 'false'
+    && text($('#logread .lg-head')).includes(text($('.lg-l2', opts2[1]))));
+  lb.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true })); await sleep(200);
+  check('logs: the up arrow moves back', $$('#loglist [role=option]')[0].getAttribute('aria-selected') === 'true');
+  // a run log with a part per machine
+  const multi = (await api('/api/logs')).logs.find((l) => (l.clients || []).length > 1 && l.files.some((x) => x.name.endsWith('.txt')));
+  if (multi) {
+    $('#fq').value = multi.id; $('#fq').dispatchEvent(new w.Event('input', { bubbles: true })); await sleep(300);
+    await waitFor(() => $$('#logread .lg-sec').length > 1, 6000);
+    check('logs: each machine\'s output is a part of its own', $$('#logread .lg-sec').length >= 3 && $$('#logread .lg-sh').some((x) => /client-01/.test(text(x))) && $$('#logread .lg-jump button').length >= 3,
+      $$('#logread .lg-sh').map(text).join(' | '));
+    const q = $('#lgq'); q.value = 'exit='; q.dispatchEvent(new w.Event('input', { bubbles: true })); await sleep(500);
+    const hits = $$('#logread mark.lg-hit');
+    check('logs: Find marks every match and counts them', hits.length >= 2 && /\d+ match/.test(text($('#lgcount'))), hits.length + ' · ' + text($('#lgcount')));
+    $('#lgnext').click(); await sleep(100);
+    check('logs: Next moves to the next match', $$('#logread mark.lg-hit.cur').length === 1 && /^2 of /.test(text($('#lgcount'))), text($('#lgcount')));
+    $('#lgwrap').click(); await sleep(100);
+    check('logs: Wrap long lines can be turned off', $('#lgbody').classList.contains('nowrap') && $('#lgwrap').getAttribute('aria-pressed') === 'false');
+    $('#lgwrap').click(); await sleep(100);
+    copied = null; $('#lgcopy').click(); await sleep(100);
+    check('logs: Copy text copies the whole file', typeof copied === 'string' && copied.includes('CLIENT client-01'), String(copied).slice(0, 80));
+    $('#fq').value = ''; $('#fq').dispatchEvent(new w.Event('input', { bubbles: true })); await sleep(300);
+  } else check('logs: a run log with two machines to read', false, 'none in the mock site');
+  const badLog = (await api('/api/logs')).logs.find((l) => /fail/.test(l.status || '') && l.files.some((x) => x.name.endsWith('.txt')));
+  if (badLog) {
+    $('#fs').value = 'bad'; change($('#fs')); await sleep(300);
+    const o = $$('#loglist [role=option]').find((x) => x.dataset.row === badLog.id);
+    if (o) { o.click(); await sleep(200); }
+    await waitFor(() => $('#logread .lg-pre') && !/Loading/.test(text($('#logread .lg-pre'))), 6000);
+    check('logs: a failed log is marked in the list and shows the failed command', !!o && o.classList.contains('bad') && (!!$('#logread mark.lg-err') || !/exit=[1-9]/.test(text($('#logread')))),
+      o ? text($('#logread')).slice(0, 160) : 'not in the list');
+    $('#fs').value = ''; change($('#fs')); await sleep(300);
+  }
+  check('logs: on a narrow screen the list opens the reader and Back returns', (() => { const p = $('#logpanes'); $$('#loglist [role=option]')[0].click();
+    const opened = p.classList.contains('reading'); $('#logread [data-back]').click(); return opened && !p.classList.contains('reading'); })());
+  const nar = /@media \(max-width:860px\)\{\.logs2\{grid-template-columns:1fr\}[^}]*\}[^@]*\.logs2:not\(\.reading\) \.lg-read\{display:none\}/.test(css);
+  check('logs: the two panes stack on a narrow screen', nar);
+  check('logs: Archives stays on the screen', /Archives/.test(text($('main'))));
+  check('logs: no script errors', !errsSince(e0).length, errsSince(e0).join(' | ').slice(0, 300));
+  w.fetch = realFetch;
+
   console.log(fails ? fails + ' check(s) failed' : 'all flows ok');
   w.close(); process.exit(fails ? 1 : 0);
 })().catch((e) => { console.error(e); process.exit(2); });

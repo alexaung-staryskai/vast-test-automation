@@ -379,7 +379,7 @@
           ${probs.length ? h`<span class="pill warn">${V2.plural(probs.length, '{0} goal to fix', '{0} goals to fix')}</span>` : ''}
           <span style="margin-left:auto;display:flex;gap:10px"><a class="btn" href="#/site/plan/${encodeURIComponent(plan.id)}/suggest">${t('Suggested settings')}</a><button class="btn" data-act="save">${t('Save')}</button></span></div>
         ${lr ? h`<details class="tile adv-only"><summary class="h" style="cursor:pointer">${t('Commands of the last run')}</summary>
-          ${(lr.results || []).filter((r) => r.command).map((r) => h`<div style="margin-top:10px"><div class="small muted">${r.name}</div><pre>${r.command}</pre></div>`)}</details>` : ''}`);
+          ${(lr.results || []).filter((r) => r.command).map((r) => h`<div style="margin-top:10px">${V2.cmdCard(r.command, { title: r.name })}</div>`)}</details>` : ''}`);
       const more = $('#more', main); if (more) more.addEventListener('toggle', () => sessionStorage.setItem('vtb.v2.more', more.open ? '1' : '0'));
       hideForFio();
     };

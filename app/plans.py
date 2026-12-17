@@ -734,8 +734,9 @@ class PlanRunner:
         wb.tool = "elbencho"
         wb.make_plan(settings)
         wb.start()
+        # the workbench tunes one goal at a time: each goal waits until the workbench's stage names it (_collect)
         for r in self.run["results"]:
-            r["status"] = "running"
+            r["status"] = "pending"
         while wb.active:
             self._collect(wb)
             await asyncio.sleep(2)
@@ -757,8 +758,16 @@ class PlanRunner:
             raise RuntimeError(f"The test failed: {wb.error}")
 
     def _collect(self, wb: Any, final: bool = False) -> None:
+        stage = getattr(wb, "stage", None) or {}
+        cur = (stage.get("proto"), stage.get("area")) if stage.get("proto") and stage.get("area") else None
         for r in self.run["results"]:
             res = (wb.results.get(r["protocol"]) or {}).get(r["area"])
+            if not final and cur:
+                # only the goal the workbench is on runs; one it has left with a result is done
+                if (r["protocol"], r["area"]) == cur:
+                    r["status"] = "running"
+                elif r["status"] == "running":
+                    r["status"] = "done" if res else "pending"
             if not res:
                 if final:
                     r["status"] = "skipped"

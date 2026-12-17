@@ -463,6 +463,9 @@ class Workbench:
         self.checked_at = ""            # when the last environment check finished (its facts feed new plans' advice)
         self.path: dict = {"rows": [], "at": "", "running": False}   # the network path check (tracepath, iperf3)
         self._path_task: asyncio.Task | None = None
+        # live progress of the read-only checks, for the screens: {"env"|"path": {started, finished, done, total,
+        # step, machines: {name: waiting|running|ok|warn|fail}}}
+        self.progress: dict[str, dict] = {}
         saved = self._load("facts")     # the last environment check, kept across restarts
         if not self.facts and isinstance(saved.get("facts"), dict):
             self.facts, self.cluster = saved["facts"], saved.get("cluster") or {}
@@ -510,6 +513,41 @@ class Workbench:
         if len(self.events) > 3000:
             del self.events[:500]
 
+    # ---- progress of the read-only checks
+
+    def _prog_start(self, key: str, names: list[str], total: int, step: str = "") -> dict:
+        self.progress[key] = {"started": time.time(), "finished": None, "done": 0, "total": max(int(total), 1),
+                              "step": step, "machines": {n: "waiting" for n in names}}
+        return self.progress[key]
+
+    def _prog(self, key: str, step: str | None = None, done: int = 0, machine: str | None = None,
+              state: str | None = None) -> None:
+        pr = self.progress.get(key)
+        if not pr:
+            return
+        if step is not None:
+            pr["step"] = step
+        if done:
+            pr["done"] = min(pr["total"], pr["done"] + done)
+        if machine is not None and state and machine in pr["machines"]:
+            old = pr["machines"].get(machine)
+            # a machine's state only gets worse once it has a result (ok -> warn -> fail)
+            rank = {"ok": 1, "warn": 2, "fail": 3}
+            if old in rank and state in rank and rank[state] < rank[old]:
+                return
+            pr["machines"][machine] = state
+
+    def _prog_end(self, key: str) -> None:
+        pr = self.progress.get(key)
+        if not pr:
+            return
+        pr["finished"] = time.time()
+        pr["done"] = pr["total"]
+        pr["step"] = ""
+        for n, st in pr["machines"].items():
+            if st in ("waiting", "running"):
+                pr["machines"][n] = "skipped"
+
     @property
     def active(self) -> bool:
         return self.phase in ACTIVE
@@ -523,7 +561,7 @@ class Workbench:
                 "coordinator": (self.settings.get("clients") or [None])[0],
                 "realistic": self.cluster.get("realistic") or {}, "suggest": self.cluster.get("suggest") or {},
                 "advice": self.cluster.get("advice") or [], "checked_at": self.checked_at,
-                "path": self.path,
+                "path": self.path, "progress": self.progress, "now": time.time(),
                 "rounds": self.rounds, "results": self.results, "proposal": self.proposal, "skip": self._skip}
 
     def series_since(self, since: int) -> dict:
@@ -700,8 +738,12 @@ class Workbench:
         self.stage = {"name": "check"}
         self.log("Checking the environment", "step")
         sessions, missing = self._sessions_for(s["clients"])
+        # one step per machine, then one for the cluster
+        self._prog_start("env", list(s["clients"]), len(sessions) + 1,
+                         f"Reading the machines (0 of {len(sessions)} done)" if sessions else "Reading the cluster")
         for n in missing:
             self._row(n, "Console", "fail", "not connected - connect it on Get ready › Machines")
+            self._prog("env", machine=n, state="fail")
         hosts = [x.client["host"] for x in sessions]
         if len(set(hosts)) != len(hosts):
             self._row("Clients", "Duplicates", "fail", "two of the ticked clients are the same host")
@@ -720,7 +762,17 @@ class Workbench:
         # clients, in parallel
         script = facts_script(s["port"], [s["protocols"][p]["path"] for p in nfs], vip, s3_port)
 
+        probed = [0]
+
         async def probe(x) -> tuple[Any, dict, str]:
+            self._prog("env", machine=x.client["name"], state="running")
+            try:
+                return await _probe(x)
+            finally:
+                probed[0] += 1
+                self._prog("env", done=1, step=f"Reading the machines ({probed[0]} of {len(sessions)} done)")
+
+        async def _probe(x) -> tuple[Any, dict, str]:
             rc, out = await self._run(x, script, display="workbench check: cores, memory, NICs, elbencho, port, mount points, VIPs",
                                       timeout=60)
             f = parse_facts(out)
@@ -798,11 +850,20 @@ class Workbench:
                                                               "but the VAST NFS driver is not installed")
         if len(set(versions.values())) > 1:
             self._row("Clients", "elbencho versions", "warn", "differ: " + "; ".join(f"{k} {v}" for k, v in versions.items()))
+        for x in sessions:
+            n = x.client["name"]
+            mine = [r["status"] for r in self.checks if r["group"] == n]
+            self._prog("env", machine=n, state="fail" if "fail" in mine else "warn" if "warn" in mine else "ok")
 
-        await self._check_vms(vip)
+        self._prog("env", step="Reading the cluster")
+        try:
+            await self._check_vms(vip)
+        finally:
+            self._prog("env", done=1)
         self._estimate()
         self._suggest()
         self._advise()
+        self._prog_end("env")
         failed = [r for r in self.checks if r["status"] == "fail"]
         self.log(f"Check: {len(failed)} problem(s) to fix" if failed else "Check passed", "err" if failed else "ok")
         return not failed
@@ -1084,6 +1145,7 @@ class Workbench:
         if self.active or (self._path_task and not self._path_task.done()):
             raise RuntimeError("A check or a test is running - wait for it to finish")
         self.path = {"rows": [], "at": "", "running": True, "clients": list(names)}
+        self._prog_start("path", list(names), max(1, 2 * len(names) - 1), "Starting")
         self._path_task = asyncio.create_task(self._path_wrap(names))
 
     async def _path_wrap(self, names: list[str]) -> None:
@@ -1092,17 +1154,23 @@ class Workbench:
         except Exception as e:  # noqa: BLE001
             self.path["rows"].append({"group": "Network path", "item": "Check", "status": "fail",
                                       "detail": f"{type(e).__name__}: {e}"})
+        self._prog_end("path")
         self.path["running"] = False
         self.path["at"] = datetime.now().astimezone().isoformat(timespec="seconds")
         self._save_facts()
 
     def _prow(self, group: str, item: str, status: str, detail: str = "", **extra) -> None:
         self.path["rows"].append({"group": group, "item": item, "status": status, "detail": detail, **extra})
+        self._prog("path", machine=group, state=status if status in ("ok", "warn", "fail") else None)
         self.log(f"Network path · {group} · {item}: {detail}", {"ok": "ok", "warn": "warn", "fail": "err"}.get(status, "info"))
 
     async def path_check(self, names: list[str]) -> None:
         """Read-only: path MTU to the first VIP (tracepath) and TCP throughput from each machine to the first one (iperf3)."""
         sessions, missing = self._sessions_for(names)
+        if "path" not in self.progress or self.progress["path"].get("finished"):
+            self._prog_start("path", list(names), max(1, 2 * len(sessions) - 1))
+        # tracepath on each machine, then iperf3 from each other machine to the first one
+        self.progress["path"]["total"] = max(1, len(sessions) + max(0, len(sessions) - 1))
         for n in missing:
             self._prow(n, "Console", "fail", "not connected - connect it on Get ready › Machines")
         if not sessions:
@@ -1112,6 +1180,7 @@ class Workbench:
         tools: dict[str, dict] = {}
         for x in sessions:
             n = x.client["name"]
+            self._prog("path", step=f"Path MTU from {n}", machine=n, state="running")
             script = path_script(vip)
             rc, out = await self._run(x, script, display=f"network path check: tools, MTU, path MTU to {vip or 'the VIPs'}", timeout=45)
             f = parse_path(out)
@@ -1131,6 +1200,7 @@ class Workbench:
                                                      (f" (the card uses {mtu})" if mtu else "")), pmtu=pm, mtu=mtu)
             else:
                 self._prow(n, "Path MTU", "warn", f"tracepath found no path MTU to {vip}")
+            self._prog("path", done=1)
         # iperf3: the first machine listens, every other one sends for 5 seconds
         server = sessions[0]
         sname, shost = server.client["name"], server.client["host"]
@@ -1139,11 +1209,14 @@ class Workbench:
             return
         lacking = [n for n, f in tools.items() if not f.get("iperf3")]
         if lacking:
+            for n in lacking:
+                self._prog("path", machine=n, state="warn")
             self._prow("Machines", "iperf3", "warn", "not installed on " + ", ".join(lacking) +
                        " - Get ready › Machines › Missing packages can install it")
             return
         for x in sessions[1:]:
             n = x.client["name"]
+            self._prog("path", step=f"Speed from {n} to {sname} (iperf3, 5 seconds)", machine=n, state="running")
             await self._run(server, iperf_server_cmd(self.IPERF_PORT), display=f"iperf3 server on {sname} (one test, then it stops)",
                             timeout=20)
             await asyncio.sleep(0.5)
@@ -1152,6 +1225,7 @@ class Workbench:
             gbps = parse_iperf(out)
             nic = (self.facts.get(n) or {}).get("route") or {}
             line = (nic.get("speed") or 0) / 1000
+            self._prog("path", done=1)
             if gbps is None:
                 self._prow(n, "iperf3", "fail", f"no result from {n} to {sname}: " + ((out.strip().splitlines() or ["?"])[-1])[:160]
                            + f" - check that a firewall on {sname} lets TCP port {self.IPERF_PORT} in")
@@ -1186,6 +1260,7 @@ class Workbench:
         except Exception as e:  # noqa: BLE001
             self.error = f"The check failed: {type(e).__name__}: {e}"
             self.phase = "check_failed"
+        self._prog_end("env")
         self.stage = {}
 
     def start(self) -> None:

@@ -108,3 +108,49 @@ dialog::backdrop{background:rgba(0,0,0,.6)}
 @media (max-width:560px){.gloss{grid-template-columns:1fr}.gloss dd{margin-bottom:6px}}
 details.adv-only summary{cursor:pointer;color:var(--muted)}
 body.adv .noadv{display:none!important}
+/* 2.1.2: a plain wrapper of several cards keeps the same gap as the page (cards no longer touch) */
+.stack{display:flex;flex-direction:column;gap:18px}.stack:empty{display:none}
+/* 2.1.2: progress of a running check */
+.prog{margin-top:10px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:#0F1720}
+.prog-top{display:flex;gap:10px;align-items:baseline;flex-wrap:wrap;justify-content:space-between;margin-bottom:8px}
+.prog-bar{height:8px;position:relative}.prog-bar>i{transition:width .4s ease}
+.prog.live .prog-bar>i{background:linear-gradient(90deg,var(--cyan) 0%,#7DD3FC 50%,var(--cyan) 100%);background-size:200% 100%;animation:vtb-sheen 1.6s linear infinite;min-width:6%}
+@keyframes vtb-sheen{from{background-position:100% 0}to{background-position:-100% 0}}
+.prog-m{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.prog-chip{display:inline-flex;align-items:center;gap:6px;font-size:12px;padding:3px 9px;border-radius:999px;border:1px solid var(--line);background:var(--tile)}
+.prog-chip.running{border-color:#1E4A63}.prog-chip.fail{border-color:#5B2328}.prog-chip.warn{border-color:#4A3A12}
+.spin{width:11px;height:11px;border-radius:50%;border:2px solid #1E4A63;border-top-color:var(--cyan);display:inline-block;flex:none;animation:vtb-spin .8s linear infinite}
+@keyframes vtb-spin{to{transform:rotate(360deg)}}
+.btn[aria-busy=true]::before,.pri[aria-busy=true]::before{content:"";width:11px;height:11px;border-radius:50%;border:2px solid currentColor;border-top-color:transparent;display:inline-block;animation:vtb-spin .8s linear infinite}
+@media (prefers-reduced-motion:reduce){.prog.live .prog-bar>i,.spin,.btn[aria-busy=true]::before,.pri[aria-busy=true]::before{animation:none}.prog-bar>i{transition:none}.spin{border-top-color:var(--cyan)}}
+/* 2.1.2: commands on their own card. Colours are variables so a light theme only sets these. */
+:root{--cmd-bg:#08202E;--cmd-ink:#D7ECF7;--cmd-border:#1E4A63;--cmd-opt:#7DD3FC;--cmd-op:#FDBA74;--cmd-key-bg:#0E2A3B}
+body.light{--cmd-bg:#EEF6FB;--cmd-ink:#0B2533;--cmd-border:#9CC7DE;--cmd-opt:#0369A1;--cmd-op:#B45309;--cmd-key-bg:#DCEEF8}
+.cmd{border:1px solid var(--cmd-border);border-left:4px solid var(--cmd-opt);border-radius:10px;background:var(--cmd-bg);color:var(--cmd-ink);margin-top:8px;overflow:hidden}
+.cmd-bar{display:flex;gap:8px;align-items:center;padding:6px 8px 6px 12px;border-bottom:1px solid var(--cmd-border)}
+.cmd-tool{font-family:var(--mono);font-size:12px;font-weight:600;color:var(--cmd-opt)}
+.cmd-body{margin:0;padding:10px 12px;font-family:var(--mono);font-size:13px;line-height:1.6;white-space:pre-wrap;word-break:break-word;color:var(--cmd-ink);background:transparent;max-height:420px;overflow:auto}
+.cmd-body:focus-visible{outline:2px solid var(--cmd-opt);outline-offset:-2px}
+.cmd-opt{color:var(--cmd-opt)}.cmd-op{color:var(--cmd-op);font-weight:600}.cmd-cont{color:var(--muted)}
+.cmd-keys{display:flex;flex-wrap:wrap;gap:6px;padding:0 12px 10px}.cmd-keys span{font-size:12px;padding:2px 8px;border-radius:999px;background:var(--cmd-key-bg);color:var(--cmd-ink)}
+@media print{.cmd{--cmd-bg:#fff;--cmd-ink:#000;--cmd-border:#999;--cmd-opt:#035;--cmd-op:#630;--cmd-key-bg:#eee}.cmd-bar button{display:none}}
+/* 2.1.2: classic two-pane log view: the list on the left, the reader on the right; stacked on a narrow screen */
+.logs2{display:grid;grid-template-columns:minmax(260px,360px) minmax(0,1fr);gap:0;padding:0;overflow:hidden}
+.lg-list{border-right:1px solid var(--line);max-height:72vh;overflow:auto;outline:none}
+.lg-list:focus-visible{box-shadow:inset 0 0 0 2px var(--cyan)}
+.lg-item{padding:9px 12px;border-bottom:1px solid var(--line2);border-left:3px solid transparent;cursor:pointer}
+.lg-item:hover{background:var(--hover)}.lg-item[aria-selected=true]{background:var(--cur);border-left-color:var(--cyan)}
+.lg-item.bad{border-left-color:var(--red)}.lg-item.bad[aria-selected=true]{border-left-color:var(--red);box-shadow:inset 3px 0 0 var(--cyan)}
+.lg-l1{display:flex;gap:8px;align-items:center}.lg-l2{font-size:13px;margin-top:3px;overflow-wrap:anywhere}.lg-l3{margin-top:2px;overflow-wrap:anywhere}
+.lg-read{padding:14px 16px;min-width:0;display:flex;flex-direction:column;gap:10px;max-height:72vh;overflow:auto}
+.lg-head{display:flex;gap:10px;align-items:flex-start;flex-wrap:wrap}
+.lg-tools,.lg-find,.lg-jump{display:flex;gap:6px;align-items:center;flex-wrap:wrap}.lg-find .in{flex:1 1 200px;max-width:360px}
+.lg-back{display:none}
+.lg-sec{border:1px solid var(--line2);border-radius:10px;overflow:hidden}.lg-sec+.lg-sec{margin-top:10px}
+.lg-sh{margin:0;padding:8px 12px;font-size:14px;background:#111821;border-bottom:1px solid var(--line2);display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.lg-pre{margin:0;padding:10px 12px;font-family:var(--mono);font-size:12.5px;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere;background:#0B1016}
+#lgbody.nowrap .lg-pre{white-space:pre;overflow-wrap:normal;overflow-x:auto}
+mark.lg-hit{background:#5B4A12;color:#FDE68A;border-radius:2px}mark.lg-hit.cur{background:var(--amber);color:#1A1204}
+mark.lg-err{display:inline-block;width:100%;background:#3A1518;color:#FCA5A5;border-radius:3px}
+@media (max-width:860px){.logs2{grid-template-columns:1fr}.lg-list{border-right:0;max-height:none}.lg-read{max-height:none}
+  .logs2:not(.reading) .lg-read{display:none}.logs2.reading .lg-list{display:none}.lg-back{display:inline-flex}}

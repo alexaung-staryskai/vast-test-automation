@@ -556,7 +556,7 @@ tr.rs-steady td:first-child{box-shadow:inset 3px 0 0 var(--cyan)}
           <dt>${t('Run')}</dt><dd>${when(run.started)}<span class="mono small adv-only"> · ${run.run_id}</span></dd>
           ${r.run_id ? h`<dt>${t('Result file')}</dt><dd><a href="/api/results/${encodeURIComponent(r.run_id + '.json')}" download>${r.run_id}.json</a> · <a href="/api/results/${encodeURIComponent(r.run_id + '.txt')}" download>${r.run_id}.txt</a></dd>` : ''}
         </dl>
-        ${r.command ? h`<div class="adv-only"><div class="h" style="margin-top:14px">${t('Command')}</div><pre id="grCmd">${r.command}</pre><p><button class="btn sm" id="grCopy">${t('Copy command')}</button></p></div>
+        ${r.command ? h`<div class="adv-only"><div class="h" style="margin-top:14px">${t('Command')}</div>${V2.cmdCard(r.command, { id: 'grCmd' })}</div>
           <p class="small muted noadv">${t('Turn on Advanced mode to see the exact command.')}</p>` : ''}
       </section>`);
 

@@ -27,14 +27,20 @@ def ok(cond: bool, what: str) -> None:
         fails.append(what)
 
 
+most_running = 0     # the most goals shown as running at one time (2.1.2: only the one being measured)
+
+
 def wait_run(limit: float) -> dict:
+    global most_running
     end = time.time() + limit
     run = {}
+    most_running = 0
     while time.time() < end:
         run = c.get("/api/v2/plan-run").json()["run"] or {}
+        most_running = max(most_running, sum(1 for g in run.get("results") or [] if g.get("status") == "running"))
         if run.get("status") != "running":
             return run
-        time.sleep(3)
+        time.sleep(1)
     return run
 
 
@@ -48,6 +54,23 @@ time.sleep(3)
 ok(all(s["status"] == "connected" for s in c.get("/api/sessions").json()), "both mock consoles connected")
 r = c.post("/api/provision/run-all")
 ok(r.status_code == 200, f"onboarding against the mock VMS ({r.status_code})")
+
+# the site checks report their progress (2.1.2)
+sc = c.post("/api/v2/site-check", json={"checks": ["env", "path"]})
+ok(sc.status_code == 200, f"site checks started ({sc.status_code})")
+end = time.time() + 120
+wbv: dict = {}
+while time.time() < end:
+    wbv = c.get("/api/workbench", params={"since": 999999999}).json()
+    if wbv.get("phase") != "checking" and not (wbv.get("path") or {}).get("running"):
+        break
+    time.sleep(1)
+prog = wbv.get("progress") or {}
+for k in ("env", "path"):
+    pr = prog.get(k) or {}
+    ok(bool(pr.get("finished")) and pr.get("done") == pr.get("total") and set(pr.get("machines") or {}) >= {"client-01", "client-02"}
+       and all(v in ("ok", "warn", "fail", "skipped") for v in (pr.get("machines") or {}).values()),
+       f"{k} check progress: {pr.get('done')} of {pr.get('total')} steps, machines {pr.get('machines')}")
 
 # validation
 bad = c.post("/api/v2/plans", json={"plan": {"name": "", "tool": "fio", "goals": [{"protocol": "s3", "area": "read_tp"}]}})
@@ -78,6 +101,8 @@ for tool, plan, limit in plans:
     ok(st.status_code == 200, f"{tool} plan started ({st.status_code} {st.text[:120]})")
     run = wait_run(limit)
     ok(run.get("status") == "done", f"{tool} plan finished: {run.get('status')} {run.get('error', '')}")
+    if tool == "elbencho":
+        ok(most_running <= 1, f"{tool}: at most one goal shown as running at a time (saw {most_running})")
     for g in run.get("results") or []:
         ok(g.get("value") is not None, f"{tool} goal '{g['name']}': {g.get('value')} {g['unit']} "
                                        f"(target {g['target']}, reached {g.get('reached')})")

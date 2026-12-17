@@ -4,6 +4,24 @@ The app's version is in [`VERSION`](VERSION) and shows next to the title in the 
 Bump it with every change you push: **major** for changes that break existing sites or configs,
 **minor** for new features, **patch** for fixes and docs.
 
+## 2.1.2
+Four change requests and one display fix reported on 2.1.1.
+- **Progress while checks run:** the site check (network and data paths) and the preflight check now show a
+  progress bar, "Step x of y" with what is happening, time elapsed, and each machine's state (waiting, running,
+  done, failed). Run buttons say "Running…" and can't be pressed twice. The animation stops when the system asks
+  for reduced motion, and screen readers hear each step. API: `/api/workbench` adds `progress` and `now`.
+- **Logs:** the log screen is now two panes, the list on the left and the reader on the right. The newest log
+  opens first; failed logs are marked in the list and open at their error. The reader splits output by machine,
+  and has Copy, Wrap, Find with next/previous, and Download. Arrow keys move through the list. On a narrow screen
+  the panes stack and the reader has a Back button.
+- **Command cards:** elbencho, fio, vperfcheck, iperf3 and mount commands show on a card with its own colour,
+  one option group per line, a "Show as one line" toggle, Copy (always copies the one-line command), and the main
+  settings in plain words (for example "16 threads per machine", "8 connections per mount").
+- **Spacing:** cards on Live run no longer touch each other.
+- **Fix:** while a plan runs, only the goal being measured shows "running"; the others show waiting or done.
+- Tests: 4 unit tests, 2 mock-run checks and about 40 click-through checks. The manual and translations are not
+  changed; new labels are English until those are updated (held with 2.1.0's).
+
 ## 2.1.1
 Two fixes reported on 2.1.0.
 - **Address pool card:** Show the address map now opens the map for any network you type. For a network outside

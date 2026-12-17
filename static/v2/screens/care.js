@@ -3,7 +3,7 @@
    Clean up and by the Recycle bin's "Check cluster for leftovers" (sites.js). */
 (function () {
   'use strict';
-  const t = V2.t, h = V2.html;
+  const t = V2.t, h = V2.html, raw = V2.raw;
 
   /* ---------- shared helpers (this file only) ---------- */
   const plural = V2.plural;
@@ -64,14 +64,13 @@
     const site = V2.site;
     let data = { logs: [], archives: [], dir: '' }, dlog = { entries: [] };
     const f = { kind: '', status: '', period: 'all', q: '' };
-    const openRows = new Set();
     async function load() {
       [data, dlog] = await Promise.all([V2.get('/api/logs'), V2.get('/api/sites/delete-log', { quiet: true }).catch(() => ({ entries: [] }))]);
     }
     await load();
 
     V2.set(main, h`${V2.header({ crumb: V2.crumb(t('Look after')), title: t('Logs'),
-      lead: t('Everything the app did on this site. Open a line to read the exact commands and output.'),
+      lead: t('Everything the app did on this site. Pick a log on the left to read its commands and output on the right.'),
       actions: h`<button class="btn" id="savezip">${t('Save a copy (zip)')}</button><button class="btn" id="arch">${t('Archive logs…')}</button><button class="danger" id="purge">${t('Delete logs…')}</button>` })}
       <section class="tile" aria-label="${t('Filters')}"><div class="tabs">
         <label class="fld">${t('Kind')}<select class="in" id="fk"><option value="">${t('All kinds')}</option>${KINDS.map(([k, l]) => h`<option value="${k}">${t(l)}</option>`)}</select></label>
@@ -80,7 +79,9 @@
         <label class="fld" style="flex:1 1 220px">${t('Search')}<input class="in" id="fq" type="search" placeholder="${t('Machine, test or file name')}"></label>
         <button class="btn sm" id="refresh" style="align-self:flex-end">${t('Refresh')}</button></div>
         <p class="small muted" id="loginfo" style="margin-bottom:0"></p></section>
-      <section class="tile" aria-label="${t('Log lines')}" id="loglist" aria-live="polite"></section>
+      <section class="tile logs2" id="logpanes" aria-label="${t('Logs')}">
+        <div class="lg-list" id="loglist" role="listbox" tabindex="0" aria-label="${t('Log list: use the up and down arrow keys to move')}"></div>
+        <div class="lg-read" id="logread"></div></section>
       <section class="tile" aria-labelledby="arH"><h2 class="h" id="arH">${t('Archives')}</h2><div id="archives"></div>
         <p class="small muted" style="margin-bottom:0">${t('Archive logs zips the logs into the archive folder and takes them out of this list. Delete logs keeps test results unless you tick them.')}</p></section>`);
 
@@ -96,58 +97,162 @@
         && (f.period === 'all' || (f.period === '1' ? r.time.toDateString() === new Date().toDateString() : now - r.time < 7 * 864e5))
         && (!q || [r.text, r.who, r.id].join(' ').toLowerCase().includes(q)));
     };
+    const kindLabel = (k) => t((KINDS.find((x) => x[0] === k) || ['', k])[1]);
+    const failed = (r) => statusTone(r.status) === 'bad';
+    const optId = (id) => 'lg-' + String(id).replace(/[^\w-]/g, '_');
+    let list = [], sel = null;
+    const rd = { id: null, file: null, text: '', secs: [], q: '', hit: -1, wrap: true, token: 0 };
     function draw() {
-      const list = rows();
+      list = rows();
       const total = data.logs.reduce((a, l) => a + l.size, 0);
       V2.set(V2.$('#loginfo', main), h`${plural(data.logs.length, '{0} log', '{0} logs')} · ${size(total)} · ${t('kept in')} <span class="mono">${data.dir}</span>${list.length !== data.logs.length ? ' · ' + t('showing {0}', list.length) : ''}`);
-      const kindLabel = (k) => t((KINDS.find((x) => x[0] === k) || ['', k])[1]);
-      V2.set(V2.$('#loglist', main), list.length ? h`${list.slice(0, 300).map((r) => h`<div class="row" data-row="${r.id}">
-          <span class="small mono" style="width:150px">${isNaN(r.time) ? '–' : r.time.toLocaleString(V2.locale())}</span>
-          <span class="small muted" style="width:110px">${kindLabel(r.kind)}</span>
-          <span style="flex:1 1 260px">${r.src === 'log' && /failed/.test(r.status) ? h`<span class="dot bad"></span> ` : ''}${r.text}${r.who ? h`<span class="small muted"> · ${r.who}</span>` : ''}</span>
-          ${r.status ? h`<span class="pill ${statusTone(r.status)}">${t(r.status)}</span>` : ''}
-          ${r.src === 'log' ? h`<button class="btn sm" data-open="${r.id}" aria-expanded="${openRows.has(r.id)}">${openRows.has(r.id) ? t('Hide details') : t('Show details')}</button>` : ''}
-          ${openRows.has(r.id) ? h`<div style="flex:1 1 100%" data-view="${r.id}"></div>` : ''}</div>`)}
-          ${list.length > 300 ? h`<p class="small muted">${t('Showing the newest 300. Use the filters to find older lines.')}</p>` : ''}`
+      if (!list.some((r) => r.id === sel)) sel = list.length ? list[0].id : null;     // the newest is picked first
+      const lb = V2.$('#loglist', main);
+      V2.set(lb, list.length ? h`${list.slice(0, 300).map((r) => h`<div class="lg-item${failed(r) ? ' bad' : ''}" role="option" id="${optId(r.id)}" data-row="${r.id}" aria-selected="${r.id === sel}">
+          <div class="lg-l1"><span class="small mono">${isNaN(r.time) ? '–' : r.time.toLocaleString(V2.locale(), { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</span>
+            <span class="small muted">${kindLabel(r.kind)}</span><span style="flex:1"></span>${r.status ? h`<span class="pill ${statusTone(r.status)}">${t(r.status)}</span>` : ''}</div>
+          <div class="lg-l2">${failed(r) ? h`<span class="dot bad" aria-label="${t('failed')}"></span> ` : ''}${r.text}</div>
+          ${r.who ? h`<div class="small muted lg-l3">${r.who}</div>` : ''}</div>`)}
+          ${list.length > 300 ? h`<p class="small muted" style="padding:8px">${t('Showing the newest 300. Use the filters to find older lines.')}</p>` : ''}`
         : h`<div class="empty">${data.logs.length ? t('No log lines match these filters.') : t('No logs yet. Runs, setup steps and console commands write their logs here.')}</div>`);
-      list.filter((r) => openRows.has(r.id)).forEach((r) => showFile(r.l, null));
+      if (sel) lb.setAttribute('aria-activedescendant', optId(sel)); else lb.removeAttribute('aria-activedescendant');
+      if (sel !== rd.id) openRead(sel, null); else if (!sel) V2.set(V2.$('#logread', main), '');
       V2.set(V2.$('#archives', main), data.archives.length ? h`<table><thead><tr><th>${t('File')}</th><th>${t('Made')}</th><th>${t('Size')}</th><th></th></tr></thead><tbody>
         ${data.archives.map((a) => h`<tr><td class="mono">${a.name}</td><td>${V2.fmt.when(a.mtime)}</td><td>${size(a.size)}</td>
           <td><a class="btn sm" href="/api/logs/archives/${encodeURIComponent(a.name)}" download>${t('Download')}</a></td></tr>`)}</tbody></table>`
         : h`<p class="muted">${t('No archives yet.')}</p>`);
     }
-    async function showFile(l, name) {
-      const box = main.querySelector('[data-view="' + CSS.escape(l.id) + '"]'); if (!box) return;
+    function pick(id, o) {
+      if (!id) return;
+      sel = id;
+      V2.$$('#loglist [role=option]', main).forEach((e) => e.setAttribute('aria-selected', String(e.dataset.row === id)));
+      const lb = V2.$('#loglist', main); lb.setAttribute('aria-activedescendant', optId(id));
+      const el = V2.$('#' + optId(id), main); if (el && el.scrollIntoView) el.scrollIntoView({ block: 'nearest' });
+      if (o && o.read) V2.$('#logpanes', main).classList.add('reading');
+      openRead(id, null);
+    }
+    /* a .txt log split into its parts: the summary, then one part per machine ("CLIENT name (host)  status=…") */
+    function splitTxt(text) {
+      const lines = text.split('\n'); const secs = [{ name: t('Summary'), status: '', lines: [] }];
+      for (let i = 0; i < lines.length; i++) {
+        const m = /^CLIENT (\S+) \(([^)]*)\)\s+status=(\S+)/.exec(lines[i]);
+        if (m) {
+          const prev = secs[secs.length - 1]; if (prev.lines.length && /^=+$/.test(prev.lines[prev.lines.length - 1])) prev.lines.pop();
+          secs.push({ name: m[1], host: m[2], status: m[3], lines: [] });
+          if (/^=+$/.test(lines[i + 1] || '')) i++;
+          continue;
+        }
+        secs[secs.length - 1].lines.push(lines[i]);
+      }
+      secs.forEach((s) => { while (s.lines.length && !s.lines[s.lines.length - 1].trim()) s.lines.pop(); });
+      return secs.filter((s, i) => i > 0 || s.lines.some((x) => x.trim()));
+    }
+    /* the first command that did not end well: the "[n] $ …" line above an "exit=" that is not 0 */
+    function errLines(lines) {
+      const out = new Set();
+      lines.forEach((l, i) => { const m = /^\s*exit=(-?\d+)/.exec(l); if (m && +m[1] !== 0) { out.add(i); for (let k = i - 1; k >= 0 && k >= i - 3; k--) if (/^\[\d+\] \$ /.test(lines[k])) { out.add(k); break; } } });
+      return out;
+    }
+    function lineHtml(line, q) {
+      if (!q) return V2.esc(line);
+      const lo = line.toLowerCase(), ql = q.toLowerCase(); let out = '', i = 0, j;
+      while ((j = lo.indexOf(ql, i)) >= 0) { out += V2.esc(line.slice(i, j)) + '<mark class="lg-hit">' + V2.esc(line.slice(j, j + q.length)) + '</mark>'; i = j + q.length; }
+      return out + V2.esc(line.slice(i));
+    }
+    function body() {
+      const q = rd.q.trim();
+      if (!rd.secs.length) return '';
+      return h`${rd.secs.length > 1 ? h`<div class="lg-jump small"><span class="muted">${t('Go to')}</span>${rd.secs.map((s, i) => h`<button type="button" class="btn sm" data-jump="${i}">${s.status ? h`<span class="dot ${statusTone(s.status) === 'bad' || s.status === 'fail' ? 'bad' : s.status === 'ok' ? 'ok' : ''}"></span>` : ''}${s.name}</button>`)}</div>` : ''}
+        ${rd.secs.map((s, i) => { const bad = errLines(s.lines);
+          const pre = s.lines.map((l, k) => bad.has(k) ? '<mark class="lg-err"' + (k === Math.min(...bad) ? ' data-err="1"' : '') + '>' + lineHtml(l, q) + '</mark>' : lineHtml(l, q)).join('\n');
+          return h`<section class="lg-sec" id="lgsec${i}">${rd.secs.length > 1 ? h`<h3 class="lg-sh"><b>${s.name}</b>${s.host ? h` <span class="muted small mono">${s.host}</span>` : ''}${s.status ? h` <span class="pill ${s.status === 'ok' ? 'ok' : s.status === 'fail' || s.status === 'failed' ? 'bad' : 'warn'}">${t(s.status)}</span>` : ''}${bad.size ? h` <span class="pill bad">${t('a command failed')}</span>` : ''}</h3>` : ''}
+            <pre class="lg-pre">${raw(pre)}</pre></section>`; })}`;
+    }
+    function drawBody(scrollErr) {
+      const b = V2.$('#lgbody', main); if (!b) return;
+      V2.set(b, body());
+      const hits = V2.$$('mark.lg-hit', b);
+      const cnt = V2.$('#lgcount', main);
+      if (cnt) cnt.textContent = rd.q.trim() ? V2.plural(hits.length, '{0} match', '{0} matches') : '';
+      if (rd.hit >= hits.length) rd.hit = hits.length ? 0 : -1;
+      if (rd.hit >= 0 && hits[rd.hit]) { hits[rd.hit].classList.add('cur'); hits[rd.hit].scrollIntoView && hits[rd.hit].scrollIntoView({ block: 'center' }); }
+      else if (scrollErr) { const e = V2.$('[data-err]', b); if (e && e.scrollIntoView) e.scrollIntoView({ block: 'center' }); }
+    }
+    async function openRead(id, name) {
+      const box = V2.$('#logread', main); if (!box) return;
+      const r = list.find((x) => x.id === id);
+      rd.id = id; rd.hit = -1; const token = ++rd.token;
+      if (!r) { V2.set(box, h`<div class="empty">${t('Pick a log on the left.')}</div>`); return; }
+      const back = h`<button type="button" class="btn sm lg-back" data-back>${t('Back to the list')}</button>`;
+      const head = h`<div class="lg-head">${back}<div style="flex:1;min-width:200px"><b>${r.text}</b><div class="small muted">${isNaN(r.time) ? '' : r.time.toLocaleString(V2.locale())} · ${kindLabel(r.kind)}${r.who ? ' · ' + r.who : ''}</div></div>${r.status ? h`<span class="pill ${statusTone(r.status)}">${t(r.status)}</span>` : ''}</div>`;
+      if (r.src !== 'log') {
+        rd.text = r.text; rd.secs = [{ name: '', status: '', lines: [r.text, r.who ? t('Cluster: {0}', r.who) : ''].filter(Boolean) }];
+        V2.set(box, h`${head}<div id="lgbody"></div>`); drawBody(); return;
+      }
+      const l = r.l;
       const pref = ['txt', 'md', 'json', 'csv', 'pptx', 'docx'];
       const files = l.files.slice().sort((a, b) => pref.indexOf(a.name.split('.').pop()) - pref.indexOf(b.name.split('.').pop()));
       const file = files.find((x) => x.name === name) || files[0];
+      rd.file = file ? file.name : null;
+      if (!file) { V2.set(box, h`${head}<p class="muted">${t('This log has no file to show.')}</p>`); return; }
       const ext = file.name.split('.').pop();
-      V2.set(box, h`<div class="tabs" style="margin:6px 0">${files.map((x) => h`<button class="btn sm" data-file="${x.name}" data-log="${l.id}" aria-pressed="${x.name === file.name}">${x.name.split('.').pop()}</button>`)}
-        <a class="btn sm" href="/api/results/${encodeURIComponent(file.name)}" download>${t('Download')}</a>
-        <button class="btn sm" data-copy="${l.id}">${t('Copy text')}</button><span class="small muted">${size(file.size)}</span></div>
-        ${ext === 'pptx' || ext === 'docx' ? h`<p class="muted">${t('This is a report file: download it to open it.')}</p>` : h`<pre>${t('Loading…')}</pre>`}`);
-      if (ext === 'pptx' || ext === 'docx') return;
+      V2.set(box, h`${head}
+        <div class="lg-tools">${files.length > 1 ? h`<span class="tabs" role="group" aria-label="${t('File')}">${files.map((x) => h`<button type="button" class="btn sm" data-file="${x.name}" aria-pressed="${x.name === file.name}">${x.name.split('.').pop()}</button>`)}</span>` : ''}
+          <a class="btn sm" href="/api/results/${encodeURIComponent(file.name)}" download>${t('Download')}</a>
+          <button type="button" class="btn sm" id="lgcopy">${t('Copy text')}</button>
+          <button type="button" class="btn sm" id="lgwrap" aria-pressed="${rd.wrap}">${t('Wrap long lines')}</button>
+          <span class="small muted">${size(file.size)}</span></div>
+        ${ext === 'pptx' || ext === 'docx' ? '' : h`<div class="lg-find"><input class="in" id="lgq" type="search" aria-label="${t('Find in this log')}" placeholder="${t('Find in this log')}" value="${rd.q}">
+          <button type="button" class="btn sm" id="lgprev" aria-label="${t('Previous match')}">↑</button><button type="button" class="btn sm" id="lgnext" aria-label="${t('Next match')}">↓</button><span class="small muted" id="lgcount" aria-live="polite"></span></div>`}
+        <div id="lgbody" class="${rd.wrap ? '' : 'nowrap'}">${ext === 'pptx' || ext === 'docx' ? h`<p class="muted">${t('This is a report file: download it to open it.')}</p>` : h`<pre class="lg-pre">${t('Loading…')}</pre>`}</div>`);
+      if (ext === 'pptx' || ext === 'docx') { rd.secs = []; return; }
       let text;
       try { text = await (await fetch('/api/results/' + encodeURIComponent(file.name))).text(); } catch (e) { text = t('Could not read the file: {0}', e.message); }
+      if (token !== rd.token) return;                          // another log was picked meanwhile
       if (ext === 'json') { try { text = JSON.stringify(JSON.parse(text), null, 2); } catch (e) { /* show as it is */ } }
       if (text.length > 400000) text = text.slice(0, 400000) + '\n… ' + t('cut here: download the file to read the rest');
-      const pre = box.querySelector('pre'); if (pre) pre.textContent = text;
+      rd.text = text;
+      rd.secs = ext === 'txt' ? splitTxt(text) : [{ name: '', status: '', lines: text.split('\n') }];
+      drawBody(failed(r));
     }
     draw();
     V2.$('#fk', main).onchange = (e) => { f.kind = e.target.value; draw(); };
     V2.$('#fs', main).onchange = (e) => { f.status = e.target.value; draw(); };
     V2.$('#fp', main).onchange = (e) => { f.period = e.target.value; draw(); };
     V2.$('#fq', main).oninput = (e) => { f.q = e.target.value; draw(); };
-    V2.$('#refresh', main).onclick = (e) => busy(e.target, t('Refreshing…'), async () => { await load(); draw(); });
-    V2.$('#loglist', main).onclick = async (e) => {
+    V2.$('#refresh', main).onclick = (e) => busy(e.target, t('Refreshing…'), async () => { await load(); rd.id = null; draw(); });
+    const lb = V2.$('#loglist', main);
+    lb.onclick = (e) => { const o = e.target.closest('[role=option]'); if (o) { pick(o.dataset.row, { read: true }); } };
+    lb.onkeydown = (e) => {
+      const ids = list.slice(0, 300).map((r) => r.id); if (!ids.length) return;
+      let i = ids.indexOf(sel);
+      if (e.key === 'ArrowDown') i = Math.min(ids.length - 1, i + 1);
+      else if (e.key === 'ArrowUp') i = Math.max(0, i - 1);
+      else if (e.key === 'Home') i = 0;
+      else if (e.key === 'End') i = ids.length - 1;
+      else if (e.key === 'Enter') { V2.$('#logpanes', main).classList.add('reading'); const q = V2.$('#lgq', main); if (q) q.focus(); e.preventDefault(); return; }
+      else return;
+      e.preventDefault(); pick(ids[i]);
+    };
+    const reader = V2.$('#logread', main);
+    reader.onclick = async (e) => {
       const b = e.target.closest('button'); if (!b) return;
-      if (b.dataset.open) { const id = b.dataset.open; if (openRows.has(id)) openRows.delete(id); else openRows.add(id); draw(); return; }
-      if (b.dataset.file) { const l = data.logs.find((x) => x.id === b.dataset.log); if (l) showFile(l, b.dataset.file); return; }
-      if (b.dataset.copy) {
-        const pre = main.querySelector('[data-view="' + CSS.escape(b.dataset.copy) + '"] pre');
-        try { await navigator.clipboard.writeText(pre ? pre.textContent : ''); V2.toast(t('Copied.'), 'ok'); } catch (err) { V2.toast(t('Could not copy: select the text and copy it yourself.'), 'bad'); }
+      if (b.dataset.back != null) { V2.$('#logpanes', main).classList.remove('reading'); lb.focus(); return; }
+      if (b.dataset.file) { openRead(rd.id, b.dataset.file); return; }
+      if (b.dataset.jump != null) { const s = V2.$('#lgsec' + b.dataset.jump, main); if (s && s.scrollIntoView) s.scrollIntoView({ block: 'start' }); return; }
+      if (b.id === 'lgcopy') { V2.copyText(rd.text, b); return; }
+      if (b.id === 'lgwrap') { rd.wrap = !rd.wrap; b.setAttribute('aria-pressed', String(rd.wrap)); V2.$('#lgbody', main).classList.toggle('nowrap', !rd.wrap); return; }
+      if (b.id === 'lgnext' || b.id === 'lgprev') {
+        const hits = V2.$$('#lgbody mark.lg-hit', main); if (!hits.length) return;
+        if (hits[rd.hit]) hits[rd.hit].classList.remove('cur');
+        rd.hit = b.id === 'lgnext' ? (rd.hit + 1) % hits.length : (rd.hit - 1 + hits.length) % hits.length;
+        hits[rd.hit].classList.add('cur'); if (hits[rd.hit].scrollIntoView) hits[rd.hit].scrollIntoView({ block: 'center' });
+        const cnt = V2.$('#lgcount', main); if (cnt) cnt.textContent = t('{0} of {1}', rd.hit + 1, hits.length);
       }
     };
+    let qTimer = null;
+    reader.addEventListener('input', (e) => { if (e.target.id !== 'lgq') return; rd.q = e.target.value; clearTimeout(qTimer); qTimer = setTimeout(() => { rd.hit = rd.q.trim() ? 0 : -1; drawBody(); }, 200); });
+    reader.addEventListener('keydown', (e) => { if (e.target.id === 'lgq' && e.key === 'Enter') { e.preventDefault(); const n = V2.$('#lgnext', main); if (n) n.click(); } });
     V2.$('#savezip', main).onclick = () => { download('/api/sites/export?include_results=true'); V2.toast(t('Saving the site with its logs and results as a .zip.'), 'ok'); };
 
     async function scopeDialog(kind) {

@@ -127,7 +127,7 @@
   /* ---------- /site/run ---------- */
   V2.route('/site/run', { nav: 'plans', site: true, title: 'Live run', render: async (main) => {
     const st = { seq: 0, sseq: 0, events: [], points: [], run: null, wb: null, sessions: [], lastFull: 0, logLast: 0 };
-    V2.set(main, h`<div id="rhead"></div><div id="rleft"></div><div id="rbody"></div>
+    V2.set(main, h`<div id="rhead"></div><div id="rleft" class="stack"></div><div id="rbody" class="stack"></div>
       <details class="tile" id="rwhy-box" open><summary class="h" style="cursor:pointer">${t('Why the tuner did what it did')}</summary>
         <p class="small muted" style="margin:6px 0 10px">${t('Each tuning step comes with its reason, so you can explain the result to the customer.')}</p><div id="rwhy" style="display:flex;flex-direction:column;gap:6px"></div></details>
       <details class="tile" id="rrounds-box"><summary class="h" style="cursor:pointer">${t('Rounds')} <span id="rnrounds" class="muted"></span></summary><div id="rrounds" style="overflow:auto"></div></details>
@@ -189,7 +189,8 @@
         <section class="tile" aria-label="${t('Progress')}"><div class="steps">${segs.map((s) => h`<span class="seg ${segCls(s.st)}" style="${s.st === 'warn' ? 'background:var(--amber)' : ''}" title="${s.name}"></span>`)}</div>
           <div style="margin-top:10px">${segs.map((s, i) => h`<div class="row" style="padding:7px 0"><span class="muted small" style="width:20px">${i + 1}</span>
             <span style="flex:1">${s.name}${s.goal ? h` <span class="small muted">${t('goal {0}', V2.value(s.goal.area, s.goal.target))} · ${V2.fmt.mins(s.goal.minutes)}</span>` : ''}
-              ${s.detail ? h`<div class="small muted">${s.detail}</div>` : ''}${s.goal && s.goal.error ? h`<div class="small" style="color:var(--red)">${V2.errorHtml(s.goal.error)}</div>` : ''}</span>
+              ${s.detail ? h`<div class="small muted">${s.detail}</div>` : ''}
+              ${s.key === 'env_check' && s.st === 'running' && wb.progress && wb.progress.env && !wb.progress.env.finished ? V2.progressHtml(wb.progress.env, wb.now, { label: t('Environment check') }) : ''}${s.goal && s.goal.error ? h`<div class="small" style="color:var(--red)">${V2.errorHtml(s.goal.error)}</div>` : ''}</span>
             ${s.goal && s.goal.value != null ? h`<span class="mono small">${V2.value(s.goal.area, s.goal.value)}</span>` : ''}
             ${s.goal ? goalPill(s.goal) : pill(s.st)}
             ${s.key === 'env_check' ? h`<a class="small" href="#/site/preflight">${t('Details')}</a>` : ''}
@@ -229,7 +230,7 @@
         ${rounds.map((r) => { const pct = r.value != null && r.target ? Math.round(r.value / r.target * 100) : null; const c = r.cfg || {}; return h`<tr><td class="muted">${r.n}</td><td>${V2.protoLabel(r.proto)}</td><td>${r.area === 'dataset' ? t('dataset (write)') : t(V2.areaLabel(r.area))}</td>
           <td>${c.threads}</td><td>${c.iodepth}</td><td>${c.block}${c.direct === false ? ' ' + t('buffered') : ''}</td><td><b>${r.status === 'running' ? t('running…') : r.value != null ? fmtMetric(metricOf(r.area), r.value) : t(r.status)}</b></td>
           <td>${pct != null ? h`<span style="color:${pct >= 100 ? 'var(--green)' : 'var(--amber)'}">${pct} %</span>` : ''}</td><td class="small">${r.limit || ''}</td></tr>
-          ${r.command ? h`<tr class="adv-only"><td></td><td colspan="8" style="border-top:0;padding-top:0"><code class="small">${r.command}</code></td></tr>` : ''}`; })}</tbody></table>` : h`<div class="small muted">${t('No rounds yet.')}</div>`);
+          ${r.command ? h`<tr class="adv-only"><td></td><td colspan="8" style="border-top:0;padding-top:0">${V2.cmdCard(r.command, { keys: false })}</td></tr>` : ''}`; })}</tbody></table>` : h`<div class="small muted">${t('No rounds yet.')}</div>`);
     };
     const appendLog = () => {
       const box = $('#rlog', main); if (!box) return;
@@ -300,7 +301,7 @@
         title: t('Environment check'),
         lead: t('The first step of every plan. It looks at the machines, the network, the mounts, the space and the cluster so the numbers are fair and the run can be repeated. It only reads: nothing is changed.'),
         actions: h`${checking ? h`<button class="danger" data-act="stop">${t('Stop the check')}</button>` : ''}
-          <button class="pri" data-act="check" ${checking || busyNow ? V2.raw('disabled') : ''}>${checking ? t('Checking…') : checks.length ? t('Check again') : t('Run environment check')}</button>` })}
+          <button class="pri" data-act="check" ${checking ? V2.raw('disabled aria-busy="true"') : busyNow ? V2.raw('disabled') : ''}>${checking ? t('Checking…') : checks.length ? t('Check again') : t('Run environment check')}</button>` })}
         ${leftoverHtml(wb)}
         ${h`
         <div class="tile" style="display:flex;flex-wrap:wrap;gap:14px;align-items:flex-end">
@@ -309,7 +310,8 @@
           ${busyNow ? h`<span class="small" style="color:var(--amber)">${t('A test is running; the check can run when it ends.')} <a href="#/site/run">${t('Watch the run')}</a></span>` : ''}
           ${checkedFor && checks.length ? h`<span class="small muted" style="margin-left:auto">${t('Last check was for: {0}', checkedFor)}</span>` : ''}</div>`}
         ${wb.error ? h`<div class="why" style="border-left-color:var(--red)" role="alert">${V2.errorHtml(wb.error)}</div>` : ''}
-        ${checking ? h`<div class="tile" role="status"><span class="dot run"></span> ${V2.plural(checks.length, 'Checking the machines, the network and the cluster… {0} check so far.', 'Checking the machines, the network and the cluster… {0} checks so far.')}</div>` : ''}
+        ${checking ? h`<div class="tile"><div><span class="dot run" aria-hidden="true"></span> ${V2.plural(checks.length, 'Checking the machines, the network and the cluster… {0} check so far.', 'Checking the machines, the network and the cluster… {0} checks so far.')}</div>
+          ${V2.progressHtml(wb.progress && wb.progress.env, wb.now, { label: t('Environment check') })}</div>` : ''}
         ${checks.length ? h`<section class="grid" aria-label="${t('Summary')}">
           <div class="card"><span class="h">${t('Passed')}</span><span class="big" style="color:var(--green)">${oks.length}</span></div>
           <div class="card"><span class="h">${t('Worth a look')}</span><span class="big" style="color:var(--amber)">${warns.length}</span></div>
@@ -339,7 +341,7 @@
     let polling = false;
     const poll = () => {
       if (polling) return; polling = true;
-      repeat(1500, async () => {
+      repeat(1000, async () => {
         wb = await V2.get('/api/workbench?since=999999999', { quiet: true });
         draw();
         if (wb.phase !== 'checking') { polling = false; return false; }
@@ -453,7 +455,7 @@
       clearTimeout(pvTimer);
       pvTimer = setTimeout(async () => {
         const box = $('#vcmd', main); if (!box) return;
-        try { const r = await V2.post('/api/vperfcheck/preview', body(), { quiet: true }); box.textContent = r.command; box.style.color = '';
+        try { const r = await V2.post('/api/vperfcheck/preview', body(), { quiet: true }); V2.set(box, V2.cmdCard(r.command)); box.style.color = '';
           const hint = $('#vprephint', main);
           if (hint && $('#vprep', main).value === 'keep' && r.last_target && r.last_target !== r.target) hint.textContent = t('The last dataset is on {0}: choose Auto size for a new target.', r.last_target);
         } catch (e) { box.textContent = e.message; box.style.color = 'var(--red)'; }
@@ -478,7 +480,7 @@
           : rec.status !== 'running' ? h`<p class="small">${/dry/i.test(rec.label || '') ? t('Dry run done: the commands it would run are in the coordinator\'s console.') : t('No results came back. See the coordinator\'s console or Logs.')}</p>` : ''}
         ${files.length ? h`<div class="small">${t('Files:')} ${files.map((f) => h`<a href="/api/results/${encodeURIComponent(f)}">${f}</a> `)}</div>` : ''}
         ${vp.results_txt ? h`<details style="margin-top:10px"><summary class="small" style="cursor:pointer">${t('vperfcheck\'s own summary')}</summary><pre>${vp.results_txt}</pre></details>` : ''}
-        ${vp.command ? h`<details class="adv-only" style="margin-top:10px"><summary class="small" style="cursor:pointer">${t('Command')}</summary><pre>${vp.command}</pre></details>` : ''}</section>`;
+        ${vp.command ? h`<details class="adv-only" style="margin-top:10px"><summary class="small" style="cursor:pointer">${t('Command')}</summary>${V2.cmdCard(vp.command)}</details>` : ''}</section>`;
     };
     const draw = () => {
       const st = info.settings || {}, prof = (info.profiles || {})[mode] || [], s3 = info.s3 || {}, state = info.state || {};
@@ -522,7 +524,7 @@
             ${ADV.map(([k, l, ph]) => h`<label class="fld">${t(l)}<input class="in mono vadv" data-k="${k}" value="${adv[k] || ''}" placeholder="${ph}"></label>`)}
             ${[['direct', 'Direct I/O'], ['rand', 'Random']].map(([k, l]) => h`<label class="fld">${t(l)}<select class="in vadv" data-k="${k}"><option value="">${t('as the profile')}</option><option value="1" ${adv[k] === '1' ? V2.raw('selected') : ''}>${t('on')}</option><option value="0" ${adv[k] === '0' ? V2.raw('selected') : ''}>${t('off')}</option></select></label>`)}
             <label class="fld adv-only">${t('Extra elbencho options')}<input class="in mono" id="vpass" value="${get('pass', '')}" placeholder="--cpu --lathisto"><span class="hint">${t('Passed straight to elbencho.')}</span></label></div></details>
-          <details class="adv-only" style="margin-top:12px"><summary class="small" style="cursor:pointer">${t('Show the command')}</summary><pre id="vcmd">…</pre></details></section>
+          <details class="adv-only" style="margin-top:12px"><summary class="small" style="cursor:pointer">${t('Show the command')}</summary><div id="vcmd">…</div></details></section>
         <div id="vsteps">${V2.raw(stepsHtml)}</div>
         <div id="vresult">${summaryHtml(runRec)}</div>
         <section class="tile"><h2 class="h">${t('Set up vperfcheck')}</h2><p class="small muted" style="margin-top:0">${t('The Pre-check tells you which of these are needed.')}</p>
