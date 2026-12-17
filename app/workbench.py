@@ -47,7 +47,9 @@ TUNING_READY = True
 LIVE = "$HOME/.vast-test-bench/workbench-live.csv"          # elbencho --livecsv on the coordinator
 S3ENV = "$HOME/.vast-test-bench/workbench-s3.env"           # S3 keys for one round: read and deleted at once
 GiB = 1024 ** 3
-AREA_ORDER = ("write_tp", "write_iops", "read_tp", "read_iops")  # writes first: they lay down the read dataset
+# VAST fio guide order: sequential write, sequential read, random read, random write - random 4 KiB writes would
+# fragment the files that the throughput read uses, so write IOPS goes last.
+AREA_ORDER = ("write_tp", "read_tp", "read_iops", "write_iops")
 IMPROVE = 1.03                # a change is kept when it is at least 3 % better
 
 DEFAULTS: dict[str, Any] = {
@@ -498,8 +500,12 @@ class Workbench:
             o = re.sub(r"nconnect=[^,]*", f"nconnect={int(c['nconnect'])}", o) if "nconnect=" in o \
                 else (o + ("," if o else "") + f"nconnect={int(c['nconnect'])}")
         ips = self.d.vip_ips()
-        if c.get("spread") and len(ips) > 1 and not re.search(r"remoteports|spread_", o):
-            o += ("," if o else "") + f"remoteports={ips[0]}-{ips[-1]}"
+        if c.get("spread"):
+            if len(ips) > 1 and "remoteports" not in o:
+                o += ("," if o else "") + f"remoteports={ips[0]}-{ips[-1]}"
+            # NFSv3 only: let one file's reads and writes use every connection (VAST multipath)
+            if proto == "nfs3" and "remoteports" in o and "spread_reads" not in o:
+                o += ",spread_reads,spread_writes"
         return o
 
     def _mount(self, proto: str, s, idx: int) -> dict:
@@ -556,16 +562,18 @@ class Workbench:
                 steps.append({"proto": p, "what": f"{PROTOS[p]}: create the dataset folder",
                               "detail": data_dir(c["path"], p)})
             steps.append({"proto": p, "what": f"{PROTOS[p]}: write the dataset",
-                          "detail": "large shared " + ("objects" if p == "s3" else "files") + ": about twice the clients' "
-                                    "memory (at least 64 GB per client), written in full once; it also counts as the "
-                                    "first write round"})
+                          "detail": "large shared " + ("objects" if p == "s3" else "files") + ": about 4 TB per DBox or "
+                                    "twice the clients' memory (at least 64 GB per client), whichever is larger, written "
+                                    "in full once before the goals' clock starts; it also counts as the first write round"})
             ar_order = [x for x in AREA_ORDER if any(a["area"] == x for a in pr["areas"])]
             for a in sorted(pr["areas"], key=lambda a: ar_order.index(a["area"])):
                 steps.append({"proto": p, "what": f"{PROTOS[p]}: tune {a['label'].lower()} to {a['target_text']}",
-                              "detail": f"about {a['minutes']:g} min, rounds of {s['round_seconds']} s: threads, then "
-                                        + ("queue depth, " if p != "s3" else "") + ("block size" if a["area"].endswith("_tp") else "")
-                                        + (", buffered reads" if a["area"] == "read_tp" and p != "s3" else "")
-                                        + "; then the best settings again until the time is up"})
+                              "detail": f"about {a['minutes']:g} min (about {advisor.rounds_for(a['minutes'], s['round_seconds'])} "
+                                        f"rounds of {s['round_seconds']} s): threads"
+                                        + (", queue depth" if p != "s3" else "") + (", block size" if a["area"].endswith("_tp") else "")
+                                        + (", one buffered read round shown apart" if a["area"] == "read_tp" and p != "s3" else "")
+                                        + f"; then the kept settings at least {advisor.CONFIRM_ROUNDS} more times - the "
+                                          "result is the median of those rounds"})
             steps.append({"proto": p, "what": f"{PROTOS[p]}: clean up",
                           "detail": "delete the dataset" + ("" if p == "s3" else ", restore read-ahead, unmount")})
             out["protocols"].append(pr)
@@ -838,22 +846,26 @@ class Workbench:
                 self._row(G, f"{label} target", "ok", f"{t:g} GB/s is within the realistic {r['value']:g} GB/s "
                           f"(limited by the {r['limit']}). Ceilings in GB/s: {why}")
         self.cluster["realistic"] = real
+        # the read dataset: from memory, DBoxes, the realistic write speed and the quota only - never from the goals'
+        # minutes or from which goals run, so re-running one goal writes the same dataset
         mem = sum(f.get("mem") or 0 for f in self.facts.values())
-        if mem:
-            size = max(2 * mem, 64 * 10**9 * max(1, len(self.facts)))
-            self.cluster["dataset_bytes"] = size
-            free = self.cluster.get("quota_free")
-            ok = free is None or size * len([p for p in enabled(s)]) <= free
-            self._row(G, "Read dataset", "ok" if ok else "warn",
-                      f"about {fmt_bytes(size)} per protocol (twice the clients' memory, at least 64 GB per client)"
-                      + ("" if ok else f" - more than the quota's free {fmt_bytes(free)} for {len(enabled(s))} protocol(s)"))
+        wr = self._realistic("write_tp", client_gbs, fe, exp.get("write_gbps"), qos.get("max_writes_bw_mbps"))
+        ds = advisor.dataset_plan(mem, hw.get("dboxes") or hw.get("eboxes"), len(self.facts) or len(s["clients"]),
+                                  wr["value"] if wr else None, self.cluster.get("quota_free"), len(enabled(s)))
+        self.cluster["dataset"] = ds
+        self.cluster["dataset_bytes"] = ds["bytes"]
+        why = ("about 4 TB per DBox" if ds["target"] > ds["floor"] else "twice the clients' memory, at least 64 GB per client")
+        self._row(G, "Read dataset", "warn" if ds["capped_by"] else "ok",
+                  f"{fmt_bytes(ds['bytes'])} per protocol ({why}); written once before the goals start, in about "
+                  f"{ds['write_min']:g} min that the goals' minutes don't pay for" + (f". {ds['warning']}" if ds["warning"] else ""))
 
     def _advise(self) -> None:
         """Best-practice advice for this plan and environment, each with a reason and its source (advisor.py)."""
         s = self.settings
         goals = [{"protocol": p, "area": a, "target": target_for(s, p, a), "minutes": minutes_for(s, p, a)}
                  for p in enabled(s) for a in p_areas(s, p)]
-        ctx = {"tool": "elbencho", "goals": goals, "round_seconds": s["round_seconds"], "facts": self.facts,
+        ctx = {"tool": getattr(self, "tool", None) or "elbencho", "goals": goals, "round_seconds": s["round_seconds"], "facts": self.facts,
+               "client_names": list(s.get("clients") or []),
                "cluster": self.cluster, "mount_opts": self.cluster.get("mount_opts") or {},
                "read_ahead_kb": {p: s["protocols"][p].get("read_ahead_kb") for p in ("nfs3", "nfs4")},
                "vip_count": len(self.d.vip_ips() or []), "clients": len(s["clients"])}
@@ -865,20 +877,19 @@ class Workbench:
 
     def _suggest(self) -> None:
         """nconnect, VAST multipath and read-ahead for each NFS protocol, from what the check found.
-        - nconnect: enough TCP connections for the client's NIC: one carries about 2.5 GB/s (VAST KB), the client
-          reaches ~88 % of its line rate; rounded up to 4 / 8 / 16 (16 is the Linux NFS client's maximum).
+        - nconnect: the advisor's one rule (advisor.nconnect_for): about 8 per 100 Gb on TCP, 2 per 100 Gb (at
+          least 8) on RDMA, never above the client's maximum (16 for the Linux NFS client, 64 for the VAST NFS driver).
         - multipath: a plain nconnect mount talks to one VIP, so one CNode; the VAST NFS driver's remoteports spreads
-          the connections over every VIP in the pool.
-        - read-ahead: one rsize (1 MB on VAST) ahead per connection keeps every connection busy on sequential
-          buffered reads; 4 MB at least, 64 MB at most (VAST's useful maximum). Linux's default since 5.4 is 128 KB.
-          Only the buffered read-throughput round uses it: the other rounds use direct I/O."""
+          the connections over every VIP in the pool, and on NFSv3 spread_reads/spread_writes spread one file's I/O.
+        - read-ahead: VAST suggests 4096 KB and up to 15360 KB for streaming reads; Linux's default since 5.4 is
+          128 KB. Only the buffered read round (shown apart) uses it: every goal figure is direct I/O."""
         s, out = self.settings, {}
         self.cluster["suggest"] = out
         if not self.facts:
             return
         speeds = [(f.get("route") or {}).get("speed") for f in self.facts.values()]
         known = [x for x in speeds if x]
-        per = min(known) / 8000 if known else None                     # Mb/s -> GB/s, the slowest client
+        nic = min(known) / 1000 if known else None                    # Mb/s -> Gb/s, the slowest client
         vast = bool(self.facts) and all(f.get("vastnfs") for f in self.facts.values())
         ips = self.d.vip_ips()
         hw = self.cluster.get("hw") or {}
@@ -889,19 +900,14 @@ class Workbench:
             opts = (self.cluster.get("mount_opts") or {}).get(p, "")
             m = re.search(r"nconnect=(\d+)", opts)
             cur_nc = int(m.group(1)) if m else 1
-            if per:
-                need = math.ceil(per * self.EFF["read_tp"] / self.SINGLE_TCP_GBS)
-                nc = max(cur_nc, next((n for n in (4, 8, 16) if n >= need), 16))
-                nc_why = (f"a {per * 8:g} Gb/s NIC per client needs about {per * self.EFF['read_tp']:.0f} GB/s; one TCP "
-                          f"connection carries about {self.SINGLE_TCP_GBS:g} GB/s, so at least {need} connection(s)"
-                          + (f"; {nc} rounds that up" if nc > need and nc != cur_nc else "")
-                          + ("; 16 is the Linux NFS client's maximum" if nc == 16 and need > 16 and not vast else ""))
-                if nc == cur_nc and cur_nc >= need:
-                    nc_why = f"already enough: {need} connection(s) needed for a {per * 8:g} Gb/s NIC"
-            else:
-                nc, nc_why = max(cur_nc, 8), "the clients' NIC speed is unknown - 8 is a safe start"
+            level, nc, nc_why = advisor.nconnect_verdict(cur_nc, nic, vast, "proto=rdma" in opts)
+            if level == "ok":
+                nc, nc_why = cur_nc, "already enough: " + nc_why
             cur_sp = bool(re.search(r"remoteports|spread_", opts))
-            if cur_sp:
+            if cur_sp and p == "nfs3" and vast and "spread_reads" not in opts:
+                cur_sp, sp, sp_why = False, True, ("remoteports already spreads the connections over the VIPs; "
+                                                   "spread_reads and spread_writes also spread one file's I/O over them")
+            elif cur_sp:
                 sp, sp_why = True, "the mount options already spread the connections over the VIPs"
             elif vast and len(ips) > 1:
                 sp, sp_why = True, (f"one mount talks to one VIP, so one CNode; remoteports={ips[0]}-{ips[-1]} spreads every "
@@ -917,9 +923,10 @@ class Workbench:
             m = re.search(r"rsize=(\d+)", opts)
             rsize_kb = int(m.group(1)) // 1024 if m else 1024
             if "read_tp" in areas(s):
-                ra = max(4096, min(65536, nc * rsize_kb))
-                ra_why = (f"{nc} connection(s) × one {rsize_kb} KB read each keeps every connection busy on sequential "
-                          "buffered reads (Linux's default is 128 KB; VAST's useful maximum is 65536 KB)")
+                ra = max(4096, min(15360, nc * rsize_kb))
+                ra_why = (f"VAST suggests 4096 KB and up to 15360 KB for streaming reads; {nc} connection(s) × one "
+                          f"{rsize_kb} KB read each keeps every connection busy on sequential buffered reads (Linux's "
+                          "default is 128 KB). Only the buffered read round, shown apart, uses it")
                 if ra <= c["read_ahead_kb"] <= 65536:
                     ra, ra_why = c["read_ahead_kb"], (f"already enough: at least {nc} × {rsize_kb} KB for {nc} connection(s), "
                                                       "and within VAST's useful maximum of 65536 KB")
@@ -928,7 +935,8 @@ class Workbench:
                 ra_why = "no read-throughput target: only that area's buffered round uses read-ahead (the rest is direct I/O)"
             out[p] = {"nconnect": {"cur": cur_nc, "value": nc, "why": nc_why, "set": c.get("nconnect")},
                       "spread": {"cur": cur_sp, "value": sp, "why": sp_why, "possible": vast and len(ips) > 1,
-                                 "option": f"remoteports={ips[0]}-{ips[-1]}" if ips else ""},
+                                 "option": (f"remoteports={ips[0]}-{ips[-1]}" + (",spread_reads,spread_writes"
+                                                                                  if p == "nfs3" else "")) if ips else ""},
                       "read_ahead": {"cur": c["read_ahead_kb"], "value": ra, "why": ra_why},
                       "vastnfs": vast}
             diff = [f"nconnect {cur_nc} → {nc}" if nc != cur_nc else "",
@@ -1212,16 +1220,15 @@ class Workbench:
 
     def _dataset(self, p: str, n_clients: int) -> dict:
         """Large shared files (objects for S3): any thread count on any client can read them."""
-        want = int(self.cluster.get("dataset_bytes") or 64 * 10**9 * max(1, n_clients))
-        free = self.cluster.get("quota_free")
-        if free:
-            want = min(want, int(free * 0.8 / max(1, len(enabled(self.settings)))))
-        # write it in about a quarter of the protocol's budget at the realistic write speed (5 GB/s when unknown)
-        wr = ((self.cluster.get("realistic") or {}).get("write_tp") or {}).get("value") or 5
-        want = min(want, int(wr * 1e9 * self.settings["protocols"][p]["budget_min"] * 60 * 0.25))
+        hw = self.cluster.get("hw") or {}
+        plan = self.cluster.get("dataset") or advisor.dataset_plan(
+            None, hw.get("dboxes") or hw.get("eboxes"), n_clients, None, self.cluster.get("quota_free"),
+            len(enabled(self.settings)))
+        want = int(plan["bytes"])
         files = max(16, 8 * n_clients)
-        size_g = max(1, want // files // GiB)
-        return {"files": files, "size_g": size_g, "bytes": files * size_g * GiB}
+        size_g = max(1, math.ceil(want / files / GiB))
+        return {"files": files, "size_g": size_g, "bytes": files * size_g * GiB, "target": plan["target"],
+                "capped_by": plan.get("capped_by"), "warning": plan.get("warning") or ""}
 
     def _start_cfg(self, p: str, area: str) -> dict:
         cores = min([f.get("nproc") or 16 for f in self.facts.values()] or [16])
@@ -1419,13 +1426,13 @@ class Workbench:
         cpu = max((rd.get("cpu") or {}).values() or [0])
         if area.endswith("iops"):
             qk = "max_reads_iops" if area.startswith("read") else "max_writes_iops"
-            if qos.get(qk) and rd["iops"] >= 0.95 * qos[qk]:
+            if advisor.qos_limited(rd["iops"], qos.get(qk)):
                 return "QoS limit"
             if cpu >= 85:
                 return f"client CPU ({cpu} %)"
             return "nothing saturated yet (client CPU, network, QoS, cluster) - more parallelism may help"
         qk = "max_reads_bw_mbps" if area.startswith("read") else "max_writes_bw_mbps"
-        if qos.get(qk) and rd["gbs"] >= 0.95 * qos[qk] / 1000:
+        if qos.get(qk) and advisor.qos_limited(rd["gbs"], qos[qk] / 1000):
             return "QoS limit"
         speeds = [(f.get("route") or {}).get("speed") for f in self.facts.values()]
         nic = min([x for x in speeds if x] or [0]) / 8000        # GB/s of the slowest client NIC
@@ -1445,8 +1452,7 @@ class Workbench:
     async def _tune(self, p: str, sessions: list) -> None:
         s = self.settings
         budget = s["protocols"][p]["budget_min"] * 60
-        end = self._deadline(budget)
-        self.stage = {"name": "tune", "proto": p, "ends_at": time.time() + budget}
+        self.stage = {"name": "tune", "proto": p}
         todo = [a for a in AREA_ORDER if a in p_areas(s, p)]
         if p == "s3" and "write_iops" in todo:
             todo.remove("write_iops")
@@ -1459,12 +1465,16 @@ class Workbench:
             for x in sessions[:1]:
                 x.extra_secrets.add(s3["secret"])
         ds = self._dataset(p, len(sessions))
+        self._ds = ds
         self.results.setdefault(p, {})
         cl = asyncio.create_task(self._cluster_loop())
         try:
-            # the read dataset: written once, in full (no time limit), before any read
+            # the read dataset: written once, in full (no time limit), before any read; its size comes from memory,
+            # DBoxes and the quota only, and its time is not taken from the goals' minutes
             self.log(f"{PROTOS[p]}: writing the dataset - {ds['files']} {'objects' if p == 's3' else 'files'} of "
                      f"{ds['size_g']} GiB ({fmt_bytes(ds['bytes'])})", "step")
+            if ds.get("warning"):
+                self.log(f"{PROTOS[p]}: {ds['warning']}", "warn")
             coord = sessions[0]
             if p == "s3":       # NFS: the dataset folder's ledger entry (made when preparing) deletes the files
                 self._add(kind="s3data", proto=p, client=coord.client["name"], host=coord.client["host"],
@@ -1477,6 +1487,9 @@ class Workbench:
                 first["area"] = "write_tp"
                 first["value"] = first["gbs"]
                 self._result(p, "write_tp", first)
+            # the protocol's clock starts after the dataset is written
+            end = self._deadline(budget)
+            self.stage = {"name": "tune", "proto": p, "ends_at": time.time() + budget}
             for k, a in enumerate(todo):
                 if self._stop or self._skip == "protocol":
                     break
@@ -1488,7 +1501,7 @@ class Workbench:
                                      "between write and read" if switch else "between areas")
                 share = self._left(end) / max(1, len(todo) - k)
                 if minutes_for(s, p, a):        # a test plan's goal has its own time
-                    share = min(self._left(end), minutes_for(s, p, a) * 60)
+                    share = minutes_for(s, p, a) * 60
                 await self._tune_area(p, a, sessions, ds, self._deadline(share), s3,
                                       seed=first if a == "write_tp" else None)
         finally:
@@ -1498,146 +1511,235 @@ class Workbench:
                     x.extra_secrets.discard(s3["secret"])
         self.log(f"{PROTOS[p]}: tuning finished", "ok")
 
-    def _result(self, p: str, a: str, rd: dict) -> None:
+    def _result(self, p: str, a: str, rd: dict) -> dict:
+        """Count a round of an area; "best" is the highest single round (for information only - the goal's figure is
+        the steady figure at the kept settings, see _keep)."""
         r = self.results.setdefault(p, {}).setdefault(a, {"target": target_for(self.settings, p, a), "best": None,
-                                                          "reached": False, "limit": "", "rounds": 0})
+                                                          "kept": None, "reached": False, "limit": "", "rounds": 0})
+        ds = getattr(self, "_ds", None) or {}
+        if ds and not r.get("dataset"):
+            r["dataset"] = {"bytes": ds.get("bytes"), "target": ds.get("target"), "capped_by": ds.get("capped_by")}
         r["rounds"] += 1
         if rd.get("value") is not None and (r["best"] is None or rd["value"] > r["best"]["value"]):
             r["best"] = {k: rd[k] for k in ("n", "value", "gbs", "iops", "cfg", "command", "limit", "run_id")}
-        r["limit"] = (r["best"] or {}).get("limit") or r["limit"]
-        if r["target"] and r["best"] and r["best"]["value"] >= float(r["target"]) and not r["reached"]:
-            r["reached"] = True
-            self.log(f"🎯 {PROTOS[p]} {AREAS[a][0]}: target {fmt_target(a, r['target'])} reached "
-                     f"({fmt_target(a, r['best']['value'])}) - pushing further until the time is up", "ok")
+        return r
+
+    def _keep(self, p: str, a: str, rd: dict, cfg: dict | None = None) -> None:
+        """The tuner's kept settings for an area (what the steady figure is made from)."""
+        r = self._result_entry(p, a)
+        r["kept"] = {"n": rd.get("n"), "value": rd.get("value"), "cfg": dict(cfg or rd["cfg"]),
+                     "command": rd.get("command"), "limit": rd.get("limit") or "", "run_id": rd.get("run_id")}
+        r["limit"] = r["kept"]["limit"] or r["limit"]
+
+    def _result_entry(self, p: str, a: str) -> dict:
+        return self.results.setdefault(p, {}).setdefault(a, {"target": target_for(self.settings, p, a), "best": None,
+                                                             "kept": None, "reached": False, "limit": "", "rounds": 0})
+
+    def _client_mem(self) -> float | None:
+        """The smallest client's memory (bytes), or None when the check did not find it."""
+        mems = [f.get("mem") for f in self.facts.values() if f.get("mem")]
+        return min(mems) if mems else None
+
+    @staticmethod
+    def _change(old: dict, new: dict) -> str:
+        """What changed between two settings, in words: "threads 16 → 32", "block size 1m → 4m"."""
+        names = (("threads", "threads"), ("iodepth", "queue depth"), ("block", "block size"), ("nconnect", "nconnect"))
+        out = [f"{label} {old.get(k)} → {new.get(k)}" for k, label in names if new.get(k) != old.get(k)]
+        if new.get("direct") != old.get("direct"):
+            out.append("buffered reads (no --direct)" if not new.get("direct") else "direct I/O")
+        return ", ".join(out)
 
     async def _tune_area(self, p: str, a: str, sessions: list, ds: dict, end: float, s3: dict | None,
                          seed: dict | None = None) -> None:
-        """Hill-climb: threads, then queue depth, then block size (and buffered reads for NFS), each change kept
-        when it is at least 3 % better; when nothing more helps, repeat the best for a steady-state figure."""
+        """Hill-climb: threads, then queue depth, then block size, each change kept when it is at least 3 % better;
+        then the kept settings at least CONFIRM_ROUNDS more times (time for them is set aside), so the goal's figure
+        is the median of 3 or more rounds at the kept settings. Buffered reads (NFS read throughput) are tried only on
+        a dataset of at least twice the clients' memory, and shown apart: the goal's figure is always direct I/O."""
         rs = int(self.settings["round_seconds"])
         label = AREAS[a][0].lower()
+        u = AREAS[a][1]
+        tgt = target_for(self.settings, p, a)
         self.log(f"{PROTOS[p]} {AREAS[a][0]}: tuning until about {time.strftime('%H:%M', time.localtime(time.time() + self._left(end)))}"
                  + (" plus cool-downs" if self.settings['cooldown']['round'] else "")
-                 + (f", target {fmt_target(a, target_for(self.settings, p, a))}" if target_for(self.settings, p, a) else ""), "step")
+                 + (f", target {fmt_target(a, tgt)}" if tgt else ""), "step")
         best: dict | None = seed
         best_cfg = dict(seed["cfg"]) if seed else self._start_cfg(p, a)
+        confirm_s = advisor.CONFIRM_ROUNDS * (rs + advisor.ROUND_OVERHEAD_S)
+        mem = self._client_mem()
 
-        def can() -> bool:
-            return not self._stop and not self._skip and self._left(end) >= rs * 0.6 + 15
+        def can(reserve: bool = True) -> bool:
+            """Time for one more round; while exploring, the confirmation rounds' time stays set aside."""
+            if self._stop or self._skip:
+                return False
+            return self._left(end) >= rs * 0.6 + 15 + (confirm_s if reserve else 0)
 
-        async def trial(cfg: dict) -> dict | None:
-            if not can():
+        async def trial(cfg: dict, kind: str, change: str, force: bool = False) -> dict | None:
+            if self._stop or self._skip or (not force and not can(kind not in ("baseline", "confirm"))):
+                return None
+            if not advisor.fits_memory(cfg, mem):
+                gib = advisor.io_memory(cfg) / GiB
+                self.log(f"Why · {change}: skipped - {cfg['threads']} threads × queue depth {cfg.get('iodepth', 1)} × "
+                         f"{cfg['block']} blocks need about {gib:,.0f} GiB of buffers per client, more than a quarter "
+                         f"of the smallest client's memory ({fmt_bytes(mem)})", "why")
                 return None
             if self.rounds and self.rounds[-1].get("proto") == p and self.rounds[-1].get("status") == "done" \
                     and self.rounds[-1].get("area") == a:
                 await self._cool(self.settings["cooldown"]["round"], "between rounds")
-                if not can():
+                if self._stop or self._skip or (not force and not can(kind not in ("baseline", "confirm"))):
                     return None
-            tl = int(max(10, min(rs, self._left(end) - 15)))
+            tl = rs if force else int(max(10, min(rs, self._left(end) - 15)))
             rd = await self._round(p, a, cfg, sessions, ds, tl, f"{label} · t={cfg['threads']} qd={cfg['iodepth']} "
                                    f"b={cfg['block']}{'' if cfg.get('direct') or p == 's3' else ' buffered'}", s3)
             if rd:
                 self._result(p, a, rd)
-                # the reason for each step, in the log: what changed, and why it was kept or dropped
-                diff = [f"{k} {best_cfg.get(k)} → {cfg.get(k)}" for k in ("threads", "iodepth", "block", "direct")
-                        if best is not None and cfg.get(k) != best_cfg.get(k)]
-                change = ", ".join(diff).replace("direct True → False", "buffered reads") or (
-                    "baseline" if best is None else "best settings again (steady state)")
                 prev = best["value"] if best else None
-                kept = bool(diff) and rd.get("value") is not None and prev is not None and rd["value"] >= prev * IMPROVE
-                if diff or best is None:
-                    self.log("Why · " + advisor.round_reason(prev, rd.get("value"), AREAS[a][1], change, kept), "why")
+                kept = (kind in ("load", "block") and rd.get("value") is not None and prev is not None
+                        and rd["value"] >= prev * IMPROVE)
+                self.log("Why · " + advisor.round_reason(prev, rd.get("value"), u, change, kept, kind), "why")
             return rd
 
         def better(rd: dict | None) -> bool:
             return bool(rd and rd.get("value") is not None and (best is None or rd["value"] >= best["value"] * IMPROVE))
 
+        def where(cfg: dict) -> str:
+            return f"threads {cfg['threads']}, queue depth {cfg.get('iodepth', 1)}, block size {cfg['block']}"
+
         if best is None:
-            best = await trial(best_cfg)
+            best = await trial(best_cfg, "baseline", f"baseline ({where(best_cfg)})")
             if best is None:
                 return
+        else:       # write throughput: the dataset write is the baseline
+            self.log("Why · " + advisor.round_reason(None, best.get("value"), u,
+                                                     f"baseline: the dataset write ({where(best_cfg)})", False,
+                                                     "baseline"), "why")
+        self._keep(p, a, best, best_cfg)
         # 1. threads: up while it helps; down once if the first step up did not help
         start_threads = best_cfg["threads"]
         while can() and best_cfg["threads"] * 2 <= self._max_threads():
             c = {**best_cfg, "threads": best_cfg["threads"] * 2}
-            rd = await trial(c)
+            rd = await trial(c, "load", self._change(best_cfg, c))
             if not better(rd):
                 break
             best, best_cfg = rd, c
+            self._keep(p, a, best, best_cfg)
         if can() and best_cfg["threads"] == start_threads and start_threads > 8:
             c = {**best_cfg, "threads": start_threads // 2}
-            rd = await trial(c)
+            rd = await trial(c, "load", self._change(best_cfg, c))
             if better(rd):
                 best, best_cfg = rd, c
+                self._keep(p, a, best, best_cfg)
         # 2. queue depth (async I/O; not for S3)
         if p != "s3":
             while can() and best_cfg["iodepth"] * 2 <= 64:
                 c = {**best_cfg, "iodepth": best_cfg["iodepth"] * 2}
-                rd = await trial(c)
+                rd = await trial(c, "load", self._change(best_cfg, c))
                 if not better(rd):
                     break
                 best, best_cfg = rd, c
-        # 3. block size (throughput only)
+                self._keep(p, a, best, best_cfg)
+        # 3. block size (throughput only); large to small: small writes fragment the files that later rounds read
         if a.endswith("_tp"):
-            # large to small: small writes fragment the files that later rounds read (VAST fio guide)
             for b in (["64m", "4m"] if p == "s3" else ["16m", "4m", "256k"]):
                 if not can() or b == best_cfg["block"]:
                     continue
                 c = {**best_cfg, "block": b}
-                rd = await trial(c)
+                rd = await trial(c, "block", self._change(best_cfg, c))
                 if better(rd):
                     best, best_cfg = rd, c
-        # 4. buffered reads (page cache + read-ahead) for NFS read throughput
+                    self._keep(p, a, best, best_cfg)
+        # 4. buffered reads (page cache + read-ahead), NFS read throughput: shown apart, never the goal's figure,
+        #    and only when the dataset is at least twice the clients' memory (else the page cache could serve it)
         if p != "s3" and a == "read_tp" and can():
-            c = {**best_cfg, "direct": False}
-            rd = await trial(c)
-            if better(rd):
-                best, best_cfg = rd, c
-        # 5. below target with room on the clients: propose a remount with more connections
-        tgt = target_for(self.settings, p, a)
-        if p != "s3" and can() and best and tgt and best["value"] < float(tgt) and not best["limit"].startswith(("QoS", "cluster", "client CPU", "clients' network")):
-            if await self._propose_remount(p, a, sessions, best):
-                rd = await trial(best_cfg)
-                if better(rd):
+            total_mem = sum(f.get("mem") or 0 for f in self.facts.values())
+            if total_mem and ds["bytes"] >= 2 * total_mem:
+                c = {**best_cfg, "direct": False}
+                rd = await trial(c, "buffered", self._change(best_cfg, c))
+                if rd and rd.get("value") is not None:
+                    self._result_entry(p, a)["buffered"] = {"value": rd["value"], "n": rd["n"], "cfg": dict(c)}
+            else:
+                self.log(f"Why · buffered reads: skipped - the dataset ({fmt_bytes(ds['bytes'])}) is "
+                         + (f"smaller than twice the clients' memory ({fmt_bytes(2 * total_mem)}), so buffered reads "
+                            "could come from the page cache" if total_mem else "not known to be larger than the "
+                            "clients' memory") + "; the goal's figure is direct I/O", "why")
+        # 5. below target with room on the clients: propose a remount with the nconnect the advisor's rule gives
+        if p != "s3" and can() and best and tgt and best["value"] < float(tgt) \
+                and not best["limit"].startswith(("QoS", "cluster", "client CPU", "clients' network")):
+            old_nc = self._nconnect(p)
+            new_nc = await self._propose_remount(p, a, sessions, best)
+            if new_nc:
+                c = {**best_cfg, "nconnect": new_nc}
+                rd = await trial(c, "remount", f"nconnect {old_nc} → {new_nc} (remount)")
+                best_cfg = c                    # every later round uses the new mount
+                if rd and rd.get("value") is not None:
                     best = rd
-        # 6. steady state: the best settings again until the time is up
-        while can():
-            rd = await trial(best_cfg)
-            if better(rd):
-                best = rd
+                self._keep(p, a, best, best_cfg)
+        # 6. confirmation: the kept settings again, at least CONFIRM_ROUNDS times, then until the time is up
+        confirms = 0
+        while not self._stop and not self._skip and (confirms < advisor.CONFIRM_ROUNDS or can(False)):
+            n = confirms + 1
+            what = (f"kept settings again (confirmation {n} of {advisor.CONFIRM_ROUNDS})"
+                    if n <= advisor.CONFIRM_ROUNDS else "kept settings again (steady state)")
+            rd = await trial(best_cfg, "confirm", what, force=confirms < advisor.CONFIRM_ROUNDS)
+            if rd is None:
+                break
+            confirms += 1
         r = self.results.get(p, {}).get(a)
-        if r and r.get("best"):
-            self.log(f"{PROTOS[p]} {AREAS[a][0]}: best {fmt_target(a, r['best']['value'])} (round {r['best']['n']}: "
-                     f"t={r['best']['cfg']['threads']} qd={r['best']['cfg']['iodepth']} b={r['best']['cfg']['block']}) · "
-                     f"limit: {r['best']['limit']}", "ok")
+        if r and r.get("kept"):
+            from .plans import steady     # here, not at the top: plans imports this module
+            st = steady(self.rounds, p, a, r["kept"]["cfg"])
+            r["steady"] = st
+            r["reached"] = bool(st["value"] is not None and tgt and st["value"] >= float(tgt))
+            k = r["kept"]["cfg"]
+            self.log(f"{PROTOS[p]} {AREAS[a][0]}: steady {fmt_target(a, st['value']) if st['value'] is not None else '?'} "
+                     f"(median of {st['n']} round(s) at threads {k['threads']}, queue depth {k.get('iodepth', 1)}, "
+                     f"block size {k['block']}"
+                     + (f", varied {st['spread_pct']:g} %" if st["spread_pct"] is not None else ", not confirmed")
+                     + f") · best single round {fmt_target(a, r['best']['value'])} · limit: {r['kept']['limit']}"
+                     + (" · target reached" if r["reached"] else ""), "ok")
 
-    async def _propose_remount(self, p: str, a: str, sessions: list, best: dict) -> bool:
-        """Ask the user (they approve in the page) to remount with nconnect=16; the clock keeps running meanwhile."""
+    def _nconnect(self, p: str) -> int:
+        m = re.search(r"nconnect=(\d+)", self._options(p))
+        return int(m.group(1)) if m else 1
+
+    async def _propose_remount(self, p: str, a: str, sessions: list, best: dict) -> int:
+        """Ask the user (they approve in the page) to remount with the nconnect that the advisor's rule gives for
+        these clients (advisor.nconnect_for). Returns the new nconnect, or 0. The wait does not use the goal's time."""
         cur = self._options(p)
         m = re.search(r"nconnect=(\d+)", cur)
         n = int(m.group(1)) if m else 1
-        if n >= 16:
-            return False
-        new = re.sub(r"nconnect=\d+", "nconnect=16", cur) if m else (cur + ("," if cur else "") + "nconnect=16")
+        speeds = [(f.get("route") or {}).get("speed") for f in self.facts.values()]
+        known = [x for x in speeds if x]
+        vast = bool(self.facts) and all(f.get("vastnfs") for f in self.facts.values())
+        want, why = advisor.nconnect_for(min(known) / 1000 if known else None, vast, "proto=rdma" in cur)
+        if n >= want:
+            return 0
+        new = re.sub(r"nconnect=\d+", f"nconnect={want}", cur) if m else (cur + ("," if cur else "") + f"nconnect={want}")
         pid = f"{time.time():.0f}"
-        self.proposal = {"id": pid, "proto": p, "title": f"Remount {PROTOS[p]} with nconnect=16?",
+        self.proposal = {"id": pid, "proto": p, "title": f"Remount {PROTOS[p]} with nconnect={want}?",
                          "detail": f"The best {AREAS[a][0].lower()} so far is {fmt_target(a, best['value'])}, below the target, and the "
                                    f"clients are not saturated ({best['limit']}). More TCP connections per mount "
-                                   f"(nconnect {n} → 16) usually lifts the per-client limit. The workbench unmounts "
+                                   f"(nconnect {n} → {want}: {why}) usually lift the per-client limit. The workbench unmounts "
                                    f"{self.settings['protocols'][p]['path']} on every client and mounts it again "
-                                   "(the dataset stays on the view). Skipped automatically after 3 minutes.",
+                                   "(the dataset stays on the view). Skipped automatically after 3 minutes; the wait "
+                                   "does not use the goal's time.",
                          "from": cur, "to": new, "decision": None, "expires_at": time.time() + 180}
         self.log(f"Proposal: {self.proposal['title']} - waiting for your answer", "warn")
         self._decision.clear()
+        t0 = time.time()
         try:
             await asyncio.wait_for(self._decision.wait(), timeout=180)
         except asyncio.TimeoutError:
             self.proposal["decision"] = "skipped"
+        finally:
+            took = time.time() - t0
+            self._cooled += took                # the goal's clock stood still while waiting
+            if self.stage.get("ends_at"):
+                self.stage["ends_at"] += took
         ok = self.proposal.get("decision") == "approved" and not self._stop
         self.log(f"Remount {'approved' if ok else 'skipped'}", "info")
         self.proposal = None
         if not ok:
-            return False
+            return 0
         self._opts[p] = new
         c, mp = self.settings["protocols"][p], self.settings["protocols"][p]["path"]
 
@@ -1647,8 +1749,8 @@ class Workbench:
             await self._must(x, f"findmnt -n -o SOURCE,FSTYPE,OPTIONS -M {shlex.quote(mp)}", "checking the mount")
             await self._must(x, read_ahead_set(mp, c["read_ahead_kb"]), "setting read-ahead", sudo=True)
         await asyncio.gather(*(one(i, x) for i, x in enumerate(sessions)))
-        self.log(f"{PROTOS[p]}: remounted with nconnect=16 on {len(sessions)} client(s)", "ok")
-        return True
+        self.log(f"{PROTOS[p]}: remounted with nconnect={want} on {len(sessions)} client(s)", "ok")
+        return want
 
     # ---- restore
 

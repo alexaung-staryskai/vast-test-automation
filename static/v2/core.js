@@ -16,6 +16,9 @@
     args.forEach((a, i) => { out = out.split('{' + i + '}').join(a); });
     return out;
   };
+  /* Counts: V2.plural(n, '{0} goal', '{0} goals', ...more) picks the form for n (both forms are keys of V2.t), {0} is n,
+     {1}... are the extra values. Most of the 8 languages use one form; the language files can give both keys the same text. */
+  V2.plural = (n, one, many, ...more) => V2.t(+n === 1 ? one : many, n, ...more);
   const ESC = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
   V2.esc = (v) => String(v == null ? '' : v).replace(/[&<>"']/g, (c) => ESC[c]);
   /* html`...${x}...` escapes every value; wrap trusted markup with V2.raw(). Arrays are joined. */
@@ -38,17 +41,60 @@
   }
 
   /* ---------- formatting ---------- */
+  /* dates and numbers follow the language picked in the side menu, not the browser's */
+  V2.locale = () => { try { return Intl.DateTimeFormat.supportedLocalesOf([V2.lang]).length ? V2.lang : undefined; } catch (e) { return undefined; } };
+  /* seconds, ms or an ISO time ("+0000" offsets too) -> Date, or null */
+  V2.date = (ts) => {
+    if (ts == null || ts === '') return null;
+    const d = typeof ts === 'number' ? new Date(ts < 1e12 ? ts * 1000 : ts) : new Date(String(ts).replace(/([+-]\d\d)(\d\d)$/, '$1:$2'));
+    return isNaN(d) ? null : d;
+  };
   V2.fmt = {
     gbs: (v) => v == null ? '–' : (+v).toFixed(+v >= 100 ? 0 : 1) + ' GB/s',
     iops: (v) => v == null ? '–' : (+v >= 1e6 ? (v / 1e6).toFixed(2) + 'M' : +v >= 1e3 ? Math.round(v / 1e3) + 'k' : Math.round(v)) + ' IOPS',
-    num: (v, d) => v == null ? '–' : (+v).toLocaleString(undefined, { maximumFractionDigits: d == null ? 1 : d }),
-    when: (ts) => { if (!ts) return '–'; const d = new Date(typeof ts === 'number' && ts < 1e12 ? ts * 1000 : ts); return isNaN(d) ? String(ts) : d.toLocaleString(); },
+    num: (v, d) => v == null ? '–' : (+v).toLocaleString(V2.locale(), { maximumFractionDigits: d == null ? 1 : d }),
+    when: (ts) => { if (!ts) return '–'; const d = V2.date(ts); return d ? d.toLocaleString(V2.locale()) : String(ts); },
+    day: (ts) => { const d = V2.date(ts); return d ? d.toLocaleDateString(V2.locale(), { day: 'numeric', month: 'short' }) : '–'; },
     mins: (m) => m == null ? '–' : m >= 60 ? V2.t('{0} h {1} min', Math.floor(m / 60), Math.round(m % 60)) : V2.t('{0} min', Math.round(m)),
+  };
+  /* A goal's name built here, so it follows the language (the plan stores an English name). */
+  const GOAL_NAMES = { read_tp: '{0} read throughput', write_tp: '{0} write throughput', read_iops: '{0} read IOPS', write_iops: '{0} write IOPS' };
+  V2.goalName = (g) => (g && GOAL_NAMES[g.area] && g.protocol ? V2.t(GOAL_NAMES[g.area], V2.protoLabel(g.protocol)) : (g && g.name) || '');
+  /* Round settings in words ("64 threads, queue depth 4, 1 MiB blocks") instead of "t=64 qd=4 b=1m". */
+  V2.roundLabel = (label) => {
+    const m = /t=(\d+)/.exec(label || ''), q = /qd=(\d+)/.exec(label || ''), b = /\bb=([\w.]+)/.exec(label || '');
+    if (!m && !q && !b) return label || '';
+    const out = [];
+    if (m) out.push(V2.plural(+m[1], '{0} thread', '{0} threads'));
+    if (q) out.push(V2.t('queue depth {0}', q[1]));
+    if (b) out.push(V2.t('{0} blocks', b[1].replace(/^(\d+)([kmg])$/i, (_, n, u) => n + ' ' + ({ k: 'KiB', m: 'MiB', g: 'GiB' })[u.toLowerCase()])));
+    return out.join(' · ');
   };
   V2.areaLabel = (a) => ({ read_tp: 'Read throughput', write_tp: 'Write throughput', read_iops: 'Read IOPS', write_iops: 'Write IOPS' })[a] || a;
   V2.protoLabel = (p) => ({ nfs3: 'NFSv3', nfs4: 'NFSv4.1', s3: 'S3' })[p] || p;
   V2.unit = (a) => /iops/.test(a) ? 'IOPS' : 'GB/s';
   V2.value = (a, v) => /iops/.test(a) ? V2.fmt.iops(v) : V2.fmt.gbs(v);
+
+  /* ---------- error text ---------- */
+  /* Raw API or system errors ("GET /views/10/ failed (404)") are not for newcomers: with Advanced mode off they are
+     replaced by a plain sentence with the next step; the raw text stays for Advanced mode. */
+  const RAW_ERR = /\b(GET|POST|PUT|PATCH|DELETE) \/|failed \(\d{3}\)|\bHTTP\s?\d{3}\b|Traceback|Errno|Exception\b|status code \d{3}|ECONNREFUSED|Max retries|HTTPSConnectionPool|object has no attribute/;
+  V2.isRawError = (m) => RAW_ERR.test(String(m || ''));
+  V2.plainError = function (m) {
+    const s = String(m || '');
+    if (!V2.isRawError(s)) return s;
+    if (/\/views\/[^ ]*\s+failed \(404\)/.test(s)) return V2.t('The test area is missing on the cluster. Set it up again in Test area.');
+    if (/\/(vippools|tenants|qospolicies|users|groups)\/[^ ]*\s+failed \(404\)/.test(s)) return V2.t('Part of the test area is missing on the cluster. Set it up again in Test area.');
+    if (/\((401|403)\)|\b(401|403)\b/.test(s)) return V2.t('The cluster refused the login. Check the user name and password in Cluster connection.');
+    if (/timed? ?out|ECONNREFUSED|Max retries|HTTPSConnectionPool|Connection (refused|reset)|Name or service not known/i.test(s)) return V2.t('The cluster did not answer. Check its address and the network in Cluster connection, then try again.');
+    return V2.t('The cluster or a machine gave an unexpected answer. Try again; if it happens again, look in Logs or turn on Advanced mode to see the details.');
+  };
+  /* Error text as markup: the plain sentence, and the raw text in a details block shown only in Advanced mode. */
+  V2.errorHtml = function (m) {
+    const s = String(m || '');
+    if (!V2.isRawError(s)) return V2.html`${s}`;
+    return V2.html`${V2.plainError(s)}<details class="adv-only small"><summary>${V2.t('Technical details')}</summary><span class="mono">${s}</span></details>`;
+  };
 
   /* ---------- API ---------- */
   V2.api = async function (method, path, body, opts) {
@@ -60,7 +106,9 @@
     if (!r.ok) {
       let msg = data && data.detail !== undefined ? data.detail : data || r.statusText;
       if (typeof msg !== 'string') msg = Array.isArray(msg) ? msg.map((m) => m.msg || JSON.stringify(m)).join('; ') : JSON.stringify(msg);
-      const err = new Error(msg); err.status = r.status; err.data = data;
+      const raw = msg;
+      if (!V2.adv && V2.isRawError(msg)) msg = V2.plainError(msg);
+      const err = new Error(msg); err.status = r.status; err.data = data; err.raw = raw;
       if (!(opts && opts.quiet)) V2.toast(msg, 'bad');
       throw err;
     }
@@ -96,6 +144,37 @@
       if (o.input) V2.$('#askin', d).focus();
     });
   };
+  /* ---------- help ---------- */
+  V2.MANUAL_URL = 'https://github.com/alexaung-staryskai/vast-test-automation/blob/version-2/docs/v2/manual.md';
+  const GLOSSARY = [
+    ['Goal', 'One thing to measure, for example NFSv3 read throughput, with a target (at least this much) and the minutes it may take.'],
+    ['Round', 'One short test with one set of settings (threads, queue depth, block size). The tuner runs rounds one after another and keeps the settings that do best.'],
+    ['Steady figure', 'The middle (median) of the rounds that used the best settings. It goes in the report because it is fairer than the single best round. It needs at least 2 such rounds; with 1 round the figure is not confirmed yet.'],
+    ['Spread', 'How much the rounds with the best settings differed, from the lowest to the highest, in percent. Up to 5% means the figure is repeatable.'],
+    ['Machine', 'A test client: a Linux machine that mounts the cluster and runs the test tool.'],
+    ['Coordinator', 'The first machine ticked in a plan. It sends the commands to the other machines and adds up their results.'],
+    ['Connections per mount (nconnect)', 'How many TCP connections each machine opens for one NFS mount. More connections can carry more data.'],
+    ['QoS', 'A speed limit the cluster can set on the test area. When the result is close to this limit, the limit and not the cluster held it back.'],
+    ['Address pool (VIP pool)', 'The range of virtual IP addresses the cluster answers on for the test area. The machines mount the cluster through these addresses.'],
+  ];
+  V2.glossary = function () {
+    const d = document.createElement('dialog');
+    d.setAttribute('aria-labelledby', 'glossH');
+    V2.set(d, V2.html`<h2 id="glossH">${V2.t('Words used in the app')}</h2>
+      <dl class="gloss">${GLOSSARY.map(([w, x]) => V2.html`<dt>${V2.t(w)}</dt><dd>${V2.t(x)}</dd>`)}</dl>
+      <p class="small"><a href="${V2.MANUAL_URL}" target="_blank" rel="noopener noreferrer">${V2.t('Open the manual')}</a></p>
+      <div style="display:flex;justify-content:flex-end;margin-top:12px"><button class="btn" value="close">${V2.t('Close')}</button></div>`);
+    document.body.appendChild(d);
+    const done = () => { d.close(); d.remove(); };
+    d.addEventListener('cancel', done);
+    d.querySelector('[value=close]').onclick = done;
+    d.showModal();
+    d.querySelector('[value=close]').focus();
+  };
+  /* a small button that opens the glossary; any element with data-glossary does */
+  V2.glossaryButton = () => V2.html`<button type="button" class="btn sm" data-glossary>${V2.t('What do these words mean?')}</button>`;
+  document.addEventListener('click', (e) => { const g = e.target.closest && e.target.closest('[data-glossary]'); if (g) { e.preventDefault(); V2.glossary(); } });
+
   /* Repeating work that stops when the screen changes, or when fn returns false. */
   V2.every = function (ms, fn) { let stop = false; const tick = async () => { if (stop) return; try { if (await fn() === false) stop = true; } catch (e) { /* keep going */ } if (!stop) timers.push(setTimeout(tick, ms)); }; tick(); cleanups.push(() => { stop = true; }); };
   V2.onLeave = (fn) => cleanups.push(fn);
@@ -156,6 +235,8 @@
     out.push(`<div class="sidefoot">
       <button class="switch" role="switch" id="advsw" aria-checked="${V2.adv}"><span style="flex:1">${V2.esc(t('Advanced mode'))}<small>${V2.esc(t('consoles, commands, raw settings'))}</small></span><span class="knob"></span></button>
       ${siteMode ? `<a class="nv" href="#/settings" style="padding:6px 0">${V2.esc(t('App settings'))}</a>` : ''}
+      <a class="nv" href="${V2.MANUAL_URL}" target="_blank" rel="noopener noreferrer" style="padding:6px 0">${V2.esc(t('Help'))}<span class="tail">${V2.esc(t('manual'))}</span></a>
+      <button class="nv" data-glossary style="padding:6px 0">${V2.esc(t('Glossary'))}</button>
       <a class="nv adv-only" href="/classic" style="padding:6px 0">${V2.esc(t('Classic screens'))}</a>
       <label class="fld">${V2.esc(t('Language'))}<select class="in" id="langsel" aria-label="${V2.esc(t('Language'))}">${LANGS.map(([c, n]) => `<option value="${c}"${c === V2.lang ? ' selected' : ''}>${n}</option>`).join('')}</select></label>
     </div>`);
@@ -172,12 +253,16 @@
   async function render() {
     timers.forEach(clearTimeout); timers = []; cleanups.forEach((f) => { try { f(); } catch (e) { /* ignore */ } }); cleanups = [];
     const path = (location.hash || '#/').slice(1) || '/';
+    if (path === 'main') { history.replaceState(null, '', lastPath ? '#' + lastPath : '#/'); focusMain(); return; }
+    lastPath = path;
     let [route, params] = match(path);
     await V2.refreshSite();
     if (route && route.site && !V2.site) { V2.toast(V2.t('Open a site first.')); route = null; location.hash = '#/'; return; }
     if (!route) [route, params] = match('/');
     current = route;
     const nav = V2.$('nav.side'); nav.innerHTML = navHtml(route); wireNav();
+    nav.setAttribute('aria-label', V2.t('Main'));
+    const skip = V2.$('a.skip'); if (skip) skip.textContent = V2.t('Skip to content');
     const main = V2.$('main');
     main.innerHTML = ''; main.scrollTop = 0; window.scrollTo(0, 0);
     document.title = (route && route.title ? V2.t(route.title) + ' · ' : '') + 'VAST Test Bench';
@@ -195,6 +280,10 @@
   };
   V2.crumb = (...parts) => V2.html`<a href="#/site">${V2.site ? V2.site.name : ''}</a>${parts.map((p) => V2.html` / ${p}`)}`;
 
+  let lastPath = null;
+  /* "Skip to content" moves the keyboard focus to the screen without changing the route */
+  function focusMain() { const m = V2.$('main'); if (m) m.focus(); }
+  document.addEventListener('click', (e) => { const a = e.target.closest && e.target.closest('a.skip'); if (a) { e.preventDefault(); focusMain(); } });
   window.addEventListener('hashchange', render);
   window.addEventListener('DOMContentLoaded', async () => { applyAdv(); await loadLang(V2.lang); render(); });
 })();

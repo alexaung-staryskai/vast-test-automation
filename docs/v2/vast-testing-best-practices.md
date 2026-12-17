@@ -24,7 +24,8 @@ Source keys (used below):
 - One TCP connection ≈ 2.5 GB/s (VAST also quotes 2-3 GB/s per plain mount; ~2 GB/s read, ~1 GB/s write) -> a single connection cannot fill 100 Gb. [BENCH] [BLOG] [TUNE]
 - nconnect, TCP: 8 per 100 Gb (4 @40G, 8 @100G, 16 @200G, 32 @400G) -> spreads load over enough connections for line rate. [MP] [MNT]
 - nconnect, RDMA: sources differ. [MNT]: 4 @100G, 8 @200G. [MP]: 2 per 100 Gb, minimum 8. Use the larger (min 8) when multipath is on.
-- Kernel (in-box) NFS caps nconnect at 16; nconnect=16 reached ~11 GB/s on one 100 Gb NIC. VAST NFS driver allows up to 64. [NFS5] [BENCH] [BLOG]
+- Kernel (in-box) NFS caps nconnect at 16 [NFS5]; nconnect=16 reached ~11 GB/s on one 100 Gb NIC [BLOG]. The VAST NFS driver allows up to 64 [BENCH] (the 64 is in [BENCH], not in [MNT]).
+- The tuner and the advisor share one rule (advisor.nconnect_for): TCP about 8 per 100 Gb, RDMA 2 per 100 Gb with at least 8, never above the client's maximum (16 kernel, 64 VAST driver). A value above the maximum is flagged, never called enough.
 - Missing nconnect in `mount -t nfs` output means nconnect=1 -> always verify after mounting. [BENCH]
 - remoteports=<VIP range> or remoteports=dns (VAST driver) -> one mount uses every CNode; without it a mount hits one VIP/CNode. [MP] [MNT] [LB]
 - Without the VAST driver: vers=3,nconnect=16 to one VIP per client, and at least as many clients as CNodes (2x for dual-NIC CNodes). [FIO]
@@ -33,22 +34,24 @@ Source keys (used below):
 - vers=3 by default -> VAST says v3 is faster; use v4.1 only if its features are needed; no pNFS. [BENCH]
 - proto=tcp first -> RDMA (RoCEv2) needs a fully lossless network or risks hangs; RDMA uses less CPU when it works. [BENCH] [MNT]
 - rsize/wsize: leave at 1 MiB (VAST default rsize 1 MB; Linux max 1 MiB). [TUNE] [NFS5]
-- read_ahead_kb=4096 (default 128 KB hurts sequential buffered reads); try up to 15360 for streaming; small for random. Set via /sys/class/bdi/<dev>/read_ahead_kb. [RA] [TUNE]
+- read_ahead_kb=4096 (default 128 KB hurts sequential buffered reads); try up to 15360 for streaming; small for random. Set via /sys/class/bdi/<dev>/read_ahead_kb. [RA] [TUNE] The workbench's default of 16384 KB is **not a VAST value** (our choice; VAST says 4096, up to 15360); the suggestions now stay within 4096-15360.
 - read_ahead_kb has no effect on --direct runs -> only tune it for buffered tests. **[UNVERIFIED]** (kernel behaviour, not stated by VAST)
 
 ## 2. Dataset size, caching, duration
 - Use --direct / direct=1 -> bypasses client page cache; VAST writes are always stable so it is safe. [BENCH] [FIO]
-- Write ≈ 4 TB per DBox before read tests -> data must leave the SCM write buffer and land on SSD, or reads are flattered. [BENCH] [S3]
-- Dataset ≥ 2x total client RAM for buffered tests -> cache cannot hold it. **[UNVERIFIED]** no primary source gives 2x; VAST relies on direct I/O plus the 4 TB/DBox rule.
+- Write ≈ 4 TB per DBox before read tests -> data must leave the SCM write buffer and land on the SSDs. Reads served from SCM are *limited*, not flattered: a cluster has only a few SCM devices, so the read figure would not show what the SSDs can do. [BENCH] [S3]
+- The tuner writes max(4 TB x DBoxes, 2x total client RAM, 64 GB per client) per protocol, once, before the goals' clock starts. Goal minutes and which goals run never change it. When writing it would take more than 30 min at the realistic write speed (30 min is **our choice**), it writes what 30 min allows, never less than 2x RAM, and warns that reads may partly come from the SCM write buffer; when the quota can't hold it, it says so too.
+- Dataset ≥ 2x total client RAM for buffered tests -> cache cannot hold it. **[UNVERIFIED]** no primary source gives 2x; VAST relies on direct I/O plus the 4 TB/DBox rule. Every goal figure is direct I/O; the one buffered read round is tried only when the dataset is at least 2x RAM, and shown apart.
 - Incompressible data (elbencho default; fio refill_buffers=1, randrepeat=0) -> VAST dedupe/similarity would inflate results on zeros. [BENCH] [S3] [FIO]
 - Run length: vperfcheck defaults 1 min per test and grows the dataset until the write phase lasts ≥ 60 s. [VPC]
 - fio warm-up: ramp_time excludes the first N s from stats; time_based + runtime loops for a fixed time. [FIODOC] Value (e.g. 30 s ramp, 120-300 s run) **[UNVERIFIED]**.
 - Cool-down / cache drop between phases: elbencho --sync --dropcache (root) drops client caches only, not server cache. [ELB]
-- Small-block writes fragment files and slow later large reads -> recreate files between runs or run block sizes high to low (write, read, randread, randwrite). [FIO]
+- Small-block writes fragment files and slow later large reads -> recreate files between runs or run block sizes high to low (write, read, randread, randwrite). [FIO] The tuner's area order is write throughput, read throughput, read IOPS, write IOPS.
 
 ## 3. Throughput vs IOPS tests
 - Throughput: 1 MiB blocks (elbencho default), --direct, -t $(nproc), --iodepth 16, ~20G per file. [BENCH]
-- Larger throughput blocks (8M/16M) are used in vperfcheck/S3 examples. [VPC] [S3]
+- Larger throughput blocks (8M/16M) are used in vperfcheck/S3 examples. [VPC] [S3] The tuner's 64m S3 block step is **not in VAST's pages** (the S3 guide uses 16m).
+- Client memory: each thread holds queue depth x block size of buffers [S3] [ELB]. The tuner skips any round where threads x queue depth x block size is above 25 % of the smallest client's memory (25 % is **our choice**).
 - Small block: VAST examples use 8k (fio default) with same threads/iodepth; vperfcheck sample uses 4K. [BENCH] [VPC]
 - Low concurrency is the most common cause of poor results -> raise threads x iodepth before blaming the cluster. [BENCH]
 - Files: one file goes to one CNode (without spread_*) -> use many files (16 per client multi-client, 256 with remoteports). [BENCH]
@@ -74,7 +77,7 @@ Source keys (used below):
 - Throughput expectations come from VAST's sizer, not a fixed figure. [TRBL]
 - Latency SLO guide: read 4 ms @≤50% / 8 ms @≤80% of max; write 10/15 ms; create 3/6 ms; getattr 0.3/0.6 ms. [TRBL]
 - QoS on a view: Max, Burst (~5x Max) and Credit (~60 s of burst) -> short tests can run in burst and overstate sustained figures; check the view's policy and qos wait metric. [QOS] (benchmark impact is our inference)
-- vperfcheck: VAST's elbencho wrapper; profiles file-read/write-bw/iops/lat and s3-read-bw/iops/lat, s3-write-bw; needs passwordless SSH; flags --dir, --prep auto, --test, --time (1m), --threads, --block, --direct, --iodepth; saves csv/json + exact elbencho commands in results/. VAST recommends it before custom tests. [VPC] [TRBL] [FIO]
+- vperfcheck: VAST's elbencho wrapper; profiles file-read/write-bw/iops/lat and s3-read-bw/iops/lat, s3-write-bw; needs passwordless SSH; flags --dir, --prep auto, --test, --time (1m), --threads, --block, --direct, --iodepth; saves csv/json + exact elbencho commands in results/. [VPC] [TRBL] [FIO] Running it before custom tests is **our advice [UNVERIFIED]**: [VPC] does not say VAST recommends that.
 
 ## 6. S3 on VAST
 - Pass every VIP via --s3endpoints (e.g. http://x.x.x.[1-8]). [S3]
@@ -89,7 +92,14 @@ Source keys (used below):
 - elbencho "last done" = aggregate result; "first done" = fastest worker; the gap shows tail/imbalance. [ELB] [S3]
 - Save --csvfile/--jsonfile/--resfile (appends, not overwrites). [S3] [ELB]
 - Report: protocol, mount options, clients x threads x iodepth, block size, file count/size, GB/s, IOPS, avg + max latency, CPU. [VPC] lists these columns.
-- Run each test ≥ 3 times and report the median, plus min/max spread. **[UNVERIFIED]** (no primary source; standard practice).
+- Run each test ≥ 3 times and report the median, plus min/max spread. **[UNVERIFIED]** (no primary source; standard practice). The tuner runs the kept settings at least 2 more times after tuning, so each goal's figure is the median of 3 or more rounds at the kept settings only (never a dropped setting); with fewer than 3 the result says "not confirmed" and shows no spread.
+
+## Values the tuner uses that are our own (not from VAST)
+- Keep a change when it is at least 3 % better; 2 confirmation rounds; about 10 s of overhead per round.
+- Goal minutes: about 10 rounds for a throughput goal and 7 for an IOPS goal (12 and 9 min with 60 s rounds).
+- "Limited by: QoS limit" only when the figure is 90-105 % of the QoS cap.
+- Realistic targets: 88 % of the line rate for reads, 75 % for writes, 4 % less at MTU 1500.
+- Read-ahead 16384 KB default, the 64m S3 block step, the 25 % memory cap and the 30-min dataset write cap (see above).
 
 ## Rules for the tuner
 Format: condition -> action -> reason -> source
@@ -106,9 +116,9 @@ Format: condition -> action -> reason -> source
 10. proto=rdma and network not confirmed lossless -> suggest TCP first -> RDMA can hang on lossy fabric -> [BENCH]
 11. NFSv3 heavy data I/O and metadata test in same run -> add mdconnect=2 (+2 nconnect) -> avoids metadata starvation -> [MP]
 12. mount shows no nconnect after mounting -> flag "nconnect=1 in effect" -> option was not applied -> [BENCH]
-13. buffered sequential read test and read_ahead_kb < 4096 -> set 4096 -> 128 KB default throttles reads -> [RA]
+13. buffered sequential read test and read_ahead_kb < 4096 -> set 4096 (up to 15360) -> 128 KB default throttles reads -> [RA]
 14. any bandwidth/IOPS test -> --direct / direct=1 -> removes client cache effects -> [BENCH] [FIO]
-15. read test planned and written data < 4 TB x DBoxes -> grow prep write -> reads otherwise served from SCM buffer -> [BENCH] [S3]
+15. read test planned and written data < 4 TB x DBoxes -> grow prep write -> reads otherwise served from the few SCM devices, not the SSDs -> [BENCH] [S3]
 16. buffered test and dataset < 2 x total client RAM -> grow dataset -> cache would inflate reads -> **[UNVERIFIED]**
 17. threads x iodepth per client < nproc x 16 for throughput -> raise to -t $(nproc) --iodepth 16 -> low concurrency is the top cause of poor results -> [BENCH]
 18. file count per client < 16 (or < 256 with one remoteports mount) -> raise -> spreads I/O across CNodes -> [BENCH]
@@ -123,4 +133,6 @@ Format: condition -> action -> reason -> source
 27. S3 object size / block size > 10,000 -> raise block -> multipart part limit -> [S3]
 28. S3 target bandwidth -> plan ~10 GB/s per CNode, clients = target / client NIC rate -> [S3]
 29. mixed read/write workload -> report read and write separately and note shared capacity -> writes cap reads -> [BENCH] [TRBL]
-30. reporting -> use elbencho "last done", ≥ 3 runs, show median and spread -> last done is the aggregate; median is **[UNVERIFIED]** -> [ELB]
+30. reporting -> use elbencho "last done", ≥ 3 runs at the kept settings, show median and spread -> last done is the aggregate; median is **[UNVERIFIED]** -> [ELB]
+31. areas -> write throughput, read throughput, read IOPS, write IOPS -> random writes fragment the files the throughput read uses -> [FIO]
+32. threads x queue depth x block size > 25 % of client memory -> skip that round -> the client could run out of memory -> [S3] [ELB] (25 % **our choice**)

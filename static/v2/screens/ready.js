@@ -103,7 +103,7 @@
     const val = (k) => v[k] == null ? '' : v[k];
     V2.set(main, h`${V2.header({ crumb: crumb(1), title: t('Cluster connection'),
       lead: t("The app talks to the cluster's management service (VMS) to set up the test area and to read live speeds during a run."),
-      actions: h`<a class="pri" href="#/site/test-area">${t('Next: test area')}</a>` })}
+      actions: h`<a class="btn" href="#/site/test-area">${t('Next: test area')}</a>` })}
       ${stepper('cluster', S.st)}
       <div class="grid2">
         <form class="tile" id="vmsForm" autocomplete="off" novalidate>
@@ -168,7 +168,7 @@
       } else {
         const expired = /expired|invalid.*token/i.test(r.error || '');
         V2.set(box, h`<div style="display:flex;align-items:center;gap:10px">${dot('bad')}<h2>${t('Could not connect')}</h2></div>
-          <p class="lead">${r.error}</p><p class="small muted mono">${r.full || ''}</p>
+          <p class="lead">${V2.errorHtml(r.error)}</p>${r.full ? h`<p class="small muted mono adv-only">${r.full}</p>` : ''}
           <ul class="small" style="color:var(--text2)">${expired ? h`<li>${t('The token has expired or is wrong. Ask a cluster admin for a new API token and paste it above.')}</li>` : ''}
             <li>${t('Check the address: it must start with https:// and be reachable from this laptop (VPN on?).')}</li>
             <li>${t('Check the user name and password, or the token.')}</li>
@@ -207,9 +207,9 @@
       V2.set(sum, h`<div style="display:flex;flex-wrap:wrap;gap:12px;align-items:center">
           <div style="flex:1;min-width:260px"><div class="h">${t('Next: the test area')}</div>
             <h2>${state.active ? t('Test area {0}', state.active.name) : t('No test area on this cluster yet')}</h2>
-            <p class="lead">${state.running_all ? t('Setting up now…') : done === total && total ? t('All {0} setup steps are done.', total)
-              : t('{0} of {1} setup steps done. Setting up creates a separate tenant, addresses, a folder and a bucket just for testing.', done, total)}</p>
-            ${failed ? h`<p class="small" style="color:var(--red)">${t('Step "{0}" failed: {1}', failed.name, state.res[failed.id].error || '')}</p>` : ''}
+            <p class="lead">${state.running_all ? t('Setting up now…') : done === total && total ? V2.plural(total, 'The {0} setup step is done.', 'All {0} setup steps are done.')
+              : V2.plural(total, '{1} of {0} setup step done. Setting up creates a separate tenant, addresses, a folder and a bucket just for testing.', '{1} of {0} setup steps done. Setting up creates a separate tenant, addresses, a folder and a bucket just for testing.', done)}</p>
+            ${failed ? h`<p class="small" style="color:var(--red)">${t('Step "{0}" failed:', t(failed.name))} ${V2.errorHtml(state.res[failed.id].error || '')}</p>` : ''}
             <div class="steps" aria-hidden="true">${state.steps.map((s) => { const r = state.res[s.id]; const c = !r ? '' : ['passed', 'reused'].includes(r.status) ? 'ok' : r.status === 'failed' ? 'bad' : ['running', 'queued'].includes(r.status) ? 'run' : ''; return h`<span class="seg ${c}"></span>`; })}</div>
           </div>
           <div style="display:flex;gap:10px;flex-wrap:wrap"><button class="btn" id="runAllHere"${state.running_all ? raw(' disabled') : ''}>${done ? t('Run setup again') : t('Set up test area')}</button>
@@ -226,7 +226,7 @@
     }
     async function runAll(btn, redraw) {
       const ok = await V2.ask({ title: t('Set up the test area on the cluster?'), ok: t('Set up'),
-        body: t('The app creates a tenant, logins, a VIP pool, a space limit, a speed limit, access rules, a folder and a bucket, one after another. Nothing else on the cluster is touched. If a name is already taken, the step stops and tells you.') });
+        body: t('The app creates a tenant, logins, an address pool (VIP pool), a space limit, a speed limit, access rules, a folder and a bucket, one after another. Nothing else on the cluster is touched. If a name is already taken, the step stops and tells you.') });
       if (!ok) return;
       await busy(btn, t('Setting up…'), async () => {
         let stop = false;
@@ -257,7 +257,7 @@
   const OBJECTS = [
     { key: 'tenant', label: 'Tenant', steps: ['tenant'], val: (r) => r.tenant_name, note: 'holds everything below' },
     { key: 'logins', label: 'Logins', steps: ['admin_role', 'tenant_admin', 's3_user', 's3_keys'], val: (r) => r.tenant_admin_username + ', ' + t('S3 user {0}', r.s3_user_name), note: 'admin login, its role, S3 user and keys' },
-    { key: 'vip', label: 'Addresses', steps: ['vip', 'vippool'], val: (r, x) => x.vipText || r.vip_pool_name, note: 'the test addresses (VIPs) the machines connect to' },
+    { key: 'vip', label: 'Address pool', steps: ['vip', 'vippool'], val: (r, x) => x.vipText || r.vip_pool_name, note: 'the address pool (VIP pool) the machines connect through' },
     { key: 'quota', label: 'Space limit', steps: ['quota'], val: (r) => V2.t('{0} (hard)', raw0(r.quota_hard_limit)), note: 'room for every plan' },
     { key: 'qos', label: 'Speed limits', steps: ['qos'], val: (r) => t('read {0}, write {1}', raw0(r.qos_read_limit), raw0(r.qos_write_limit)), note: 'lift them while testing' },
     { key: 'vp', label: 'Access rules', steps: ['view_policy'], val: (r) => r.view_policy_name, note: 'who may use the folder' },
@@ -273,7 +273,7 @@
 
     V2.set(main, h`${V2.header({ crumb: crumb(2), title: t('Test area'),
       lead: t('A walled-off space on the cluster just for testing: its own tenant, addresses, folder and bucket. Nothing else on the cluster is touched.'),
-      actions: h`<button class="btn" id="showLogins" aria-expanded="false">${t('Show logins')}</button><button class="btn" id="exportRec">${t('Export setup record')}</button><a class="pri" href="#/site/machines">${t('Next: machines')}</a>` })}
+      actions: h`<button class="btn" id="showLogins" aria-expanded="false">${t('Show logins')}</button><button class="btn" id="exportRec">${t('Export setup record')}</button><a class="btn" id="nextMachines" href="#/site/machines">${t('Next: machines')}</a>` })}
       <div id="stepper"></div>
       <div class="tile" id="logins" hidden aria-live="polite"></div>
       <div class="tile" id="objects"></div>
@@ -284,7 +284,8 @@
       <div class="tile"><div class="h">${t('Done testing?')}</div><p class="lead">${t('Clean up removes only what the app made here, after a preview of each item.')}</p>
         <a class="btn" href="#/site/cleanup">${t('Clean up test area')}</a></div>`);
     const $ = (s) => V2.$(s, main);
-    const drawStepper = () => V2.set($('#stepper'), stepper('area', S.st));
+    /* one primary action: "Set up" until the test area is ready, then "Next: machines" */
+    const drawStepper = () => { V2.set($('#stepper'), stepper('area', S.st)); const nx = $('#nextMachines'); if (nx) nx.className = S.st.area === 'ok' ? 'pri' : 'btn'; };
     drawStepper();
 
     /* --- logins (secrets on demand) --- */
@@ -314,7 +315,8 @@
     function drawObjects() {
       const r = S.cfg.resolved_vars || {}, vars = S.cfg.vars || {};
       const p = vipCur && vipCur.pool, c = vipCur && (vipCur.choice || (vipData && vipData.proposal));
-      const vipText = p && p.ips && p.ips.length ? t('{0} – {1} ({2} VIPs)', p.ips[0], p.ips[p.ips.length - 1], p.ips.length) : c ? t('{0} – {1} ({2} VIPs, not created yet)', c.start, c.end, c.count) : '';
+      const vipText = p && p.ips && p.ips.length ? V2.plural(p.ips.length, '{1} – {2} ({0} address)', '{1} – {2} ({0} addresses)', p.ips[0], p.ips[p.ips.length - 1])
+        : c ? V2.plural(c.count, '{1} – {2} ({0} address, not created yet)', '{1} – {2} ({0} addresses, not created yet)', c.start, c.end) : '';
       const all = S.steps.length, done = S.doneSteps;
       const state = (steps) => {
         const st = steps.map((id) => (S.res[id] || {}).status || 'pending');
@@ -326,7 +328,7 @@
       };
       V2.set($('#objects'), h`<div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center">
           <h2 style="flex:1">${t('What the app creates')}</h2>
-          <span class="pill ${done === all && all ? 'ok' : done ? 'warn' : ''}">${done === all && all ? t('All {0} steps done', all) : t('{0} of {1} steps done', done, all)}</span>
+          <span class="pill ${done === all && all ? 'ok' : done ? 'warn' : ''}">${done === all && all ? V2.plural(all, 'The {0} step is done', 'All {0} steps done') : V2.plural(all, '{1} of {0} step done', '{1} of {0} steps done', done)}</span>
           <button class="btn sm" id="avail">${t('Check names are free')}</button>
           <button class="btn sm" id="editNames" aria-expanded="${editNames}">${editNames ? t('Close names') : t('Edit names')}</button></div>
         <div id="availOut" aria-live="polite"></div>
@@ -343,8 +345,8 @@
           const head = a.status === 'available' ? [dot('ok'), t('Every name is free on the cluster.')] : a.status === 'mine' ? [dot('ok'), t('These names were made by this site already.')]
             : a.status === 'in_use' ? [dot('bad'), t('Some names are already taken on the cluster. Change the test area name, or re-use them (Site settings › Test area › If an item already exists).')] : [dot('warn'), t('The names could not all be checked.')];
           V2.set(out, h`<div class="why" style="margin-top:10px">${head[0]} ${head[1]}
-            ${bad.length ? h`<ul class="small">${bad.map((i) => h`<li>${i.what}: <span class="mono">${i.name}</span> · ${i.state === 'leftover' ? t('left over from an earlier delete') : i.state === 'in_use' ? t('in use') : t('could not be checked')}${i.msg ? ' · ' + i.msg : ''}</li>`)}</ul>` : ''}</div>`);
-        } catch (err) { V2.set(out, h`<div class="why" style="margin-top:10px">${dot('bad')} ${errText(err)}</div>`); }
+            ${bad.length ? h`<ul class="small">${bad.map((i) => h`<li>${i.what}: <span class="mono">${i.name}</span> · ${i.state === 'leftover' ? t('left over from an earlier delete') : i.state === 'in_use' ? t('in use') : t('could not be checked')}${i.msg ? h` · ${V2.errorHtml(i.msg)}` : ''}</li>`)}</ul>` : ''}</div>`);
+        } catch (err) { V2.set(out, h`<div class="why" style="margin-top:10px">${dot('bad')} ${V2.errorHtml(err.raw || errText(err))}</div>`); }
       });
       if (editNames) drawNames();
     }
@@ -357,11 +359,12 @@
         if (k === 'view_policy_flavor') ctl = h`<select class="in" data-var="${k}">${FLAVORS.map(([x, l]) => h`<option value="${x}"${x === v ? raw(' selected') : ''}>${t(l)}</option>`)}</select>`;
         else if (k === 'view_protocols') ctl = h`<span style="display:flex;gap:14px;padding:8px 0" role="group" aria-label="${t(label)}">${[['NFS', 'NFSv3'], ['NFS4', 'NFSv4'], ['S3', 'S3']].map(([x, l]) => h`<label><input type="checkbox" data-proto="${x}"${(Array.isArray(v) ? v : []).includes(x) ? raw(' checked') : ''}> ${l}</label>`)}</span>`;
         else ctl = h`<input class="in" data-var="${k}" value="${typeof v === 'object' ? JSON.stringify(v) : v}"${/password/.test(k) ? raw(' type="password" autocomplete="new-password"') : ''} spellcheck="false">`;
-        const shown = typeof v === 'string' && v.includes('${') ? h`<span class="hint">${t('Becomes {0}', String(r[k] == null ? '' : r[k]))}</span>` : '';
+        const shown = typeof v === 'string' && v.includes('${') ? h`<span class="hint adv-only">${t('Becomes {0}', String(r[k] == null ? '' : r[k]))}</span>` : '';
         return h`<label class="fld">${t(label)}${ctl}${hint ? h`<span class="hint">${t(hint)}</span>` : ''}${shown}</label>`;
       };
       V2.set($('#namesForm'), h`<div style="margin-top:14px;border-top:1px solid var(--line2);padding-top:14px">
-        <p class="small muted">${t('Changes apply to the next setup run at once. ${vars.tenant_name} in a name follows the test area name. Save as site default to keep them after a restart.')}</p>
+        <p class="small muted">${t('Changes apply to the next setup run at once. Names that contain the test area name follow it when it changes. Save as site default to keep them after a restart.')}</p>
+        <p class="small muted adv-only">${t('${vars.tenant_name} in a name is replaced by the test area name.')}</p>
         <div class="form">${NAME_FIELDS.map(field)}</div>
         <div style="margin-top:12px;display:flex;gap:10px;align-items:center"><button class="btn" id="saveNames">${t('Save as site default')}</button><span class="small muted" id="namesMsg" aria-live="polite"></span></div></div>`);
       const setVar = async (k, val) => {
@@ -376,7 +379,7 @@
         setVar('view_protocols', JSON.stringify(sel)); }; });
       $('#saveNames').onclick = (e) => busy(e.currentTarget, t('Saving…'), async () => {
         const res = await V2.post('/api/vars/save');
-        V2.set($('#namesMsg'), res.changed.length ? t('Saved {0} values as this site\'s defaults.', res.changed.length) : t('Nothing changed.'));
+        V2.set($('#namesMsg'), res.changed.length ? V2.plural(res.changed.length, 'Saved {0} value as this site\'s default.', 'Saved {0} values as this site\'s defaults.') : t('Nothing changed.'));
       });
     }
     drawObjects();
@@ -391,20 +394,20 @@
       if (d && d.cells) {
         const nets = []; d.cells.forEach((c, i) => { if (i % 256 === 0) nets.push([]); nets[nets.length - 1].push(c); });
         const cell = (c0) => {
-          const c = !own.size ? c0 : own.has(c0.ip) ? Object.assign({}, c0, { state: 'proposed', holder: t("this test area's VIP pool") }) : c0.state === 'proposed' ? Object.assign({}, c0, { state: 'free' }) : c0;
+          const c = !own.size ? c0 : own.has(c0.ip) ? Object.assign({}, c0, { state: 'proposed', holder: t("this test area's address pool") }) : c0.state === 'proposed' ? Object.assign({}, c0, { state: 'free' }) : c0;
           const last = c.ip.split('.').pop();
           const what = c.holder || (c.state === 'proposed' ? t('your test address') : c.state === 'outside' ? t('outside the allowed ranges') : t('free: click to start the block here'));
           return h`<button type="button" class="rd-ip ${c.state}" data-ip="${c.ip}" title="${c.ip}: ${what}" aria-label="${c.ip}: ${what}"${c.state === 'used' || c.state === 'outside' ? raw(' disabled') : ''}>${last}</button>`;
         };
-        map = h`<div class="rd-legend small"><span><i class="rd-ip used"></i>${t('Used by the cluster')}</span><span><i class="rd-ip proposed"></i>${t('Your {0} test addresses', d.ip_count)}</span><span><i class="rd-ip free"></i>${t('Free')}</span><span><i class="rd-ip outside"></i>${t('Not allowed')}</span></div>
+        map = h`<div class="rd-legend small"><span><i class="rd-ip used"></i>${t('Used by the cluster')}</span><span><i class="rd-ip proposed"></i>${V2.plural(d.ip_count, 'Your {0} test address', 'Your {0} test addresses')}</span><span><i class="rd-ip free"></i>${t('Free')}</span><span><i class="rd-ip outside"></i>${t('Not allowed')}</span></div>
           ${nets.map((net) => h`<div class="small muted mono" style="margin-top:8px">${net[0].ip.split('.').slice(0, 3).join('.')}.0/24</div><div class="rd-ipgrid">${net.map(cell)}</div>`)}
           ${d.warnings && d.warnings.length ? h`<p class="small" style="color:var(--amber)">${d.warnings.join(' · ')}</p>` : ''}`;
       }
-      V2.set($('#vipTile'), h`<div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center"><h2 style="flex:1">${t('Choose the addresses (VIP range)')}</h2>
+      V2.set($('#vipTile'), h`<div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center"><h2 style="flex:1">${t('Choose the address pool (VIP pool)')}</h2>
           <button class="btn sm" id="vipCheck">${d ? t('Check again') : t('Show the address map')}</button></div>
-        <p class="lead">${pool ? t('The VIP pool exists on the cluster. You can move it to another free range below; machines must mount again afterwards.')
+        <p class="lead">${pool ? t('The address pool exists on the cluster. You can move it to another free range below; machines must mount again afterwards.')
           : t('The app reads every address the cluster already uses and picks a free block. Click a free address to start the block there instead.')}</p>
-        <div class="row" style="border:0">${cur ? h`${dot('ok')}<b>${pool ? t('On the cluster') : vipCur && vipCur.auto ? t('Picked for you') : t('Chosen by you')}</b><span class="mono">${cur.start} – ${cur.end}</span><span class="muted">${t('{0} addresses', cur.count)}</span>`
+        <div class="row" style="border:0">${cur ? h`${dot('ok')}<b>${pool ? t('On the cluster') : vipCur && vipCur.auto ? t('Picked for you') : t('Chosen by you')}</b><span class="mono">${cur.start} – ${cur.end}</span><span class="muted">${V2.plural(cur.count, '{0} address', '{0} addresses')}</span>`
           : h`${dot('warn')}<span>${vipSet.auto_select ? t('The first free block is picked when setup runs.') : t('No range chosen yet. Open the map and click a free address.')}</span>`}</div>
         <div class="form" style="margin-top:8px">
           <label class="fld">${t('How many')}<input class="in" id="vipCount" inputmode="numeric" value="${vipSet.ip_count}"><span class="hint">${t('At least 5')}</span></label>
@@ -438,14 +441,14 @@
         if (!/^\d{1,3}(\.\d{1,3}){3}$/.test(start) || !/^\d{1,3}(\.\d{1,3}){3}$/.test(end)) { V2.toast(t('Type two IPv4 addresses, for example 10.20.0.10 and 10.20.0.14.'), 'bad'); return; }
         const n = ip2n(end) - ip2n(start) + 1;
         if (n < 5) { V2.toast(t('A range needs at least 5 addresses; this one has {0}.', n), 'bad'); return; }
-        if (pool && !(await V2.ask({ title: t('Change the VIP pool on the cluster?'), danger: true, ok: t('Change range'),
+        if (pool && !(await V2.ask({ title: t('Change the address pool on the cluster?'), danger: true, ok: t('Change range'),
           body: t('From {0} – {1} to {2} – {3}. Machines mounted through the old addresses lose their connection: unmount first, then mount again.', cur.start, cur.end, start, end) }))) return;
         await busy(V2.$('button[type=submit]', f), t('Working…'), async () => {
           try { const r = await V2.post('/api/vip/range', { start, end });
             vipCur = { auto: r.auto, count: r.count, pool: r.pool, choice: r.choice };
             vipData = r.check || await V2.post('/api/vip/check', {}, { quiet: true }).catch(() => vipData);
             vipSet = await V2.get('/api/vip/settings', { quiet: true }).catch(() => vipSet);
-            V2.toast(r.changed_on_vms ? t('VIP pool changed on the cluster: {0} – {1}.', start, end) : t('Setup will use {0} – {1} ({2} addresses).', start, end, r.count), 'ok');
+            V2.toast(r.changed_on_vms ? t('Address pool changed on the cluster: {0} – {1}.', start, end) : V2.plural(r.count, 'Setup will use {1} – {2} ({0} address).', 'Setup will use {1} – {2} ({0} addresses).', start, end), 'ok');
             drawVip(); drawObjects();
           } catch (err) { /* toast shown */ }
         });
@@ -466,22 +469,22 @@
       const secs = (r) => { if (!r) return ''; if (r.response && r.response.duration_s != null) return r.response.duration_s + ' s';
         const a = Date.parse(r.started_at || ''), b = Date.parse(r.finished_at || ''); return a && b ? ((b - a) / 1000).toFixed(1) + ' s' : ''; };
       V2.set($('#stepsTile'), h`<div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center"><h2 style="flex:1">${t('Setup steps')}</h2>
-          <span class="small muted">${t('{0} of {1} done', done, all)}</span></div>
+          <span class="small muted">${V2.plural(all, '{1} of {0} done', '{1} of {0} done', done)}</span></div>
         ${running ? h`<div class="bar" style="margin:10px 0" role="progressbar" aria-valuemin="0" aria-valuemax="${all}" aria-valuenow="${done}"><i style="width:${Math.round(done / Math.max(1, all) * 100)}%"></i></div>` : ''}
         <ol style="list-style:none;padding:0;margin:8px 0 0">${S.steps.map((s, i) => { const r = res[s.id] || { status: 'pending' }; const [cls, txt] = STEP_STATE[r.status] || ['', r.status];
           return h`<li class="row" style="align-items:flex-start">${dot(cls)}<span class="muted" style="width:22px">${i + 1}</span>
-            <div style="flex:1;min-width:240px"><b>${s.name}</b>${r.detail ? h`<div class="small muted">${r.detail}</div>` : ''}${r.error ? h`<div class="small" style="color:var(--red)">${r.error}</div>` : ''}
-              ${openStep.has(s.id) ? h`<div class="small muted" style="margin-top:6px">${s.type === 'vip_check' ? t('Reads the VIP pools and compute clusters (GET only).') : (s.method + ' ' + ((r.request && r.request.url) || s.endpoint))}</div>
+            <div style="flex:1;min-width:240px"><b>${t(s.name)}</b>${r.detail ? h`<div class="small muted">${V2.errorHtml(r.detail)}</div>` : ''}${r.error ? h`<div class="small" style="color:var(--red)">${V2.errorHtml(r.error)}</div>` : ''}
+              ${openStep.has(s.id) ? h`<div class="small muted" style="margin-top:6px">${s.type === 'vip_check' ? t('Reads the address pools and compute clusters (GET only).') : (s.method + ' ' + ((r.request && r.request.url) || s.endpoint))}</div>
                 ${r.request ? h`<pre style="margin-top:6px">${JSON.stringify(r.request.body == null ? t('(no body)') : r.request.body, null, 2)}</pre>` : ''}
                 ${r.response ? h`<div class="small muted" style="margin-top:6px">${t('Answer · HTTP {0}', r.response.status)}</div><pre>${JSON.stringify(r.response.body, null, 2)}</pre>` : ''}
                 ${r.vip_check ? h`<pre style="margin-top:6px">${JSON.stringify(r.vip_check, null, 2)}</pre>` : ''}
-                ${r.verify ? h`<div class="small" style="margin-top:6px">${(r.verify.checks || []).map((c) => h`<div>${c.passed ? t('Check passed') : t('Check failed')}: ${c.field}</div>`)}</div>` : ''}
+                ${r.verify ? h`<div class="small" style="margin-top:6px">${(r.verify.checks || []).map((c) => h`<div>${c.passed ? t('Check passed: {0}', c.field) : t('Check failed: {0}', c.field)}</div>`)}</div>` : ''}
                 ${!r.request && !r.response && !r.vip_check ? h`<div class="small muted">${t('Not run yet.')}</div>` : ''}` : ''}</div>
             <span class="small muted" style="width:60px">${secs(r)}</span>${pill(cls, t(txt))}
             <button class="btn sm" data-run="${s.id}"${running ? raw(' disabled') : ''}>${t('Run this step')}</button>
-            <button class="btn sm" data-det="${s.id}" aria-expanded="${openStep.has(s.id)}">${openStep.has(s.id) ? t('Hide request') : t('Show request')}</button></li>`; })}</ol>
+            <button class="btn sm adv-only" data-det="${s.id}" aria-expanded="${openStep.has(s.id)}">${openStep.has(s.id) ? t('Hide request') : t('Show request')}</button></li>`; })}</ol>
         <div style="display:flex;flex-wrap:wrap;gap:10px;margin-top:14px">
-          <button class="pri" id="runAll"${running ? raw(' disabled') : ''}>${running ? t('Setting up…') : done ? t('Run all again') : t('Set up test area')}</button>
+          <button class="${done === all && all ? 'btn' : 'pri'}" id="runAll"${running ? raw(' disabled') : ''}>${running ? t('Setting up…') : done ? t('Run all again') : t('Set up test area')}</button>
           <button class="btn" id="verify"${S.active ? '' : raw(' disabled')}>${t('Check on cluster')}</button>
           <button class="btn" id="resetState">${t('Reset state')}</button></div>
         <p class="small muted">${t('Check on cluster only reads: it confirms every item still exists. Reset state makes the app forget what it created; nothing is deleted on the cluster.')}</p>
@@ -508,10 +511,10 @@
           if (ev.t === 'start') ev.objects.forEach((o) => { rows[o.step] = { name: o.name, s: t('waiting') }; });
           else if (ev.t === 'connect' && ev.s === 'failed') rows._c = { name: t('Connection'), s: ev.detail };
           else if (ev.t === 'check') Object.assign(rows[ev.step] || (rows[ev.step] = { name: ev.step }), { s: ev.s, ms: ev.ms });
-          else if (ev.t === 'done') { draw(ev.connect_failed ? t('Could not reach the cluster.') : ev.ok ? t('All {0} items are still on the cluster.', ev.total) : t('{0} of {1} items found. The missing ones need setup again.', ev.present, ev.total)); return; }
+          else if (ev.t === 'done') { draw(ev.connect_failed ? t('Could not reach the cluster.') : ev.ok ? V2.plural(ev.total, 'The {0} item is still on the cluster.', 'All {0} items are still on the cluster.') : V2.plural(ev.total, '{1} of {0} item found. The missing ones need setup again.', '{1} of {0} items found. The missing ones need setup again.', ev.present)); return; }
           draw();
         });
-      } catch (err) { V2.set(out, h`<div class="why">${dot('bad')} ${err.message}</div>`); }
+      } catch (err) { V2.set(out, h`<div class="why">${dot('bad')} ${V2.errorHtml(err.message)}</div>`); }
     }
     async function runAllSteps(btn) {
       const ok = await V2.ask({ title: t('Set up the test area on the cluster?'), ok: t('Set up'),
@@ -536,12 +539,12 @@
       V2.set(box, h`<div class="h">${t('Space and speed limits')}</div><p class="muted">${t('Reading the cluster…')}</p>`);
       let L;
       try { L = await V2.get('/api/tenants/limits?key=' + enc(S.active.key), { quiet: true }); }
-      catch (e) { V2.set(box, h`<div class="h">${t('Space and speed limits')}</div><p class="lead">${dot('bad')} ${errText(e)}</p>`); return; }
+      catch (e) { V2.set(box, h`<div class="h">${t('Space and speed limits')}</div><p class="lead">${dot('bad')} ${V2.errorHtml(e.raw || errText(e))}</p>`); return; }
       S.view = L.view;
       const dec = (b) => { if (b == null) return '–'; const u = ['B', 'KB', 'MB', 'GB', 'TB', 'PB']; let i = 0; while (b >= 1000 && i < u.length - 1) { b /= 1000; i++; } return +b.toFixed(2) + ' ' + u[i]; };
       const q = L.qos || {}, s = L.quota || {};
-      const qText = q.error ? q.error : q.enabled ? t('On: read {0} MB/s, write {1} MB/s', q.read_mbps || t('no limit'), q.write_mbps || t('no limit')) : t('Off: no speed limit on the folder');
-      const sText = s.error ? s.error : s.enabled ? t('On: {0}', dec(s.hard_limit)) : t('Off: no space limit');
+      const qText = q.error ? V2.errorHtml(q.error) : q.enabled ? t('On: read {0} MB/s, write {1} MB/s', q.read_mbps || t('no limit'), q.write_mbps || t('no limit')) : t('Off: no speed limit on the folder');
+      const sText = s.error ? V2.errorHtml(s.error) : s.enabled ? t('On: {0}', dec(s.hard_limit)) : t('Off: no space limit');
       V2.set(box, h`<div class="h">${t('Space and speed limits')}</div>
         <div class="row">${dot(q.error ? 'bad' : q.enabled ? 'warn' : 'ok')}<b style="min-width:110px">${t('Speed limits')}</b><span style="flex:1">${qText}</span>
           ${q.error ? '' : h`<button class="btn sm" data-lim="qos" data-on="${q.enabled ? '0' : '1'}">${q.enabled ? t('Lift for testing') : t('Put limits back')}</button>`}</div>
@@ -561,7 +564,7 @@
       const protos = (S.view && S.view.protocols) || (x.view && x.view.protocols) || [];
       const row = (k, v, cp) => v == null || v === '' ? '' : h`<tr><th scope="row">${k}</th><td class="mono" style="word-break:break-all">${v}</td><td>${cp ? copyBtn(v) : ''}</td></tr>`;
       V2.set(box, h`<div class="h">${t('Test area details')}</div>
-        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><h2>${x.name}</h2>${pill(x.status === 'active' ? 'ok' : 'warn', x.status)}
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><h2>${x.name}</h2>${pill(x.status === 'active' ? 'ok' : 'warn', t(x.status))}
           ${x.verified_at ? pill(x.verify_ok ? 'ok' : 'bad', x.verify_ok ? t('checked on cluster') : t('check found problems')) : ''}</div>
         <table style="margin-top:8px"><tbody>${row(t('Tenant ID'), x.tenant_id)}${row(t('Admin login'), x.admin && x.admin.username, true)}
           ${x.admin && x.admin.login_url ? h`<tr><th scope="row">${t('Sign-in page')}</th><td><a href="${x.admin.login_url}" target="_blank" rel="noopener">${x.admin.login_url}</a></td><td></td></tr>` : ''}
@@ -606,7 +609,7 @@
 
     V2.set(main, h`${V2.header({ crumb: crumb(3), title: t('Machines'),
       lead: t("The Linux machines that make the load. The app signs in to each one, checks its software and installs what's missing."),
-      actions: h`<button class="btn" id="checkAll">${t('Check all again')}</button><button class="btn" id="updAll">${t('Update software')}</button><a class="pri" href="#/site/network">${t('Next: network')}</a>` })}
+      actions: h`<button class="btn" id="checkAll">${t('Check all again')}</button><button class="btn" id="updAll">${t('Update software')}</button><a class="${S.st.machines === 'ok' ? 'pri' : 'btn'}" id="nextNet" href="#/site/network">${t('Next: network')}</a>` })}
       <div id="stepper"></div>
       <div class="tile" id="list"></div>
       <div class="tile" id="detail" hidden></div>
@@ -628,13 +631,14 @@
       const cl = S.clients;
       const ready = cl.filter((c) => softwareSummary(c.name)[0] === 'ok' && S.sess(c.name) && S.sess(c.name).status === 'connected').length;
       V2.set($('#stepper'), stepper('machines', S.st));
+      const nx = $('#nextNet'); if (nx) nx.className = S.st.machines === 'ok' ? 'pri' : 'btn';
       if (!cl.length) {
-        V2.set($('#list'), h`<div class="empty">${t('No machines yet. Add the first one below: its name, address and how to sign in.')}<div style="margin-top:12px"><a class="pri" href="#add">${t('Add a machine')}</a></div></div>`);
+        V2.set($('#list'), h`<div class="empty">${t('No machines yet. Add the first one below: its name, address and how to sign in.')}<div style="margin-top:12px"><a class="btn" href="#add" data-focus-add>${t('Add a machine')}</a></div></div>`);
         return;
       }
       const hasDrv = pkgNames().includes('vastnfs');
       V2.set($('#list'), h`<div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center">
-          <h2 style="flex:1">${ready === cl.length ? t('{0} machines · all ready', cl.length) : t('{0} machines · {1} ready', cl.length, ready)}</h2>
+          <h2 style="flex:1">${ready === cl.length ? V2.plural(cl.length, '{0} machine · ready', '{0} machines · all ready') : V2.plural(cl.length, '{0} machine · {1} ready', '{0} machines · {1} ready', ready)}</h2>
           <span class="small muted">${t('Coordinator = the machine that drives the others during a run (the first in the list)')}</span></div>
         <div style="overflow-x:auto"><table style="margin-top:10px"><thead><tr><th scope="col"><span class="skip">${t('Tick')}</span></th><th scope="col">${t('Machine')}</th><th scope="col">${t('Address')}</th>
           <th scope="col">${t('Size')}</th><th scope="col">${t('Network card')}</th><th scope="col">elbencho</th><th scope="col">fio</th><th scope="col">${t('VAST NFS driver')}</th><th scope="col">${t('Console')}</th><th scope="col">${t('Software')}</th><th scope="col"><span class="skip">${t('Actions')}</span></th></tr></thead>
@@ -644,7 +648,7 @@
           return h`<tr${picked === c.name ? raw(' style="background:var(--cur)"') : ''}><td><input type="checkbox" data-tick="${c.name}" aria-label="${t('Tick {0}', c.name)}"${ticked.has(c.name) ? raw(' checked') : ''}></td>
             <td><b>${c.name}</b>${i === 0 ? h` <span class="pill pri">${t('Coordinator')}</span>` : ''}</td>
             <td class="mono small">${c.username}@${c.host}${c.port && c.port !== 22 ? ':' + c.port : ''}</td>
-            <td class="small">${f ? t('{0} cores · {1} GB', f.nproc || '?', f.mem ? Math.round(f.mem / 1e9) : '?') : '–'}</td><td class="small">${nic}</td>
+            <td class="small">${f ? V2.plural(f.nproc || '?', '{0} core · {1} GB', '{0} cores · {1} GB', f.mem ? Math.round(f.mem / 1e9) : '?') : '–'}</td><td class="small">${nic}</td>
             <td class="small">${verOf(c.name, 'elbencho')}</td><td class="small">${verOf(c.name, 'fio')}</td><td class="small">${drv}</td>
             <td>${s ? pill(s.status === 'connected' ? 'ok' : s.status === 'connecting' ? 'run' : 'warn', t(s.status)) : pill('', t('not open'))}
               ${s && s.status === 'connected' ? '' : h` <button class="btn sm" data-connect="${c.name}">${s ? t('Reconnect') : t('Connect')}</button>`}</td>
@@ -653,7 +657,7 @@
         <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:12px;align-items:center">
           <button class="btn sm" id="connectAll">${t('Connect all')}</button><button class="btn sm" id="installMissing">${t('Install missing software')}</button>
           <a class="btn sm adv-only" href="#/site/consoles">${t('Open consoles')}</a>
-          <span class="small muted">${ticked.size ? t('Acts on the {0} ticked machines.', ticked.size) : t('Acts on every machine. Tick machines to act on some only.')}</span></div>
+          <span class="small muted">${ticked.size ? V2.plural(ticked.size, 'Acts on the {0} ticked machine.', 'Acts on the {0} ticked machines.') : t('Acts on every machine. Tick machines to act on some only.')}</span></div>
         <p class="why" style="margin-top:12px">${t("Installing the VAST NFS driver builds it for the machine's kernel. It takes a few minutes. Restart the machine afterwards to load it; the app never restarts a machine for you.")}</p>
         <div id="runMsg" aria-live="polite"></div>`);
       V2.$$('[data-tick]', main).forEach((cb) => { cb.onchange = () => { cb.checked ? ticked.add(cb.dataset.tick) : ticked.delete(cb.dataset.tick); drawList(); }; });
@@ -693,9 +697,9 @@
         const run = await runAndWait(url, body, (r) => { const w = Object.entries(r.waiting || {});
           V2.set(box, h`<p class="lead">${pill('run', t('running'))} ${label}…${w.length ? h` <span style="color:var(--amber)">${t('Waiting for an answer on {0}: open its console.', w.map((x) => x[0]).join(', '))}</span>` : ''}</p>`); });
         const bad = run.clients.filter((c) => c.status !== 'ok');
-        V2.set(box, h`<p class="lead">${pill(bad.length ? 'bad' : 'ok', bad.length ? t('problems') : t('done'))} ${label}${bad.length ? ': ' + bad.map((c) => c.client).join(', ') + ' ' + t('failed. See Logs for the output.') : ''}</p>`);
+        V2.set(box, h`<p class="lead">${pill(bad.length ? 'bad' : 'ok', bad.length ? t('problems') : t('done'))} ${bad.length ? t('{0}: {1} failed. See Logs for the output.', label, bad.map((c) => c.client).join(', ')) : label}</p>`);
         return run;
-      } catch (e) { V2.set(box, h`<p class="lead">${pill('bad', t('failed'))} ${errText(e)}</p>`); return null; }
+      } catch (e) { V2.set(box, h`<p class="lead">${pill('bad', t('failed'))} ${V2.errorHtml(e.raw || errText(e))}</p>`); return null; }
     }
     async function check(ids) {
       if (!ids.length) return;
@@ -735,7 +739,8 @@
           body: /nfs/.test(n) ? t('Unmount the VAST folder first. A driver change needs a restart of the machine.') : t('Runs the package manager on the machine.') }))) return;
         busy(b, t('Working…'), async () => {
           const ids = await connect([c.name]);
-          await runMsg(t('{0} {1} on {2}', a, n, c.name), '/api/packages/action', { session_ids: ids, package: n, action: a });
+          const what = { install: 'Install {0} on {1}', reinstall: 'Reinstall {0} on {1}', uninstall: 'Remove {0} from {1}' }[a] || 'Change {0} on {1}';
+          await runMsg(t(what, n, c.name), '/api/packages/action', { session_ids: ids, package: n, action: a });
           await check(ids); drawList(); drawDetail();
         });
       }; });
@@ -754,7 +759,7 @@
           <label class="fld">${t('Port')}<input class="in" name="port" inputmode="numeric" value="${c.port || 22}"></label>
           <label class="fld">${t('Password')}<input class="in" type="password" name="password" autocomplete="new-password" placeholder="${c.password_saved ? t('unchanged (saved)') : t('unchanged (site default)')}"><span class="hint">${t('Empty = keep it. Machines that accept your SSH key need none.')}</span></label>
           ${c.password_saved ? h`<label class="fld" style="flex-direction:row;align-items:center;gap:8px"><input type="checkbox" name="clear_password"> ${t('Forget the saved password')}</label>` : ''}
-          <div style="display:flex;gap:10px;align-items:flex-end"><button class="pri" type="submit">${t('Save machine')}</button><button class="btn" type="button" id="editCancel">${t('Cancel')}</button></div>
+          <div style="display:flex;gap:10px;align-items:flex-end"><button class="btn" type="submit">${t('Save machine')}</button><button class="btn" type="button" id="editCancel">${t('Cancel')}</button></div>
           <p class="small muted" style="grid-column:1/-1;margin:0">${t('Open consoles keep their connection: reconnect them to use the new settings.')}</p></form>`);
         $('#editCancel').onclick = () => { editing = null; drawDetail(); };
         $('#editForm').onsubmit = (e) => { e.preventDefault(); const f = e.currentTarget;
@@ -779,7 +784,7 @@
           else if (ev.t === 'done') done = ev.ok ? t('The app can sign in and run commands.') : t('Stopped at the red step. Its line says why.');
           draw();
         });
-      } catch (e) { done = errText(e); draw(); }
+      } catch (e) { done = V2.errorHtml(e.raw || errText(e)); draw(); }
     }
 
     /* --- add machines --- */
@@ -793,7 +798,7 @@
           <label class="fld" style="grid-column:1/-1">${t('Password')}<input class="in" type="password" name="password" autocomplete="new-password"><span class="hint">${t('Leave empty to sign in with the SSH key on this laptop, or the site default password.')}</span></label>
           <label class="fld" style="grid-column:1/-1">${t('Or paste a list, one machine per line')}<textarea class="in" name="list" rows="4" placeholder="client-05 10.20.1.15&#10;root@10.20.1.16&#10;10.20.1.17:2222"></textarea><span class="hint">${t('Each line: [name] [user@]address[:port]. They all use the password above, if any.')}</span></label>
         </div>
-        <div style="display:flex;gap:10px;margin-top:12px;flex-wrap:wrap"><button class="btn" type="button" id="addTest">${t('Test sign-in')}</button><button class="pri" type="submit">${t('Add and check')}</button></div>
+        <div style="display:flex;gap:10px;margin-top:12px;flex-wrap:wrap"><button class="btn" type="button" id="addTest">${t('Test sign-in')}</button><button class="${S.clients.length ? 'btn' : 'pri'}" type="submit">${t('Add and check')}</button></div>
         <div id="addOut" aria-live="polite"></div></form>`);
       const f = $('#addForm');
       const parse = () => {
@@ -826,8 +831,8 @@
       V2.set($('#howMany'), h`<h2>${t('How many machines?')}</h2>
         <p class="lead">${t('Each 100 Gb/s machine moves about 12 GB/s at most. For small-file and IOPS tests the CPU runs out first, so add machines when the live view shows them all near 100% CPU.')}</p>
         ${goal ? h`<div class="row"><b>${t('Biggest read goal in your plans')}</b><span>${V2.fmt.gbs(goal)}</span></div>` : ''}
-        <div class="row"><b>${t('Machines can move about')}</b><span>${known.length ? t('{0} with {1} machines (estimate from network card speed)', V2.fmt.gbs(gbs), S.clients.length) : t('unknown until the environment check has run')}</span></div>
-        ${goal && known.length ? h`<p class="why">${gbs >= goal ? t('Enough network for the goal, if the cluster can deliver it.') : t('About {0} more 100 Gb/s machines are needed for this goal.', Math.ceil((goal - gbs) / 11.9))}</p>` : ''}
+        <div class="row"><b>${t('Machines can move about')}</b><span>${known.length ? V2.plural(S.clients.length, '{1} with {0} machine (estimate from network card speed)', '{1} with {0} machines (estimate from network card speed)', V2.fmt.gbs(gbs)) : t('unknown until the environment check has run')}</span></div>
+        ${goal && known.length ? h`<p class="why">${gbs >= goal ? t('Enough network for the goal, if the cluster can deliver it.') : V2.plural(Math.ceil((goal - gbs) / 11.9), 'About {0} more 100 Gb/s machine is needed for this goal.', 'About {0} more 100 Gb/s machines are needed for this goal.')}</p>` : ''}
         ${!known.length ? h`<p class="small muted">${t('Card speeds come from the environment check of a plan.')} <a href="#/site/preflight">${t('Run the environment check')}</a></p>` : ''}`);
     }
     async function refresh() {
@@ -855,7 +860,7 @@
 
     V2.set(main, h`${V2.header({ crumb: crumb(4), title: t('Network and mounts'),
       lead: t('Checks the path from each machine to the cluster, then connects the test folder on every machine.'),
-      actions: h`<a class="btn" href="#/site/preflight">${t('Run checks again')}</a><a class="pri" href="#/site/plans">${t('Done: go to test plans')}</a>` })}
+      actions: h`<a class="${S.st.network === 'ok' || !S.envHas ? 'btn' : 'pri'}" id="againNet" href="#/site/preflight">${t('Run checks again')}</a><a class="${S.st.network === 'ok' ? 'pri' : 'btn'}" id="doneNet" href="#/site/plans">${t('Done: go to test plans')}</a>` })}
       <div id="stepper"></div>
       <div class="grid" id="path"></div>
       <div class="tile" id="checks"></div>
@@ -868,6 +873,8 @@
 
     function drawPath() {
       V2.set($('#stepper'), stepper('network', S.st));
+      const dn = $('#doneNet'); if (dn) dn.className = S.st.network === 'ok' ? 'pri' : 'btn';
+      const ag = $('#againNet'); if (ag) ag.className = S.st.network === 'ok' || !S.envHas ? 'btn' : 'pri';
       const names = S.clients.map((c) => c.name);
       const sp = names.map((n) => facts[n] && facts[n].route && facts[n].route.speed).filter(Boolean);
       const mtus = names.map((n) => facts[n] && facts[n].route && facts[n].route.mtu).filter(Boolean);
@@ -877,18 +884,20 @@
       const card = (h2, big, small) => h`<div class="card"><div class="h">${h2}</div><div class="big">${big}</div><div class="small muted">${small}</div></div>`;
       V2.set($('#path'), h`${card(t('Machines'), sp.length ? t('{0} × {1} Gb/s', names.length, Math.round(sp[0] / 1000)) : names.length, sp.length ? t('≈ {0} together (estimate)', V2.fmt.gbs(est)) : t('card speed unknown until the environment check'))}
         ${card(t('Switch'), mtus.length ? 'MTU ' + Math.min(...mtus) : 'MTU –', mtus.length ? (Math.min(...mtus) >= 9000 ? t('jumbo frames end to end') : t('standard frames: fine, jumbo frames can help')) : t('not measured yet'))}
-        ${card(t('Test addresses'), t('{0} VIPs', ips.length), ips.length ? ips[0] + ' – ' + ips[ips.length - 1] : t('set up the test area first'))}
+        ${card(t('Address pool'), V2.plural(ips.length, '{0} address', '{0} addresses'), ips.length ? ips[0] + ' – ' + ips[ips.length - 1] : t('set up the test area first'))}
         ${card(t('Cluster'), vms && vms.name ? vms.name : '–', vms && vms.ver ? t('software {0}', vms.ver) : t('test the connection to see it'))}`);
     }
     function drawChecks() {
       const names = S.clients.map((c) => c.name);
       const byGroup = (n) => checks.filter((c) => c.group === n);
       const has = names.some((n) => facts[n] || byGroup(n).length);
+      S.envHas = has;
+      const ag = $('#againNet'); if (ag) ag.className = S.st.network === 'ok' || !has ? 'btn' : 'pri';
       V2.set($('#checks'), h`<div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center"><h2 style="flex:1">${t('Network checks')}</h2>
           <span class="small muted">${t('From the last environment check')}</span></div>
-        ${!has ? h`<div class="empty" style="margin-top:10px">${t('No check has run on these machines yet. The environment check signs in to each machine and reads its network card, MTU and whether it reaches the test addresses. It changes nothing.')}
-            <div style="margin-top:12px"><a class="pri" href="#/site/preflight">${t('Run the environment check')}</a></div></div>`
-          : h`<div style="overflow-x:auto"><table style="margin-top:10px"><thead><tr><th scope="col">${t('Machine')}</th><th scope="col">${t('Reaches the test addresses (NFS port)')}</th><th scope="col">MTU</th><th scope="col">${t('Link')}</th><th scope="col">${t('Data network card')}</th></tr></thead><tbody>
+        ${!has ? h`<div class="empty" style="margin-top:10px">${t('No check has run on these machines yet. The environment check signs in to each machine and reads its network card, MTU and whether it reaches the address pool. It changes nothing.')}
+            <div style="margin-top:12px"><a class="${S.st.network === 'ok' ? 'btn' : 'pri'}" href="#/site/preflight">${t('Run the environment check')}</a></div></div>`
+          : h`<div style="overflow-x:auto"><table style="margin-top:10px"><thead><tr><th scope="col">${t('Machine')}</th><th scope="col">${t('Reaches the address pool (NFS port)')}</th><th scope="col">MTU</th><th scope="col">${t('Link')}</th><th scope="col">${t('Data network card')}</th></tr></thead><tbody>
             ${names.map((n) => { const f = facts[n] || {}; const vip = byGroup(n).find((c) => /VIP/.test(c.item)); const nic = byGroup(n).find((c) => c.item === 'Data NIC');
               const tcp = f.tcp ? Object.values(f.tcp).every(Boolean) : null;
               return h`<tr><td><b>${n}</b></td><td>${vip ? h`${dot(vip.status === 'ok' ? 'ok' : vip.status === 'warn' ? 'warn' : 'bad')} <span class="small">${vip.detail}</span>` : tcp == null ? '–' : h`${dot(tcp ? 'ok' : 'bad')} ${tcp ? t('yes') : t('no')}`}</td>
@@ -907,7 +916,7 @@
         const st = !m ? ['', t('not checked')] : m.mounted && m.ok ? ['ok', t('mounted on {0} of {1}', m.okCount, m.total)] : m.ok ? ['', t('not mounted')] : ['bad', t('problem on {0}', (m.bad || []).join(', '))];
         return h`<div class="row" style="align-items:flex-start">${dot(st[0])}<b style="min-width:70px">${label}</b>
           <div style="flex:1;min-width:240px"><span class="mono">${mp || '–'}</span>
-            <div class="small muted">${t('{0} paths per machine', nconnectOf(opts) || 1)} · ${t('read-ahead {0}', ra ? Math.round(ra / 1024) + ' MB' : '–')}${/remoteports/.test(opts) ? ' · ' + t('spread over every test address') : ''}</div>
+            <div class="small muted">${V2.plural(nconnectOf(opts) || 1, '{0} connection per mount (nconnect)', '{0} connections per mount (nconnect)')} · ${t('read-ahead {0}', ra ? Math.round(ra / 1024) + ' MB' : '–')}${/remoteports/.test(opts) ? ' · ' + t('spread over the whole address pool') : ''}</div>
             ${off ? h`<div class="small" style="color:var(--amber)">${t('NFSv4 is off on the test folder. Turn on NFS4 for the folder first (Test area › Edit names › Protocols).')}</div>` : ''}
             ${m && m.at ? h`<div class="small muted">${t('last action: {0}, {1}', m.what, V2.fmt.when(m.at))}</div>` : ''}</div>
           ${pill(st[0], st[1])}
@@ -922,9 +931,9 @@
         <p class="small muted">${t('Runs on every machine with an open console ({0} of {1} connected).', S.live, names.length)} ${S.live < names.length ? h`<a href="#/site/machines">${t('Connect the others on Machines')}</a>` : ''}</p>
         ${PROTOS.map(row)}
         <div class="row" style="align-items:flex-start">${dot(s3 && s3.access_key ? 'ok' : '')}<b style="min-width:70px">S3</b>
-          <div style="flex:1;min-width:240px"><span class="mono">${s3 ? s3.bucket : '–'}</span><div class="small muted">${s3 ? t('via {0} test addresses · keys made: {1}', ((S.prov && S.prov.vip_ips) || []).length, s3.access_key ? t('yes') : t('no')) : t('set up the test area first')}</div>
-            <div class="small muted">${t('Nothing to mount: S3 tests reach the bucket over HTTP through the test addresses. Keys are handed to each run and not stored on the machines.')}</div></div></div>
-        <details style="margin-top:10px"><summary>${t('Show the mount command')}</summary>
+          <div style="flex:1;min-width:240px"><span class="mono">${s3 ? s3.bucket : '–'}</span><div class="small muted">${s3 ? V2.plural(((S.prov && S.prov.vip_ips) || []).length, 'through the address pool ({0} address) · keys made: {1}', 'through the address pool ({0} addresses) · keys made: {1}', s3.access_key ? t('yes') : t('no')) : t('set up the test area first')}</div>
+            <div class="small muted">${t('Nothing to mount: S3 tests reach the bucket over HTTP through the address pool. Keys are handed to each run and not stored on the machines.')}</div></div></div>
+        <details class="adv-only" style="margin-top:10px"><summary>${t('Show the mount command')}</summary>
           ${PROTOS.map((x) => h`<div class="small muted" style="margin-top:8px">${V2.protoLabel(x.p)}</div><pre>${String(cur(x.sec, 'command') || '')}\n${t('options:')} ${String(cur(x.sec, 'options') || '')}</pre>`)}
           ${S.active && S.active.nfs && S.active.nfs.mount_example ? h`<div class="small muted" style="margin-top:8px">${t('Example with the values filled in')}</div><pre>${S.active.nfs.mount_example}</pre>` : ''}</details>
         <div id="mountMsg" aria-live="polite"></div>`);
@@ -945,10 +954,10 @@
         V2.set(box, h`<p class="lead">${pill('run', t('running'))} ${label}…</p>`);
         let run;
         try { run = await runAndWait('/api/runs', { group: gid, session_ids: ids }, (r) => { const w = Object.keys(r.waiting || {}); if (w.length) V2.set(box, h`<p class="lead">${pill('warn', t('waiting'))} ${t('{0} is waiting for an answer: open its console.', w.join(', '))}</p>`); }); }
-        catch (e) { V2.set(box, h`<p class="lead">${pill('bad', t('failed'))} ${errText(e)}</p>`); return; }
+        catch (e) { V2.set(box, h`<p class="lead">${pill('bad', t('failed'))} ${V2.errorHtml(e.raw || errText(e))}</p>`); return; }
         const bad = run.clients.filter((c) => c.status !== 'ok').map((c) => c.client);
-        const out = run.clients.map((c) => h`<div class="small"><b>${c.client}</b>: ${c.status === 'ok' ? t('ok') : t('failed')} <span class="mono muted">${String(((c.commands || []).slice(-1)[0] || {}).output || '').trim().split('\n').slice(-1)[0].slice(0, 160)}</span></div>`);
-        V2.set(box, h`<div class="why" style="margin-top:10px"><b>${label}: ${bad.length ? t('problems on {0}', bad.join(', ')) : t('done on {0} machines', run.clients.length)}</b>${out}<div class="small muted">${t('Full output is in Logs.')}</div></div>`);
+        const out = run.clients.map((c) => h`<div class="small"><b>${c.client}</b>: ${c.status === 'ok' ? t('ok') : t('failed')} <span class="mono muted adv-only">${String(((c.commands || []).slice(-1)[0] || {}).output || '').trim().split('\n').slice(-1)[0].slice(0, 160)}</span></div>`);
+        V2.set(box, h`<div class="why" style="margin-top:10px"><b>${label}: ${bad.length ? t('problems on {0}', bad.join(', ')) : V2.plural(run.clients.length, 'done on {0} machine', 'done on {0} machines')}</b>${out}<div class="small muted">${t('Full output is in Logs.')}</div></div>`);
         const prev = mounts[x.p] || {};
         const mounted = act === 'mount' ? !bad.length : act === 'unmount' ? false : act === 'status' ? !bad.length : prev.mounted;
         mounts[x.p] = { ok: !bad.length, mounted, bad, okCount: run.clients.length - bad.length, total: run.clients.length, at: Date.now(), what: { mount: t('mount'), unmount: t('unmount'), ra: t('read-ahead'), status: t('check') }[act] };
@@ -964,12 +973,12 @@
         <p class="small muted">${t('Saved settings are used the next time you mount. Machines already mounted keep the old settings until you mount again.')}</p>
         ${PROTOS.map((x) => { const opts = String(cur(x.sec, 'options') || '');
           return h`<fieldset style="border:1px solid var(--line2);border-radius:10px;padding:12px;margin:10px 0"><legend class="small muted">${V2.protoLabel(x.p)}</legend><div class="form">
-            <label class="fld">${t('Paths per machine (nconnect)')}<input class="in" inputmode="numeric" data-nc="${x.sec}" value="${nconnectOf(opts) || ''}"><span class="hint">${t('More TCP connections per mount. Up to 16 with the Linux client.')}</span></label>
+            <label class="fld">${t('Connections per mount (nconnect)')}<input class="in" inputmode="numeric" data-nc="${x.sec}" value="${nconnectOf(opts) || ''}"><span class="hint">${t('More TCP connections per mount. Up to 16 with the Linux client.')}</span></label>
             <label class="fld">${t('Read-ahead (KB)')}<input class="in" inputmode="numeric" data-k="${x.sec}.read_ahead_kb" value="${cur(x.sec, 'read_ahead_kb')}"><span class="hint">${t('16384 (16 MB) suits large sequential reads')}</span></label>
             <label class="fld">${t('Mount point')}<input class="in mono" data-k="${x.sec}.mount_point" value="${cur(x.sec, 'mount_point')}"></label>
-            <label class="fld" style="grid-column:1/-1">${t('Mount options')}<input class="in mono" data-k="${x.sec}.options" value="${opts}" spellcheck="false"><span class="hint">${x.p === 'nfs3' ? t('remoteports= and spread_reads need the VAST NFS driver; use proto=rdma,port=20049 for RDMA cards') : t('Must contain vers=4.1 (or another vers=4.x)')}</span></label>
+            <label class="fld adv-only" style="grid-column:1/-1">${t('Mount options')}<input class="in mono" data-k="${x.sec}.options" value="${opts}" spellcheck="false"><span class="hint">${x.p === 'nfs3' ? t('remoteports= and spread_reads need the VAST NFS driver; use proto=rdma,port=20049 for RDMA cards') : t('Must contain vers=4.1 (or another vers=4.x)')}</span></label>
           </div></fieldset>`; })}
-        <div style="display:flex;gap:10px"><button class="pri" id="saveMs"${dirty ? '' : raw(' disabled')}>${t('Save mount settings')}</button><button class="btn" id="undoMs"${dirty ? '' : raw(' disabled')}>${t('Undo')}</button></div>`);
+        <div style="display:flex;gap:10px"><button class="btn" id="saveMs"${dirty ? '' : raw(' disabled')}>${t('Save mount settings')}</button><button class="btn" id="undoMs"${dirty ? '' : raw(' disabled')}>${t('Undo')}</button></div>`);
       V2.$$('[data-k]', $('#settings')).forEach((el) => { el.onchange = () => { const [sec, key] = el.dataset.k.split('.'); setEdit(sec, key, el.value.trim()); }; });
       V2.$$('[data-nc]', $('#settings')).forEach((el) => { el.onchange = () => {
         const sec = el.dataset.nc, n = el.value.trim(); let o = String(cur(sec, 'options') || '');
@@ -1000,7 +1009,7 @@
       if (!advice) {
         V2.set(box, h`<h2>${t('Suggestions')}</h2><p class="muted">${t('Reading the VAST guides for your setup…')}</p>`);
         try { advice = await V2.post('/api/v2/advice', { plan: { name: 'mounts', tool: 'elbencho', goals: [{ protocol: 'nfs3', area: 'read_tp', target: null, minutes: 15 }, { protocol: 'nfs4', area: 'read_tp', target: null, minutes: 15 }], settings: { clients: S.clients.map((c) => c.name) } } }, { quiet: true }); }
-        catch (e) { V2.set(box, h`<h2>${t('Suggestions')}</h2><p class="lead">${errText(e)}</p>`); return; }
+        catch (e) { V2.set(box, h`<h2>${t('Suggestions')}</h2><p class="lead">${V2.errorHtml(e.raw || errText(e))}</p>`); return; }
       }
       const items = (advice.advice || []).filter((a) => a.area === 'mount' || a.area === 'network');
       const fix = (a) => {

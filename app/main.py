@@ -23,6 +23,7 @@ from . import elbencho_settings
 from . import workbench as wbm
 from . import advisor
 from . import plans as plansm
+from . import fio as fiom
 from .config import ROOT, NoSiteError, TemplateError, _expand_env, coerce_var, config_path, load_config, render
 from .ssh import Session, SessionManager
 from .vms import Provisioner, VMSClient, now_iso
@@ -102,6 +103,8 @@ def _read_version() -> str:
 
 
 APP_VERSION = _read_version()   # the version this server process is running
+
+NO_SITE_MSG = "No test site is open: open one on All sites"
 
 state = State()
 app = FastAPI(title="VAST Testing Automation", version=APP_VERSION)
@@ -205,7 +208,7 @@ async def require_site(request, call_next):
     """Everything except the test-site endpoints needs an open test site."""
     path = request.url.path
     if path.startswith("/api/") and not path.startswith(("/api/sites", "/api/version", "/api/restart")) and state.site is None:
-        return JSONResponse({"detail": "No test site is open", "code": "no_site"}, status_code=409)
+        return JSONResponse({"detail": NO_SITE_MSG, "code": "no_site"}, status_code=409)
     return await call_next(request)
 
 
@@ -257,8 +260,13 @@ class SiteCreateIn(BaseModel):
 def _no_workbench_running() -> None:
     if state.workbench is not None and state.workbench.active:
         raise HTTPException(409, "The Auto Performance Workbench is running - Stop & restore it first")
+    _no_plan_running()
+
+
+def _no_plan_running() -> None:
+    """A v2 test plan uses the clients, the mounts and the workbench: nothing else may start while it runs."""
     if state.plan_runner is not None and state.plan_runner.active:
-        raise HTTPException(409, "A test plan is running - stop it first")
+        raise HTTPException(409, plansm.RUNNING_MSG)
 
 
 async def _switch(path: Path) -> dict:
@@ -302,7 +310,7 @@ class SiteMetaIn(BaseModel):
 @app.put("/api/sites/meta")
 def update_site_meta(body: SiteMetaIn) -> dict:
     if not state.site:
-        raise HTTPException(409, "No test site is open")
+        raise HTTPException(409, NO_SITE_MSG)
     try:
         sites.update_meta(state.site, body.name, body.description)
     except ValueError as e:
@@ -549,7 +557,7 @@ async def close_site() -> dict:
 @app.get("/api/sites/export")
 def export_site(include_results: bool = True) -> Response:
     if not state.site:
-        raise HTTPException(409, "No test site is open")
+        raise HTTPException(409, NO_SITE_MSG)
     data = sites.export_zip(state.site, include_results=include_results)
     return Response(data, media_type="application/zip",
                     headers={"Content-Disposition": f'attachment; filename="{state.site.name}.zip"'})
@@ -563,7 +571,7 @@ def export_site_config(path: str = "", include_secrets: bool = False) -> Respons
     except ValueError as e:
         raise HTTPException(400, str(e))
     if not p:
-        raise HTTPException(409, "No test site is open")
+        raise HTTPException(409, NO_SITE_MSG)
     data, files = sites.export_config_zip(p, include_secrets=include_secrets, app_version=APP_VERSION)
     tag = "config-with-passwords" if include_secrets else "config"
     return Response(data, media_type="application/zip",
@@ -1857,6 +1865,7 @@ class RunIn(BaseModel):
 
 @app.post("/api/runs")
 async def start_run(body: RunIn) -> dict:
+    _no_plan_running()
     if _group(body.group).get("type") == "elbencho_s3":
         raise HTTPException(400, "Reload the page: this preset opens a dialog first")
     return _start(_group(body.group), body.session_ids)
@@ -1907,6 +1916,7 @@ class PkgInstallIn(BaseModel):
 
 @app.post("/api/packages/install")
 async def packages_install(body: PkgInstallIn) -> dict:
+    _no_plan_running()
     if body.mode not in ("missing", "update"):
         raise HTTPException(400, "mode must be 'missing' or 'update'")
     pkg_cfg = state.cfg["packages"]
@@ -1941,6 +1951,7 @@ class PkgActionIn(BaseModel):
 @app.post("/api/packages/action")
 async def packages_action(body: PkgActionIn) -> dict:
     """Install, reinstall or uninstall one package on the given clients (those it applies to)."""
+    _no_plan_running()
     pkg_cfg = state.cfg["packages"]
     per_session: dict[str, list] = {}
     errors = []
@@ -2023,6 +2034,7 @@ def elbencho_s3_plan(b: S3RunIn) -> dict:
 
 @app.post("/api/elbencho-s3/run")
 async def elbencho_s3_run(b: S3RunIn) -> dict:
+    _no_plan_running()
     r = _es3_prepare(b)
     if r["error"]:
         raise HTTPException(400, r["error"])
@@ -2326,6 +2338,7 @@ def vperfcheck_config(b: VpcConfigIn) -> dict:
 
 @app.post("/api/vperfcheck/install")
 async def vperfcheck_install(b: VpcIn) -> dict:
+    _no_plan_running()
     coord, _ = _vpc_sessions(b, need_hosts=False)
     st, ctx, problems = _vpc_settings(coord)
     install = str(st["install_dir"])
@@ -2347,6 +2360,12 @@ async def vperfcheck_install(b: VpcIn) -> dict:
 
 @app.post("/api/vperfcheck/run")
 async def vperfcheck_run(b: VpcIn) -> dict:
+    _no_plan_running()
+    return await _vperfcheck_run(b)
+
+
+async def _vperfcheck_run(b: VpcIn) -> dict:
+    """Start vperfcheck (the endpoint, and a test plan's vperfcheck step)."""
     plan = _vpc_plan(b)
     coord, s3, st = plan["coord"], plan["s3"], plan["st"]
     if coord.busy:
@@ -2671,6 +2690,7 @@ def download_archive(name: str) -> FileResponse:
 
 class PerfReportIn(BaseModel):
     runs: list[str] = []      # run ids (results/<id>.json); empty = every performance run of the site
+    plan_runs: list[str] = []  # v2 test plan run ids: each measured goal's steady figure (fio and elbencho)
     unit: str = "GB"
     expected: dict | None = None    # {read_gbps, write_gbps, read_iops, write_iops, p99_ms, basis}; saved as report.expected
     cluster_metrics: bool = True    # read the cluster's own numbers for each run from the VMS
@@ -2687,7 +2707,7 @@ LABEL_KEYS = ("front_switch", "back_switch", "dbox_model", "author")
 # ---- Word report template (⚙ Configuration -> Report template), one per site: <site>/report-template.docx ----
 def _template_path() -> Path:
     if not state.site:
-        raise HTTPException(409, "No test site is open")
+        raise HTTPException(409, NO_SITE_MSG)
     return state.site / sites.REPORT_TEMPLATE
 
 
@@ -2907,6 +2927,20 @@ async def _cluster_for_report(windows: dict) -> dict:
     return out
 
 
+def _report_plan_runs(ids: list[str]) -> list[dict]:
+    """Test plan runs (also of deleted plans) as report runs: one per measured goal, with its steady figure."""
+    if not ids:
+        return []
+    found = {r.get("run_id"): r for r in _plan_store().all_runs()}
+    bad = [i for i in ids if i not in found]
+    if bad:
+        raise HTTPException(400, f"Not a test plan run of this site: {', '.join(bad[:3])}")
+    out = plansm.report_runs([found[i] for i in dict.fromkeys(ids)])
+    if not out:
+        raise HTTPException(400, "These test plan runs have no measured goals to report")
+    return out
+
+
 @app.post("/api/reports/performance")
 async def performance_report(body: PerfReportIn) -> dict:
     """Build a PowerPoint performance report from elbencho runs; it lands in the results folder / 🗒 Logs tab."""
@@ -2914,19 +2948,23 @@ async def performance_report(body: PerfReportIn) -> dict:
     from . import perf_report
     perf = [e for e in results.list_logs(_perf_groups()) if e["performance"] and e["type"] != "report"
             and any(f["name"].endswith(".json") for f in e["files"])]
-    ids = body.runs or [e["id"] for e in perf]
+    plan_runs = _report_plan_runs(body.plan_runs)
+    # only plan runs asked for: not every classic run too (the workbench rounds behind an elbencho plan would
+    # otherwise count twice)
+    ids = body.runs or ([] if plan_runs else [e["id"] for e in perf])
     known = {e["id"] for e in perf}
     bad = [i for i in ids if i not in known]
     if bad:
         raise HTTPException(400, f"Not a performance run of this site: {', '.join(bad[:3])}")
-    if not ids:
-        raise HTTPException(400, "No performance runs yet - run Elbencho Write / Read in tab ② first")
+    if not ids and not plan_runs:
+        raise HTTPException(400, "No performance runs yet - run a test plan, or Elbencho Write / Read, first")
     runs = []
     for i in ids:
         try:
             runs.append(json.loads((results.RESULTS_DIR / f"{i}.json").read_text()))
         except (OSError, ValueError) as e:
             raise HTTPException(400, f"Can't read {i}.json: {e}")
+    runs += plan_runs
     expected = _save_expected(body.expected) if body.expected is not None else get_expected()
     labels = _save_labels(body.labels) if body.labels is not None else get_labels()
     tenant = dict(runs[-1].get("vars") or {})
@@ -3031,6 +3069,7 @@ class WbSettingsIn(BaseModel):
 
 @app.post("/api/workbench/plan")
 async def workbench_plan(b: WbSettingsIn) -> dict:
+    _no_plan_running()
     wb = _wb()
     if wb.active:
         raise HTTPException(409, "The workbench is running - Stop & restore it first")
@@ -3043,6 +3082,7 @@ async def workbench_plan(b: WbSettingsIn) -> dict:
 
 @app.post("/api/workbench/check")
 async def workbench_check() -> dict:
+    _no_plan_running()
     try:
         _wb().start_check()
     except RuntimeError as e:
@@ -3052,6 +3092,7 @@ async def workbench_check() -> dict:
 
 @app.post("/api/workbench/start")
 async def workbench_start() -> dict:
+    _no_plan_running()
     try:
         _wb().start()
     except RuntimeError as e:
@@ -3093,6 +3134,7 @@ async def workbench_stop() -> dict:
 @app.post("/api/workbench/restore")
 async def workbench_restore() -> dict:
     """Undo what an earlier test left on the clients (e.g. after an app restart in the middle of a test)."""
+    _no_plan_running()
     try:
         _wb().start_restore()
     except RuntimeError as e:
@@ -3117,7 +3159,7 @@ def download_result(name: str) -> FileResponse:
 
 def _need_site() -> Path:
     if not state.site:
-        raise HTTPException(409, "No test site is open")
+        raise HTTPException(409, NO_SITE_MSG)
     return state.site
 
 
@@ -3126,7 +3168,35 @@ def _plan_store() -> plansm.PlanStore:
 
 
 async def _plan_vperfcheck(coord_sid: str, host_sids: list[str]) -> dict:
-    return await vperfcheck_run(VpcIn(coordinator=coord_sid, hosts=host_sids))
+    return await _vperfcheck_run(VpcIn(coordinator=coord_sid, hosts=host_sids))
+
+
+async def _plan_stop_vperfcheck(coord_sid: str, host_sids: list[str]) -> dict:
+    return await vperfcheck_stop(VpcIn(coordinator=coord_sid, hosts=host_sids))
+
+
+async def _plan_stop_run(run_id: str, sids: list[str]) -> None:
+    """Stop a running SSH run group of a test plan (a fio goal, the vperfcheck step) by its run id: Ctrl-C to the
+    command on each client, then pkill of the plan's fio (sudo, as fio runs with sudo)."""
+    run = state.sessions.runs.get(run_id)
+    if not run or run.get("status") != "running":
+        return
+    wb = _wb()
+    for sid in sids:
+        s = state.sessions.sessions.get(sid)
+        if s is None:
+            continue
+        proc = getattr(s, "active_proc", None)
+        if proc is not None:
+            try:
+                proc.stdin.write("\x03")
+            except Exception:  # noqa: BLE001 - the command may just have ended
+                pass
+        if run.get("group") in ("fio",):
+            try:
+                await wb._run(s, fiom.stop_command(), display="stop fio (Stop pressed)", sudo=True, timeout=30)
+            except Exception:  # noqa: BLE001
+                pass
 
 
 def _runner() -> plansm.PlanRunner:
@@ -3136,6 +3206,7 @@ def _runner() -> plansm.PlanRunner:
             "start_group": lambda g, sids: state.sessions.start_run(
                 state.cfg, g, sids, _ctx_for, _masked_vars(state.provisioner.effective_vars(state.cfg, state.vars))),
             "vperfcheck": _plan_vperfcheck, "sessions_for": lambda names: _wb()._sessions_for(names),
+            "stop_run": _plan_stop_run, "stop_vperfcheck": _plan_stop_vperfcheck,
             "mount_point": lambda sec: (lambda v: v if v and "${" not in v else "")(
                 str((state.cfg.get(sec) or {}).get("mount_point") or ""))})
     return state.plan_runner
@@ -3167,7 +3238,9 @@ def v2_sites() -> dict:
 
 @app.get("/api/v2/plans")
 def v2_plans() -> dict:
-    return {"plans": _plan_store().load(), "starters": plansm.STARTERS, "running": _runner().view(),
+    store = _plan_store()
+    return {"plans": store.load(), "deleted_plans": store.load_deleted(), "starters": plansm.STARTERS,
+            "running": _runner().view(), "ignored_settings": {"fio": plansm.FIO_IGNORES, "elbencho": []},
             "tools": list(plansm.TOOLS), "areas": {k: {"label": v[0], "unit": v[1]} for k, v in wbm.AREAS.items()},
             "protocols": wbm.PROTOS, "clients": [c.get("name") for c in state.cfg.get("clients") or []],
             "expected": get_expected()}
@@ -3206,7 +3279,7 @@ def v2_duplicate_plan(pid: str) -> dict:
 def v2_delete_plan(pid: str) -> dict:
     r = state.plan_runner
     if r and r.active and (r.run or {}).get("plan_id") == pid:
-        raise HTTPException(409, "This plan is running - stop it first")
+        raise HTTPException(409, "This plan is running. Stop it on the Live run screen first.")
     if not _plan_store().delete(pid):
         raise HTTPException(404, "No such plan")
     return {"ok": True}
@@ -3229,7 +3302,10 @@ async def v2_run_plan(pid: str, b: PlanRunIn | None = None) -> dict:
 
 @app.post("/api/v2/plan-run/stop")
 async def v2_stop_plan() -> dict:
-    await _runner().stop()
+    try:
+        await _runner().stop()
+    except RuntimeError as e:
+        raise HTTPException(409, str(e))
     return {"ok": True}
 
 
@@ -3248,7 +3324,10 @@ def v2_advice(b: AdviceIn) -> dict:
     environment check found (clients' NICs, CPUs, the VAST NFS driver, the cluster) when there is one."""
     _need_site()
     wb = _wb()
-    plan = b.plan or {}
+    try:
+        plan = plansm.check_advice_input(b.plan or {})
+    except ValueError as e:
+        raise HTTPException(422, str(e))
     s = plan.get("settings") or {}
     mopts = {p: str((state.cfg.get(sec) or {}).get("options", "")) for p, sec in wbm.MOUNT_SECTION.items()}
     try:
@@ -3261,8 +3340,13 @@ def v2_advice(b: AdviceIn) -> dict:
            "read_ahead_kb": {p: (s.get(p) or {}).get("read_ahead_kb", 16384) for p in ("nfs3", "nfs4")},
            "vip_count": len(state.provisioner.vip_ips() or []),
            "s3_endpoint": (state.cfg.get("elbencho_s3") or {}).get("endpoint"),
-           "clients": len(s.get("clients") or state.cfg.get("clients") or [])}
-    return {"advice": advisor.advise(ctx), "checked": bool(wb.facts),
+           "clients": len(s.get("clients") or state.cfg.get("clients") or []),
+           "client_names": list(s.get("clients") or [])}
+    try:
+        advice = advisor.advise(ctx)
+    except (TypeError, ValueError, AttributeError, KeyError) as e:
+        raise HTTPException(422, f"The plan could not be read for advice: {e}")
+    return {"advice": advice, "checked": bool(wb.facts),
             "suggest": wb.cluster.get("suggest") or {}, "realistic": wb.cluster.get("realistic") or {},
             "sources": advisor.SOURCES}
 

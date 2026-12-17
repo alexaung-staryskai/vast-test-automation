@@ -20,7 +20,7 @@
   }
   const isoMs = (s) => { if (!s) return NaN; return Date.parse(String(s).replace(/([+-]\d\d)(\d\d)$/, '$1:$2')); };
   const clock = (sec) => { sec = Math.max(0, Math.round(sec)); return Math.floor(sec / 60) + ':' + String(sec % 60).padStart(2, '0'); };
-  const timeOf = (ts) => new Date(ts * 1000).toLocaleTimeString();
+  const timeOf = (ts) => new Date(ts * 1000).toLocaleTimeString(V2.locale());
   const metricOf = (area) => (/iops/.test(area || '') ? 'iops' : 'bw');
   const fmtMetric = (m, v) => (m === 'iops' ? V2.fmt.iops(v) : V2.fmt.gbs(v));
   const STATUS_PILL = { running: 'run', done: 'ok', ok: 'ok', warn: 'warn', failed: 'bad', stopped: 'warn', skipped: '', pending: '' };
@@ -33,7 +33,7 @@
     if (r.status === 'pending') return h`<span class="pill">${t('waiting')}</span>`;
     return h`<span class="pill">${t('not measured')}</span>`;
   };
-  const goalLabel = (r) => V2.protoLabel(r.protocol) + ' ' + t(V2.areaLabel(r.area)).toLowerCase();
+  const goalLabel = (r) => V2.goalName(r) || V2.protoLabel(r.protocol);
   const goalLink = (run, r) => '#/site/goal/' + encodeURIComponent(run.plan_id) + '/' + encodeURIComponent(run.run_id) + '/' + encodeURIComponent(r.goal_id);
 
   /* The workbench settings that run a plan's elbencho goals (as app/plans.py workbench_settings does). */
@@ -169,7 +169,7 @@
         actions: active ? h`${tuning ? h`<button class="btn" data-act="next-area" ${wb.skip ? V2.raw('disabled') : ''} title="${t('Ends the current goal after this round and moves on')}">${t('Skip to next goal')}</button>` : ''}
             ${tuning && protosLeft > 1 ? h`<button class="btn" data-act="next-proto" ${wb.skip ? V2.raw('disabled') : ''}>${t('Skip to next protocol')}</button>` : ''}
             <button class="danger" data-act="stop">${t('Stop and put machines back')}</button>`
-          : h`<a class="btn" href="#/site/plan/${encodeURIComponent(run.plan_id)}">${t('Open plan')}</a><a class="btn" href="#/site/results">${t('All results')}</a><a class="pri" href="#/site/report">${t('Make a report')}</a>` }));
+          : h`<a class="btn" href="#/site/plan/${encodeURIComponent(run.plan_id)}">${t('Open plan')}</a><a class="btn" href="#/site/results">${t('All results')}</a><a class="${wb.leftover ? 'btn' : 'pri'}" href="#/site/report">${t('Make a report')}</a>` }));
       V2.set(left, leftoverHtml(wb));
 
       // steps: the checks, then each goal
@@ -189,17 +189,17 @@
         <section class="tile" aria-label="${t('Progress')}"><div class="steps">${segs.map((s) => h`<span class="seg ${segCls(s.st)}" style="${s.st === 'warn' ? 'background:var(--amber)' : ''}" title="${s.name}"></span>`)}</div>
           <div style="margin-top:10px">${segs.map((s, i) => h`<div class="row" style="padding:7px 0"><span class="muted small" style="width:20px">${i + 1}</span>
             <span style="flex:1">${s.name}${s.goal ? h` <span class="small muted">${t('goal {0}', V2.value(s.goal.area, s.goal.target))} · ${V2.fmt.mins(s.goal.minutes)}</span>` : ''}
-              ${s.detail ? h`<div class="small muted">${s.detail}</div>` : ''}${s.goal && s.goal.error ? h`<div class="small" style="color:var(--red)">${s.goal.error}</div>` : ''}</span>
+              ${s.detail ? h`<div class="small muted">${s.detail}</div>` : ''}${s.goal && s.goal.error ? h`<div class="small" style="color:var(--red)">${V2.errorHtml(s.goal.error)}</div>` : ''}</span>
             ${s.goal && s.goal.value != null ? h`<span class="mono small">${V2.value(s.goal.area, s.goal.value)}</span>` : ''}
             ${s.goal ? goalPill(s.goal) : pill(s.st)}
             ${s.key === 'env_check' ? h`<a class="small" href="#/site/preflight">${t('Details')}</a>` : ''}
             ${s.key === 'vperfcheck' ? h`<a class="small" href="#/site/vperfcheck">${t('Details')}</a>` : ''}
             ${s.goal && !active && s.goal.status === 'done' ? h`<a class="small" href="${goalLink(run, s.goal)}">${t('Result')}</a>` : ''}</div>`)}</div>
-          ${run.error ? h`<div class="why" style="border-left-color:var(--red);margin-top:10px" role="alert"><b>${t('Stopped because')}:</b> ${run.error}</div>` : ''}</section>
+          ${run.error ? h`<div class="why" style="border-left-color:var(--red);margin-top:10px" role="alert"><b>${t('Stopped because:')}</b> ${V2.errorHtml(run.error)}</div>` : ''}</section>
         ${pr ? h`<section class="tile" style="border-color:var(--pri)" role="alert"><h2>${pr.title}</h2><p class="small">${pr.detail}</p>
           <div class="mono small">${pr.from}<br>→ ${pr.to}</div><p class="small muted">${t('{0} s left, then it is skipped by itself.', Math.max(0, Math.round(pr.expires_at - Date.now() / 1000)))}</p>
           <button class="pri" data-act="approve" data-id="${pr.id}">${t('Approve and remount')}</button> <button class="btn" data-act="skip" data-id="${pr.id}">${t('Skip')}</button></section>` : ''}
-        ${active && cur.key === 'env_check' ? h`<div class="tile"><b>${t('Checking the machines, the network and the cluster…')}</b> <span class="muted small">${t('{0} checks so far', (wb.checks || []).length)}</span> <a href="#/site/preflight">${t('See the checks')}</a></div>` : ''}
+        ${active && cur.key === 'env_check' ? h`<div class="tile"><b>${t('Checking the machines, the network and the cluster…')}</b> <span class="muted small">${V2.plural((wb.checks || []).length, '{0} check so far', '{0} checks so far')}</span> <a href="#/site/preflight">${t('See the checks')}</a></div>` : ''}
         ${active && cur.key === 'vperfcheck' ? h`<div class="tile"><b>${t('VAST\'s health check is running.')}</b> <a href="#/site/vperfcheck">${t('See its progress')}</a></div>` : ''}
         ${active && curRes && run.tool === 'fio' ? h`<div class="tile"><b>${t('fio runs for {0} on each machine at the same time.', V2.fmt.mins(curRes.minutes))}</b>
           <span class="small muted">${t('The result is added up over the machines when the run ends. Open "Watch a machine" to see fio working.')}</span></div>` : ''}
@@ -207,15 +207,15 @@
           <div class="card"><span class="h">${t('Last round')}</span><span class="big">${lastDone ? V2.value(curRes.area, lastDone.value) : '–'}</span>
             <span class="small muted">${lastDone && curRes.target ? t('{0} % of the {1} goal', Math.round(lastDone.value / curRes.target * 100), V2.value(curRes.area, curRes.target)) : t('goal {0}', V2.value(curRes.area, curRes.target))}</span></div>
           <div class="card"><span class="h">${t('Steady so far')}</span><span class="big">${curRes.value != null ? V2.value(curRes.area, curRes.value) : '–'}</span>
-            <span class="small muted">${curRes.steady_rounds >= 2 ? t('middle of {0} rounds with the best settings', curRes.steady_rounds) : t('best round so far; two rounds with the same settings give a steady figure')}</span></div>
+            <span class="small muted">${curRes.steady_rounds >= 2 ? V2.plural(curRes.steady_rounds, 'middle of {0} round with the best settings', 'middle of {0} rounds with the best settings') : t('best round so far; three rounds with the same settings confirm a steady figure')}</span></div>
           <div class="card"><span class="h">${t('Machines now')}</span><span class="big">${fmtMetric(metric, lastPt('client'))}</span><span class="small muted">${t('cluster sees {0}', fmtMetric(metric, lastPt('cluster')))}</span></div>
           <div class="card"><span class="h">${t('Time')}</span><span class="big">${leftSec != null ? clock(leftSec) : '–'}</span>
             <span class="small muted">${t('left for {0}', V2.protoLabel(curRes.protocol))}${stage.round ? ' · ' + t('round {0}', stage.round) : ''}${coolSec > 0 ? ' · ' + t('cooling down {0} s', Math.round(coolSec)) : ''}</span></div></section>` : ''}
         ${run.tool === 'elbencho' && (rounds.length || pts.length) ? h`<section class="tile"><h2 class="h">${t('Speed over time')}</h2>${chartSvg(pts, rounds, metric, curRes ? curRes.target : null, $('#rbody', main).clientWidth - 40)}</section>` : ''}
         ${!active ? h`<section class="tile"><h2 class="h">${t('Outcome per goal')}</h2>
           <table><thead><tr><th>${t('Goal')}</th><th>${t('Target')}</th><th>${t('Steady result')}</th><th>${t('Best round')}</th><th>${t('Outcome')}</th><th>${t('Limited by')}</th><th></th></tr></thead><tbody>
-          ${run.results.map((r) => h`<tr><td>${goalLabel(r)}</td><td>${V2.value(r.area, r.target)}</td><td><b>${V2.value(r.area, r.value)}</b>${r.steady_rounds >= 2 ? h` <span class="small muted">${t('middle of {0} rounds', r.steady_rounds)}${r.spread_pct != null ? ' · ' + t('spread {0} %', r.spread_pct) : ''}</span>` : r.steady_rounds === 1 ? h` <span class="small muted">${t('one round only')}</span>` : ''}</td>
-            <td>${r.best != null ? V2.value(r.area, r.best) : '–'}</td><td>${goalPill(r)}${r.error ? h`<div class="small" style="color:var(--red)">${r.error}</div>` : ''}</td><td class="small">${r.limit || ''}</td>
+          ${run.results.map((r) => h`<tr><td>${goalLabel(r)}</td><td>${V2.value(r.area, r.target)}</td><td><b>${V2.value(r.area, r.value)}</b>${r.steady_rounds >= 2 ? h` <span class="small muted">${V2.plural(r.steady_rounds, 'middle of {0} round', 'middle of {0} rounds')}${r.spread_pct != null ? ' · ' + t('spread {0} %', r.spread_pct) : ''}</span>` : r.steady_rounds === 1 ? h` <span class="small muted">${t('one round only')}</span>` : ''}${r.steady_rounds != null && r.repeat === false ? h` <span class="pill warn">${t('not confirmed yet')}</span>` : ''}</td>
+            <td>${r.best != null ? V2.value(r.area, r.best) : '–'}</td><td>${goalPill(r)}${r.error ? h`<div class="small" style="color:var(--red)">${V2.errorHtml(r.error)}</div>` : ''}</td><td class="small">${r.limit || ''}</td>
             <td>${r.status === 'done' ? h`<a href="${goalLink(run, r)}">${t('Result')}</a>` : ''}</td></tr>`)}</tbody></table>
           <p class="small muted">${run.tool === 'fio' ? t('fio result: the timed fio run of each machine, added up over the machines.') : t('Steady result: the middle (median) of the rounds that used the best settings, so one lucky round does not decide the outcome.')}</p></section>` : ''}
         ${goalsStep.detail && !active ? h`<p class="small muted">${goalsStep.detail}</p>` : ''}`);
@@ -300,7 +300,7 @@
         title: t('Environment check'),
         lead: t('The first step of every plan. It looks at the machines, the network, the mounts, the space and the cluster so the numbers are fair and the run can be repeated. It only reads: nothing is changed.'),
         actions: h`${checking ? h`<button class="danger" data-act="stop">${t('Stop the check')}</button>` : ''}
-          <button class="pri" data-act="check" ${checking || busyNow || !plan ? V2.raw('disabled') : ''}>${checking ? t('Checking…') : checks.length ? t('Check again') : t('Run environment check')}</button>` })}
+          <button class="${plan ? 'pri' : 'btn'}" data-act="check" ${checking || busyNow || !plan ? V2.raw('disabled') : ''}>${checking ? t('Checking…') : checks.length ? t('Check again') : t('Run environment check')}</button>` })}
         ${leftoverHtml(wb)}
         ${!data.plans.length ? h`<div class="empty">${t('The check runs for a test plan (its machines and protocols). Make a plan first.')} <div style="margin-top:12px"><a class="pri" href="#/site/plans/new">${t('New plan')}</a></div></div>` : h`
         <div class="tile" style="display:flex;flex-wrap:wrap;gap:14px;align-items:flex-end">
@@ -308,8 +308,8 @@
           <span class="small muted">${plan ? t('Machines: {0}', (plan.settings.clients || []).join(', ') || '–') : ''}</span>
           ${busyNow ? h`<span class="small" style="color:var(--amber)">${t('A test is running; the check can run when it ends.')} <a href="#/site/run">${t('Watch the run')}</a></span>` : ''}
           ${checkedFor && checks.length ? h`<span class="small muted" style="margin-left:auto">${t('Last check was for: {0}', checkedFor)}</span>` : ''}</div>`}
-        ${wb.error ? h`<div class="why" style="border-left-color:var(--red)" role="alert">${wb.error}</div>` : ''}
-        ${checking ? h`<div class="tile" role="status"><span class="dot run"></span> ${t('Checking the machines, the network and the cluster… {0} checks so far.', checks.length)}</div>` : ''}
+        ${wb.error ? h`<div class="why" style="border-left-color:var(--red)" role="alert">${V2.errorHtml(wb.error)}</div>` : ''}
+        ${checking ? h`<div class="tile" role="status"><span class="dot run"></span> ${V2.plural(checks.length, 'Checking the machines, the network and the cluster… {0} check so far.', 'Checking the machines, the network and the cluster… {0} checks so far.')}</div>` : ''}
         ${checks.length ? h`<section class="grid" aria-label="${t('Summary')}">
           <div class="card"><span class="h">${t('Passed')}</span><span class="big" style="color:var(--green)">${oks.length}</span></div>
           <div class="card"><span class="h">${t('Worth a look')}</span><span class="big" style="color:var(--amber)">${warns.length}</span></div>
@@ -317,12 +317,12 @@
             <span class="small muted">${fails.length ? t('Fix these first; the plan will not start with them.') : t('Nothing stops the plan.')}</span></div></section>
         ${fails.length || warns.length ? h`<section class="tile"><h2 class="h">${t('To fix or look at')}</h2>${fails.concat(warns).map((c) => h`<div class="row">${icon(c.status)}<span style="flex:1"><b>${c.group === 'Estimate' ? c.item : c.group + ' · ' + c.item}</b><div class="small muted">${c.detail}</div></span></div>`)}</section>` : ''}
         ${clients.length ? h`<section class="tile"><h2 class="h">${t('Each machine')}</h2><div style="overflow:auto"><table><thead><tr><th>${t('Check')}</th>${clients.map((c, i) => h`<th>${c}${i === 0 ? h` <span class="pill">${t('coordinator')}</span>` : ''}</th>`)}</tr></thead><tbody>
-          ${items.map((it) => h`<tr><th scope="row" style="font-size:14px;color:var(--text2)">${it}</th>${clients.map((c) => { const r = checks.find((x) => x.group === c && x.item === it); return r ? h`<td>${icon(r.status)} <span class="small">${r.detail}</span></td>` : h`<td class="muted small">–</td>`; })}</tr>`)}</tbody></table></div></section>` : ''}
+          ${items.map((it) => h`<tr><th scope="row" style="font-size:14px;color:var(--text2)">${it}</th>${clients.map((c) => { const r = checks.find((x) => x.group === c && x.item === it); return r ? h`<td>${icon(r.status)} <span class="small">${V2.errorHtml(r.detail)}</span></td>` : h`<td class="muted small">–</td>`; })}</tr>`)}</tbody></table></div></section>` : ''}
         ${others.length ? h`<section class="tile"><h2 class="h">${t('Cluster and estimates')}</h2>${others.map((c) => h`<div class="row">${icon(c.status)}<span style="flex:1"><b>${c.group === 'VMS' ? t('Cluster') : c.group === 'Estimate' ? t('Estimate') : c.group} · ${c.item}</b><div class="small muted">${c.detail}</div></span></div>`)}</section>` : ''}
         ${sg.length ? h`<section class="tile"><h2 class="h">${t('Mount settings for these machines')}</h2>
           ${sg.map(([p, g]) => h`<h3 class="small" style="margin:10px 0 4px">${V2.protoLabel(p)} <span class="muted">${g.vastnfs ? t('VAST NFS driver on every machine') : t('Linux NFS client')}</span></h3>
             <table><thead><tr><th>${t('Setting')}</th><th>${t('Now')}</th><th>${t('Suggested')}</th><th>${t('Why')}</th></tr></thead><tbody>
-            ${[[t('Connections per mount (nconnect)'), g.nconnect.cur, g.nconnect.value, g.nconnect.why], [t('Use all VIPs'), g.spread.cur ? t('yes') : t('no'), g.spread.value ? t('yes') : t('no'), g.spread.why], [t('Read-ahead (KB)'), g.read_ahead.cur, g.read_ahead.value, g.read_ahead.why]].map(([l, a, b, w]) =>
+            ${[[t('Connections per mount (nconnect)'), g.nconnect.cur, g.nconnect.value, g.nconnect.why], [t('Use the whole address pool'), g.spread.cur ? t('yes') : t('no'), g.spread.value ? t('yes') : t('no'), g.spread.why], [t('Read-ahead (KB)'), g.read_ahead.cur, g.read_ahead.value, g.read_ahead.why]].map(([l, a, b, w]) =>
               h`<tr><td>${l}</td><td class="mono">${a == null ? '–' : a}</td><td class="mono"><b>${b == null ? '–' : b}</b>${String(a) !== String(b) ? h` <span class="pill pri">${t('change')}</span>` : ''}</td><td class="small muted">${w}</td></tr>`)}</tbody></table>`)}
           <div style="margin-top:12px"><button class="btn" data-act="use-mount" ${!plan || busyNow ? V2.raw('disabled') : ''}>${t('Use these in the plan')}</button> <a href="#/site/plan/${plan ? encodeURIComponent(plan.id) : ''}/suggest">${t('All suggested settings for this plan')}</a></div></section>` : ''}
         ${real.length ? h`<section class="tile" style="border-color:var(--amber)"><h2 class="h">${t('Goals against what the hardware allows')}</h2>
@@ -331,8 +331,8 @@
           <p class="small muted">${t('Realistic = the lowest ceiling: the machines\' network cards, the cluster\'s front-end network, the expected performance and any QoS limit. To show the cluster\'s own limit, add machines.')}</p>
           <button class="btn" data-act="realistic">${t('Use realistic goals')}</button></section>` : ''}
         ${wb.plan && (wb.plan.steps || []).length && plan && plan.tool !== 'fio' ? h`<details class="tile"><summary class="h" style="cursor:pointer">${t('What the test will do')}</summary>
-          <table><tbody>${wb.plan.steps.map((s, i) => h`<tr><td class="muted">${i + 1}</td><td>${s.what}</td><td class="mono small">${s.detail || ''}</td></tr>`)}</tbody></table>
-          <ul class="small muted">${(wb.plan.notes || []).map((n) => h`<li>${n}</li>`)}</ul></details>` : ''}` : (!checking && plan ? h`<div class="empty">${t('No check has run yet for this site.')} <div style="margin-top:12px"><button class="pri" data-act="check" ${busyNow ? V2.raw('disabled') : ''}>${t('Run environment check')}</button></div></div>` : '')}
+          <table><tbody>${wb.plan.steps.map((s, i) => h`<tr><td class="muted">${i + 1}</td><td>${s.what}</td><td class="mono small adv-only">${s.detail || ''}</td></tr>`)}</tbody></table>
+          <ul class="small muted">${(wb.plan.notes || []).map((n) => h`<li>${n}</li>`)}</ul></details>` : ''}` : (!checking && plan ? h`<div class="empty">${t('No check has run yet for this site.')} <div style="margin-top:12px"><button class="btn" data-act="check" ${busyNow ? V2.raw('disabled') : ''}>${t('Run environment check')}</button></div></div>` : '')}
         <div class="tile"><h2 class="h">${t('After the plan')}</h2><p class="small" style="margin:0">${t('The app puts the machines back the way it found them: test data removed, read-ahead restored, its own mounts removed. You can stop at any time and the same clean-up runs.')}</p></div>
         ${plan ? h`<div><a class="btn" href="#/site/plan/${encodeURIComponent(plan.id)}">${t('Back to the plan')}</a> ${plan.steps.vperfcheck ? h`<a class="btn" href="#/site/vperfcheck">${t('Next: VAST health check')}</a>` : ''}</div>` : ''}`);
     };
@@ -375,7 +375,7 @@
         await busy(b, async () => {
           let n = 0;
           plan.goals.forEach((g) => { const r = (wb.realistic || {})[g.area]; if (r && r.value != null && +g.target > r.value) { g.target = r.value; n++; } });
-          await savePlan(); V2.toast(t('{0} goal target(s) lowered to what is realistic', n), 'ok'); draw();
+          await savePlan(); V2.toast(V2.plural(n, '{0} goal target lowered to what is realistic', '{0} goal targets lowered to what is realistic'), 'ok'); draw();
         });
       }
     });
@@ -471,7 +471,7 @@
             <td>${r.lat && r.lat.avg != null ? (r.lat.avg / 1000).toFixed(2) + ' ms' : '–'}</td><td>${r.threads != null ? r.threads : '–'}</td></tr>`; })}</tbody></table>
           <p class="small muted">${t('Compare these with the plan\'s goals: if vperfcheck reaches about the same figure, the plan\'s test is sound.')} <a href="#/site/results">${t('All results')}</a></p>`
           : rec.status !== 'running' ? h`<p class="small">${/dry/i.test(rec.label || '') ? t('Dry run done: the commands it would run are in the coordinator\'s console.') : t('No results came back. See the coordinator\'s console or Logs.')}</p>` : ''}
-        ${files.length ? h`<div class="small">${t('Files')}: ${files.map((f) => h`<a href="/api/results/${encodeURIComponent(f)}">${f}</a> `)}</div>` : ''}
+        ${files.length ? h`<div class="small">${t('Files:')} ${files.map((f) => h`<a href="/api/results/${encodeURIComponent(f)}">${f}</a> `)}</div>` : ''}
         ${vp.results_txt ? h`<details style="margin-top:10px"><summary class="small" style="cursor:pointer">${t('vperfcheck\'s own summary')}</summary><pre>${vp.results_txt}</pre></details>` : ''}
         ${vp.command ? h`<details class="adv-only" style="margin-top:10px"><summary class="small" style="cursor:pointer">${t('Command')}</summary><pre>${vp.command}</pre></details>` : ''}</section>`;
     };
@@ -516,8 +516,8 @@
           <details style="margin-top:12px"><summary class="small" style="cursor:pointer">${t('More options')}</summary><div class="form" style="margin-top:10px">
             ${ADV.map(([k, l, ph]) => h`<label class="fld">${t(l)}<input class="in mono vadv" data-k="${k}" value="${adv[k] || ''}" placeholder="${ph}"></label>`)}
             ${[['direct', 'Direct I/O'], ['rand', 'Random']].map(([k, l]) => h`<label class="fld">${t(l)}<select class="in vadv" data-k="${k}"><option value="">${t('as the profile')}</option><option value="1" ${adv[k] === '1' ? V2.raw('selected') : ''}>${t('on')}</option><option value="0" ${adv[k] === '0' ? V2.raw('selected') : ''}>${t('off')}</option></select></label>`)}
-            <label class="fld">${t('Extra elbencho options')}<input class="in mono" id="vpass" value="${get('pass', '')}" placeholder="--cpu --lathisto"><span class="hint">${t('Passed straight to elbencho.')}</span></label></div></details>
-          <details style="margin-top:12px"><summary class="small" style="cursor:pointer">${t('Show the command')}</summary><pre id="vcmd">…</pre></details></section>
+            <label class="fld adv-only">${t('Extra elbencho options')}<input class="in mono" id="vpass" value="${get('pass', '')}" placeholder="--cpu --lathisto"><span class="hint">${t('Passed straight to elbencho.')}</span></label></div></details>
+          <details class="adv-only" style="margin-top:12px"><summary class="small" style="cursor:pointer">${t('Show the command')}</summary><pre id="vcmd">…</pre></details></section>
         <div id="vsteps">${V2.raw(stepsHtml)}</div>
         <div id="vresult">${summaryHtml(runRec)}</div>
         <section class="tile"><h2 class="h">${t('Set up vperfcheck')}</h2><p class="small muted" style="margin-top:0">${t('The Pre-check tells you which of these are needed.')}</p>
@@ -532,7 +532,7 @@
       const rows = {}; let ok = null, meta = '';
       const render = () => {
         stepsHtml = h`<section class="tile" aria-live="polite"><h2 class="h">${title} <span class="small muted">${meta}</span></h2>
-          ${Object.values(rows).map((r) => h`<div class="row"><span class="dot ${r.status === 'ok' ? 'ok' : r.status === 'failed' ? 'bad' : r.status === 'warn' ? 'warn' : 'run'}"></span><span style="flex:1">${r.label || ''}<div class="small muted">${r.detail || ''}</div></span>${pill(r.status)}</div>`)}
+          ${Object.values(rows).map((r) => h`<div class="row"><span class="dot ${r.status === 'ok' ? 'ok' : r.status === 'failed' ? 'bad' : r.status === 'warn' ? 'warn' : 'run'}"></span><span style="flex:1">${r.label || ''}<div class="small muted">${V2.errorHtml(r.detail)}</div></span>${pill(r.status)}</div>`)}
           ${ok === null ? h`<p class="small muted">${t('Working…')}</p>` : ok ? h`<p><span class="pill ok">${t('All good')}</span></p>` : h`<p><span class="pill bad">${t('Something needs attention: see the steps above.')}</span></p>`}</section>`.s;
         if (box.isConnected) box.innerHTML = stepsHtml;
       };

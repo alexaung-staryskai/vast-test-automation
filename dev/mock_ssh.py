@@ -21,6 +21,7 @@ READ_AHEAD: dict[str, int] = {}
 DIRS: set[str] = set()
 
 
+FIO_STOP: set = set()         # running fake fio runs: Ctrl-C or "pkill ... fio" ends them early
 LIVE: list[str] = []          # the workbench's elbencho --livecsv file
 CPU = [0, 0]                  # busy, total jiffies
 
@@ -145,6 +146,46 @@ def fake_fio(cmd: str) -> str:
     return "[mock] fio\n" + _json.dumps({"fio version": "fio-3.28", "jobs": [job]}, indent=1) + "\n"
 
 
+async def run_fio(process, cmd: str) -> bool:
+    """A fake fio run: the lay-down (no --runtime) takes 2 s, a timed run up to 8 s. Ctrl-C (from the app's Stop)
+    or a "pkill ... fio" from another session ends it early with no result, like fio stopped by a signal.
+    Returns True when it was stopped (the caller must not write a result)."""
+    m = re.search(r"--runtime=(\d+)", cmd)
+    secs = min(int(m.group(1)), 8) if m else 2
+    ev = asyncio.Event()
+    FIO_STOP.add(ev)
+
+    async def ctrl_c() -> None:
+        while True:
+            try:
+                ch = await process.stdin.read(1)
+            except asyncssh.TerminalSizeChanged:
+                continue
+            except Exception:  # noqa: BLE001
+                return
+            if not ch:
+                return
+            if "\x03" in ch:
+                ev.set()
+                return
+
+    watch = asyncio.create_task(ctrl_c())
+    try:
+        await asyncio.wait_for(ev.wait(), secs)
+        stopped = True
+    except asyncio.TimeoutError:
+        stopped = False
+    finally:
+        watch.cancel()
+        FIO_STOP.discard(ev)
+    if stopped:
+        process.stdout.write("fio: terminating on signal 2\n")
+        process.exit(130)
+        return True
+    process.stdout.write(fake_fio(cmd))
+    return False
+
+
 async def round_elbencho(process, cmd: str) -> None:
     """A workbench round: throughput that grows with threads x iodepth and levels off, live CSV lines each second."""
     import math
@@ -234,6 +275,9 @@ async def handle(process: asyncssh.SSHServerProcess):
         cmd = shlex.split(cmd)[-1]
         process.stdout.write("[mock] (via sudo)\n")
     await asyncio.sleep(0.3)
+    if cmd.lstrip().startswith("pkill") and "fio" in cmd:   # the app's Stop for a test plan's fio
+        for ev in list(FIO_STOP):
+            ev.set()
     wb = workbench(cmd)
     if wb is not None:
         process.stdout.write(wb)
@@ -296,8 +340,8 @@ async def handle(process: asyncssh.SSHServerProcess):
         await asyncio.sleep(1)
         process.stdout.write(fake_elbencho(cmd))
     elif " fio --name=vtb" in cmd or cmd.lstrip().startswith("fio --name=vtb"):
-        await asyncio.sleep(2)
-        process.stdout.write(fake_fio(cmd))
+        if await run_fio(process, cmd):
+            return
     elif cmd.startswith("hostname; uname -sr"):   # 🔌 Test connection
         process.stdout.write(f"{user}-mock-client\nLinux 6.8.0-49-generic\nUbuntu 24.04.1 LTS\n")
     elif "fail" in cmd:

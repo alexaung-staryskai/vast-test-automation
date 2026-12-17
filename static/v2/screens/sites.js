@@ -28,7 +28,7 @@
   const pathOf = (s) => (s && s.path) || '';
   const isDeleted = (s) => s && s.status === VMS_DELETED;
   const runStep = (r) => { const st = ((r && r.steps) || []).find((x) => x.status === 'running'); return st ? t(st.name) + (st.detail ? ' · ' + st.detail : '') : ''; };
-  const plural = (n, one, many) => (n === 1 ? t(one, n) : t(many, n));
+  const plural = V2.plural;
 
   async function busy(btn, label, fn) {
     const old = btn.innerHTML; btn.disabled = true; btn.textContent = label;
@@ -82,7 +82,7 @@
       const open = await V2.ask({ title: t('Imported {0}', d.name), ok: t('Open site'),
         body: [d.renamed ? t('A site with that name already exists, so it was renamed.') : '',
           t('Files imported: {0}.', (d.files || []).length),
-          (d.skipped || []).length ? t('Logs, results and backups in the .zip were not imported ({0} files).', d.skipped.length) : '',
+          (d.skipped || []).length ? V2.plural(d.skipped.length, 'Logs, results and backups in the .zip were not imported ({0} file).', 'Logs, results and backups in the .zip were not imported ({0} files).') : '',
           d.includes_secrets ? '' : t('No saved passwords were in the .zip: enter the machine passwords on the Machines screen.')].filter(Boolean).join(' ') });
       if (open) await openSite(d.path); else if (after) after();
     };
@@ -129,12 +129,12 @@
           <div><h2>${s.name}</h2><div class="small muted">${s.description || s.vms || t('No description')}</div></div>
           <div class="small">${plural(s.plans || 0, '{0} test plan', '{0} test plans')} · ${plural(s.results || 0, '{0} saved run', '{0} saved runs')}</div>
           ${lr ? h`<div class="small">${t('Last run: {0}, {1}', lr.plan_name || t('plan'), V2.fmt.when(lr.started))}</div>
-            ${s.goals_total ? h`<div class="bar" role="img" aria-label="${t('{0} of {1} goals met', s.goals_met, s.goals_total)}"><i style="width:${Math.round(100 * s.goals_met / s.goals_total)}%;background:var(--green)"></i></div>
-              <div class="small muted">${t('{0} of {1} goals met in the last run', s.goals_met, s.goals_total)}</div>` : ''}`
+            ${s.goals_total ? h`<div class="bar" role="img" aria-label="${V2.plural(s.goals_total, '{1} of {0} goal met', '{1} of {0} goals met', s.goals_met)}"><i style="width:${Math.round(100 * s.goals_met / s.goals_total)}%;background:var(--green)"></i></div>
+              <div class="small muted">${V2.plural(s.goals_total, '{1} of {0} goal met in the last run', '{1} of {0} goals met in the last run', s.goals_met)}</div>` : ''}`
             : h`<div class="small muted">${t('No plan has run yet.')}</div>`}
           <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:auto">
-            ${isCur ? h`<a class="pri sm" href="#/site">${t('Go to site')}</a><button class="btn sm" data-close>${t('Close site')}</button>`
-              : h`<button class="pri sm" data-open="${s.path}">${t('Open site')}</button>`}
+            ${isCur ? h`<a class="${running ? 'btn' : 'pri'} sm" href="#/site">${t('Go to site')}</a><button class="btn sm" data-close>${t('Close site')}</button>`
+              : h`<button class="btn sm" data-open="${s.path}">${t('Open site')}</button>`}
             <button class="btn sm" data-export="${s.path}">${t('Export')}</button></div></article>`;
       });
       V2.set(V2.$('#sitecards', main), cards.length ? h`${cards}` : h`<div class="empty" style="grid-column:1/-1">${ql ? t('No site matches “{0}”.', q)
@@ -144,7 +144,7 @@
     const activity = list.filter((s) => s.last_run).sort((a, b) => String(b.last_run.started).localeCompare(String(a.last_run.started))).slice(0, 6);
     V2.set(main, h`${V2.header({ title: t('All sites'), lead: h`${plural(live.length, '{0} site', '{0} sites')} · ${plural(totalPlans, '{0} test plan', '{0} test plans')}${binned.length ? h` · <a href="#/recycle">${plural(binned.length, '{0} in the recycle bin', '{0} in the recycle bin')}</a>` : ''}`,
       actions: h`<label class="fld" style="flex-direction:row;align-items:center"><span class="skip">${t('Search sites')}</span><input class="in" id="sq" type="search" placeholder="${t('Search sites')}" aria-label="${t('Search sites')}"></label>
-        <button class="btn" data-import>${t('Import site')}</button><a class="pri" href="#/new-site">${t('+ New site')}</a>` })}
+        <button class="btn" data-import>${t('Import site')}</button><a class="${running || (cur && live.some((x) => x.path === cur.path)) ? 'btn' : 'pri'}" href="#/new-site">${t('+ New site')}</a>` })}
       ${running ? h`<section class="tile" style="display:flex;flex-wrap:wrap;align-items:center;gap:12px;border-color:#1E4A5F">
         <span class="dot run"></span><div><b>${t('Running now')}</b><div class="small muted">${running.plan_name || ''}${runStep(running) ? ' · ' + runStep(running) : ''}</div></div>
         <a class="pri sm" style="margin-left:auto" href="#/site/run">${t('Open live view')}</a></section>` : ''}
@@ -153,9 +153,9 @@
         <section class="tile" aria-labelledby="actH"><h2 class="h" id="actH">${t('Recent activity, all sites')}</h2>
           ${activity.length ? activity.map((s) => h`<div class="row"><span class="small muted" style="width:150px">${V2.fmt.when(s.last_run.started)}</span>
             <b>${s.name}</b><span>${s.last_run.plan_name || ''}</span>
-            <span class="pill ${s.goals_total && s.goals_met === s.goals_total ? 'ok' : s.last_run.status === 'failed' ? 'bad' : ''}" style="margin-left:auto">${s.goals_total ? t('{0} of {1} goals met', s.goals_met, s.goals_total) : s.last_run.status || ''}</span></div>`)
+            <span class="pill ${s.goals_total && s.goals_met === s.goals_total ? 'ok' : s.last_run.status === 'failed' ? 'bad' : ''}" style="margin-left:auto">${s.goals_total ? V2.plural(s.goals_total, '{1} of {0} goal met', '{1} of {0} goals met', s.goals_met) : s.last_run.status || ''}</span></div>`)
             : h`<p class="muted">${t('Nothing has run yet. Open a site and run a test plan; the results show here.')}</p>`}
-          <p class="small muted" style="margin-bottom:0">${t('Removed test areas and closed sites are listed in the')} <a href="#/recycle">${t('recycle bin, with the delete log')}</a>.</p></section>
+          <p class="small muted" style="margin-bottom:0"><a href="#/recycle">${t('Removed test areas and closed sites are listed in the recycle bin, with the delete log.')}</a></p></section>
         <section class="tile"><h2 class="h">${t('New to performance testing?')}</h2>
           <p>${t('A site is one customer cluster. Each site holds test plans, and each plan holds goals from the customer’s sizer. Get the site ready, run the plan, then present the results.')}</p>
           <div style="display:flex;flex-wrap:wrap;gap:8px"><a class="btn" href="#/new-site">${t('Start a new site')}</a><a class="btn" href="#/templates">${t('See the plan templates')}</a></div>
@@ -303,7 +303,7 @@
         <ol style="margin:0;padding-left:20px;display:flex;flex-direction:column;gap:6px">${st.goals.map((g) => h`<li><b>${V2.protoLabel(g.protocol)} · ${t(V2.areaLabel(g.area))}</b>
           <span class="small muted"> · ${V2.fmt.mins(g.minutes)}</span><div class="small">${t(WHAT_TESTS[g.area] || '')}</div></li>`)}</ol>
         <div class="small muted">${t('About {0} of testing, plus checks before the run.', V2.fmt.mins(st.goals.reduce((a, g) => a + (g.minutes || 0), 0)))}</div>
-        <div style="margin-top:auto">${V2.site ? h`<button class="pri sm" data-use="${i}">${t('Use in this site')}</button>`
+        <div style="margin-top:auto">${V2.site ? h`<button class="btn sm" data-use="${i}">${t('Use in this site')}</button>`
           : h`<button class="btn sm" data-noopen>${t('Use in this site')}</button>`}</div></article>`)}</div>
       <section class="tile"><h2 class="h">${t('Site templates')}</h2>
         <p class="small muted">${t('Ready-made site configurations from the templates folder. Choose one under “Start from” when you make a new site.')}</p>
@@ -420,7 +420,7 @@
         value: clients.length ? t('{0} of {1} connected', connected, clients.length) : t('None added'), sub: clients.length ? clients.map((c) => c.name).join(', ') : t('Add the machines that run the tests') },
       { n: 4, label: t('Network and mounts'), href: '#/site/network', ok: envStep && envStep.status === 'ok', bad: envStep && envStep.status === 'failed',
         value: envStep ? (envStep.status === 'ok' ? t('Checked, all good') : envStep.status === 'failed' ? t('Check failed') : t('Checked, worth a look')) : t('Not checked yet'),
-        sub: [mount.mount_point ? t('Mount at {0}', mount.mount_point) : '', envStep && envStep.detail ? envStep.detail : t('Checked at the start of each plan run')].filter(Boolean).join(' · ') },
+        sub: [mount.mount_point ? t('Mount at {0}', mount.mount_point) : '', envStep && envStep.detail ? (V2.adv ? envStep.detail : V2.plainError(envStep.detail)) : t('Checked at the start of each plan run')].filter(Boolean).join(' · ') },
     ];
     const done = checks.filter((c) => c.ok).length;
     const dotOf = (c) => (c.ok ? 'ok' : c.bad ? 'bad' : 'warn');
@@ -433,7 +433,7 @@
       const isRun = running && running.plan_id === p.id;
       const st = isRun ? [t('Running'), 'run'] : !lr ? [t('Not run'), ''] : lr.status === 'failed' ? [t('Failed'), 'bad'] : res.length && met === res.length ? [t('All met'), 'ok'] : res.length ? [t('{0} below', res.length - met), 'warn'] : [lr.status || '', ''];
       return h`<div class="row"><a href="#/site/plan/${encodeURIComponent(p.id)}" style="flex:1 1 200px;color:var(--text);font-weight:600;text-decoration:none">${p.name}</a>
-        <span class="pill ${st[1]}">${st[0]}</span><span class="small" style="width:170px">${lr ? (res.length ? t('{0} of {1} goals met', met, res.length) + ' · ' : '') + V2.fmt.when(lr.started) : plural((p.goals || []).length, '{0} goal waiting', '{0} goals waiting')}</span></div>`;
+        <span class="pill ${st[1]}">${st[0]}</span><span class="small" style="width:170px">${lr ? (res.length ? V2.plural(res.length, '{1} of {0} goal met', '{1} of {0} goals met', met) + ' · ' : '') + V2.fmt.when(lr.started) : plural((p.goals || []).length, '{0} goal waiting', '{0} goals waiting')}</span></div>`;
     };
     const goalsAll = plans.reduce((a, p) => { const lr = lastOf(p); const r = (lr && lr.results) || []; a.met += r.filter((x) => x.reached).length; a.total += r.length; return a; }, { met: 0, total: 0 });
 
@@ -458,17 +458,17 @@
         <button class="btn sm" id="restore">${t('Put machines back')}</button></section>` : ''}
       ${running ? h`<section class="tile" style="display:flex;flex-wrap:wrap;gap:12px;align-items:center;border-color:#1E4A5F"><span class="dot run"></span>
         <div><b>${t('Running: {0}', running.plan_name || '')}</b><div class="small muted">${runStep(running)}</div></div>
-        <a class="pri sm" href="#/site/run" style="margin-left:auto">${t('Open live view')}</a></section>` : ''}
+        <a class="btn sm" href="#/site/run" style="margin-left:auto">${t('Open live view')}</a></section>` : ''}
       <section aria-labelledby="grH"><h2 class="h" id="grH">${t('Get ready · {0} of {1} done', done, 4)}</h2>
         <div class="grid">${checks.map((c) => h`<a class="card" href="${c.href}"><span class="small muted" style="display:flex;align-items:center;gap:8px"><span class="dot ${dotOf(c)}"></span>${c.n} · ${c.label}</span>
           <span style="font-size:18px;font-weight:600">${c.value}</span><span class="small muted">${c.sub}</span></a>`)}</div>
         ${envStep ? '' : h`<p class="small muted">${t('The network check runs at the start of each plan (environment check), so it shows once a plan has run.')}</p>`}</section>
       <div style="display:flex;flex-wrap:wrap;gap:18px;align-items:flex-start">
         <section class="tile" style="flex:999 1 520px;min-width:0" aria-labelledby="plH">
-          <div style="display:flex;align-items:center;gap:10px;margin-bottom:6px"><h2 class="h" id="plH" style="margin:0">${t('Test plans')}${goalsAll.total ? ' · ' + t('{0} of {1} goals met', goalsAll.met, goalsAll.total) : ''}</h2>
-            <a class="btn sm" href="#/site/plans" style="margin-left:auto">${t('All plans')}</a><a class="pri sm" href="#/site/plans/new">${t('+ New plan')}</a></div>
+          <div style="display:flex;align-items:center;gap:10px;margin-bottom:6px"><h2 class="h" id="plH" style="margin:0">${t('Test plans')}${goalsAll.total ? ' · ' + V2.plural(goalsAll.total, '{1} of {0} goal met', '{1} of {0} goals met', goalsAll.met) : ''}</h2>
+            <a class="btn sm" href="#/site/plans" style="margin-left:auto">${t('All plans')}</a><a class="btn sm" href="#/site/plans/new">${t('+ New plan')}</a></div>
           ${plans.length ? plans.map(planRow) : h`<div class="empty">${t('No test plans yet. Start from a template: it already has the standard goals.')}
-            <div style="margin-top:10px;display:flex;gap:8px;justify-content:center"><a class="pri" href="#/site/plans/new">${t('+ New plan')}</a><a class="btn" href="#/templates">${t('Plan templates')}</a></div></div>`}
+            <div style="margin-top:10px;display:flex;gap:8px;justify-content:center"><a class="btn" href="#/site/plans/new">${t('+ New plan')}</a><a class="btn" href="#/templates">${t('Plan templates')}</a></div></div>`}
         </section>
         <aside class="tile" style="flex:1 1 300px;display:flex;flex-direction:column;gap:10px"><h2 class="h">${t('Suggested next step')}</h2>
           <p style="margin:0">${next[0]}</p><div><a class="pri" href="${next[1]}">${next[2]}</a></div>

@@ -6,7 +6,7 @@
   const t = V2.t, h = V2.html;
 
   /* ---------- shared helpers (this file only) ---------- */
-  const plural = (n, one, many) => (n === 1 ? t(one, n) : t(many, n));
+  const plural = V2.plural;
   const size = (b) => (b == null ? '–' : b >= 1e9 ? (b / 1e9).toFixed(1) + ' GB' : b >= 1e6 ? (b / 1e6).toFixed(1) + ' MB' : b >= 1e3 ? Math.round(b / 1e3) + ' KB' : b + ' B');
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   async function busy(btn, label, fn) {
@@ -102,7 +102,7 @@
       V2.set(V2.$('#loginfo', main), h`${plural(data.logs.length, '{0} log', '{0} logs')} · ${size(total)} · ${t('kept in')} <span class="mono">${data.dir}</span>${list.length !== data.logs.length ? ' · ' + t('showing {0}', list.length) : ''}`);
       const kindLabel = (k) => t((KINDS.find((x) => x[0] === k) || ['', k])[1]);
       V2.set(V2.$('#loglist', main), list.length ? h`${list.slice(0, 300).map((r) => h`<div class="row" data-row="${r.id}">
-          <span class="small mono" style="width:150px">${r.time.toLocaleString()}</span>
+          <span class="small mono" style="width:150px">${isNaN(r.time) ? '–' : r.time.toLocaleString(V2.locale())}</span>
           <span class="small muted" style="width:110px">${kindLabel(r.kind)}</span>
           <span style="flex:1 1 260px">${r.src === 'log' && /failed/.test(r.status) ? h`<span class="dot bad"></span> ` : ''}${r.text}${r.who ? h`<span class="small muted"> · ${r.who}</span>` : ''}</span>
           ${r.status ? h`<span class="pill ${statusTone(r.status)}">${t(r.status)}</span>` : ''}
@@ -158,7 +158,7 @@
       return dialog(h`<h2>${purge ? t('Delete logs for good?') : t('Archive logs?')}</h2>
         <p class="lead">${purge ? t('Deletes this site’s logs from the results folder. This can’t be undone. Archives already made are not touched. Use Archive logs instead to keep a zip.')
           : t('Zips this site’s logs into the archive folder and takes them out of this list. The zip stays downloadable under Archives.')}</p>
-        <p>${t('{0} logs from setup, machines and consoles.', other)}</p>
+        <p>${V2.plural(other, '{0} log from setup, machines and consoles.', '{0} logs from setup, machines and consoles.')}</p>
         <label class="why" style="display:block"><input type="checkbox" id="incl"> ${t('Also include the {0} test results (performance runs and reports)', perf)}
           <span class="small muted" style="display:block">${t('Results feed the charts and reports. Leave this off to keep them.')}</span></label>
         ${purge ? h`<label class="fld" id="typ" hidden style="margin-top:10px">${t('Type the site name “{0}” to delete test results too', site.name)}<input class="in" id="typin" autocomplete="off"></label>` : ''}
@@ -178,7 +178,7 @@
     V2.$('#arch', main).onclick = async (e) => {
       const c = await scopeDialog('archive'); if (!c) return;
       const r = await busy(e.target, t('Archiving…'), () => V2.post('/api/logs/archive', c)).catch(() => null);
-      if (r) V2.toast(r.archive ? t('Archived {0} logs to {1}.', r.runs, r.archive) : t('Nothing to archive.'), 'ok');
+      if (r) V2.toast(r.archive ? V2.plural(r.runs, 'Archived {0} log to {1}.', 'Archived {0} logs to {1}.', r.archive) : t('Nothing to archive.'), 'ok');
       await load(); draw();
     };
     V2.$('#purge', main).onclick = async (e) => {
@@ -187,7 +187,7 @@
         body: c.include_performance ? t('Logs and test results of {0} are deleted for good.', site.name) : t('Logs of {0} are deleted for good. Test results are kept.', site.name) });
       if (!ok) return;
       const r = await busy(e.target, t('Deleting…'), () => V2.post('/api/logs/purge', c)).catch(() => null);
-      if (r) V2.toast(t('Deleted {0} logs ({1} files).', r.runs, r.files), 'ok');
+      if (r) V2.toast(V2.plural(r.runs, 'Deleted {0} log ({1}).', 'Deleted {0} logs ({1}).', V2.plural(r.files, '{0} file', '{0} files')), 'ok');
       await load(); draw();
     };
   } });
@@ -302,7 +302,7 @@
       V2.set(mlist, clients.length ? h`${clients.map((cl) => {
         const cs = by(cl.name), on = cs.some((c) => c.status === 'connected');
         return h`<div class="row"><span class="dot ${on ? 'ok' : cs.length ? 'warn' : ''}"></span><span style="flex:1">${cl.name}<span class="small muted" style="display:block">${cl.username}@${cl.host}</span></span>
-          ${cs.length ? h`<span class="small muted">${cs.length > 1 ? t('{0} consoles', cs.length) : t(cs[0].status)}</span>` : h`<button class="btn sm" data-openc="${cl.name}">${t('Open')}</button>`}</div>`;
+          ${cs.length ? h`<span class="small muted">${cs.length > 1 ? V2.plural(cs.length, '{0} console', '{0} consoles') : t(cs[0].status)}</span>` : h`<button class="btn sm" data-openc="${cl.name}">${t('Open')}</button>`}</div>`;
       })}` : h`<p class="muted">${t('No machines yet.')} <a href="#/site/machines">${t('Add machines')}</a></p>`);
       if (!consoles.size && !clist.querySelector('section')) V2.set(clist, h`<div class="empty" style="grid-column:1/-1">${t('No consoles open.')} ${clients.length ? h`<button class="pri sm" data-openall>${t('Open all consoles')}</button>` : ''}</div>`);
       const n = selectedIds().length;
@@ -482,7 +482,7 @@
     async function runGroup(g) {
       const ids = selectedIds();
       if (!ids.length) { V2.toast(t('Tick at least one connected console first.'), 'bad'); return; }
-      if (g.confirm && !(await V2.ask({ title: t('{0}?', g.label), danger: true, ok: g.label, body: g.confirm + ' ' + t('Runs on {0} ticked consoles.', ids.length) }))) return;
+      if (g.confirm && !(await V2.ask({ title: t('{0}?', g.label), danger: true, ok: g.label, body: g.confirm + ' ' + V2.plural(ids.length, 'Runs on {0} ticked console.', 'Runs on {0} ticked consoles.') }))) return;
       const r = await V2.post('/api/runs', { group: g.id, session_ids: ids }).catch(() => null);
       if (r) trackRun(r.run_id, g.label);
     }
@@ -495,7 +495,7 @@
       const r = await V2.post('/api/custom-commands/export', { commands: ccPayload(cc.commands) });
       const url = URL.createObjectURL(new Blob([r.text], { type: 'text/yaml' }));
       download(url, r.filename); setTimeout(() => URL.revokeObjectURL(url), 1000);
-      V2.toast(t('Exported {0} commands to {1}.', r.count, r.filename), 'ok');
+      V2.toast(V2.plural(r.count, 'Exported {0} command to {1}.', 'Exported {0} commands to {1}.', r.filename), 'ok');
     }
     function ccImport() {
       const inp = document.createElement('input'); inp.type = 'file'; inp.accept = '.yaml,.yml,.json,text/yaml';
@@ -506,11 +506,11 @@
         if (!r.commands.length) { V2.toast(t('No commands could be imported: {0}', r.skipped.join('; ')), 'bad'); return; }
         const taken = new Set(cc.commands.map((c) => String(c.label).toLowerCase()));
         const items = r.commands.map((c) => { let l = c.label, k = 2; while (taken.has(l.toLowerCase())) l = c.label + ' (' + k++ + ')'; taken.add(l.toLowerCase()); return Object.assign({}, c, { label: l }); });
-        const ok = await V2.ask({ title: t('Add {0} commands to this site?', items.length), ok: t('Add commands'),
+        const ok = await V2.ask({ title: V2.plural(items.length, 'Add {0} command to this site?', 'Add {0} commands to this site?'), ok: t('Add commands'),
           body: t('From {0}: {1}.', f.name, items.map((c) => c.label).join(', ')) + (r.skipped.length ? ' ' + t('Not imported: {0}.', r.skipped.join('; ')) : '') + ' ' + t('They show under Customs. Check what each one runs before you use it.') });
         if (!ok) return;
         const res = await V2.put('/api/custom-commands', { commands: ccPayload(cc.commands.concat(items)), base_mtime: cc.mtime }).catch(() => null);
-        if (res) { V2.toast(t('Added {0} commands.', items.length), 'ok'); V2.reload(); }
+        if (res) { V2.toast(V2.plural(items.length, 'Added {0} command.', 'Added {0} commands.'), 'ok'); V2.reload(); }
       };
       inp.click();
     }
@@ -586,11 +586,11 @@
       const live = [...consoles.values()].filter((c) => c.status === 'connected' || c.status === 'connecting');
       if (!live.length) { V2.toast(t('No console is connected.')); return; }
       await Promise.allSettled(live.map((c) => V2.post('/api/sessions/' + c.id + '/disconnect', {}, { quiet: true })));
-      V2.toast(t('Disconnected {0} consoles. Their text stays here.', live.length), 'ok');
+      V2.toast(V2.plural(live.length, 'Disconnected {0} console. Its text stays here.', 'Disconnected {0} consoles. Their text stays here.'), 'ok');
     });
     V2.$('#closeall', main).onclick = async () => {
       if (!consoles.size) { V2.toast(t('No consoles open.')); return; }
-      const ok = await V2.ask({ title: t('Close all {0} consoles?', consoles.size), danger: true, ok: t('Close all'), body: t('Every SSH connection ends and the console text is gone. Use Save console text first if you need it.') });
+      const ok = await V2.ask({ title: V2.plural(consoles.size, 'Close the {0} console?', 'Close all {0} consoles?'), danger: true, ok: t('Close all'), body: t('Every SSH connection ends and the console text is gone. Use Save console text first if you need it.') });
       if (!ok) return;
       for (const c of [...consoles.values()]) { V2.del('/api/sessions/' + c.id, undefined, { quiet: true }).catch(() => {}); c.closing = true; try { c.ws && c.ws.close(); c.ro && c.ro.disconnect(); } catch (err) { /* ignore */ } c.term.dispose(); c.el.remove(); }
       consoles.clear(); drawMachines();
@@ -602,7 +602,7 @@
       const targets = [...consoles.values()].filter((c) => c.sel() && c.status === 'connected');
       if (!targets.length) { V2.toast(t('Tick at least one connected console first.'), 'bad'); return; }
       const sent = targets.filter((c) => c.send(v + '\r')).length;
-      V2.toast(t('Sent to {0} consoles.', sent), 'ok');
+      V2.toast(V2.plural(sent, 'Sent to {0} console.', 'Sent to {0} consoles.'), 'ok');
     };
 
     // show the consoles the app still has, and resume runs still in progress
@@ -686,7 +686,7 @@
       const foreign = ts.filter((x) => x.found && !x.recorded);
       const mismatch = ts.filter((x) => x.found && x.recorded && x.recorded_id_matches === false);
       V2.set(box, h`<h3 style="margin:0 0 6px">${t('What will be removed')}</h3>
-        <p>${st.total ? t('{0} items will be removed from {1}, top to bottom.', st.total, st.scan.vms || '') : t('Nothing to remove on the cluster.')}</p>
+        <p>${st.total ? V2.plural(st.total, '{0} item will be removed from {1}.', '{0} items will be removed from {1}, top to bottom.', st.scan.vms || '') : t('Nothing to remove on the cluster.')}</p>
         ${foreign.length ? h`<label class="why" style="display:block;border-left-color:var(--amber)"><input type="checkbox" data-f="foreign"> ${t('Test area {0} is not in this site’s records. I am sure it is the right one and want it removed.', foreign.map((x) => x.name).join(', '))}</label>` : ''}
         ${mismatch.length ? h`<div class="why" style="border-left-color:var(--amber)">${t('Test area {0} has a different id on the cluster than this site recorded: it may have been made again by someone else.', mismatch.map((x) => x.name).join(', '))}</div>` : ''}
         <div>${groupsHtml(ts, false)}</div>
@@ -889,12 +889,12 @@
     };
     V2.$('#delres', main).onclick = async (e) => {
       const typed = await V2.ask({ title: t('Delete all results and logs of {0}?', site.name), danger: true, ok: t('Delete for good'),
-        body: t('Deletes every log and test result of this site from this laptop ({0} results). Charts and reports can’t be made from them again. Archives are kept. This can’t be undone.', perf.length),
+        body: V2.plural(perf.length, 'Deletes every log and test result of this site from this laptop ({0} result). Charts and reports can’t be made from them again. Archives are kept. This can’t be undone.', 'Deletes every log and test result of this site from this laptop ({0} results). Charts and reports can’t be made from them again. Archives are kept. This can’t be undone.'),
         input: t('Type the site name “{0}” to confirm', site.name) });
       if (typed === false) return;
       if (typed.trim() !== site.name) { V2.toast(t('The name did not match, so nothing was deleted.'), 'bad'); return; }
       const r = await busy(e.target, t('Deleting…'), () => V2.post('/api/logs/purge', { include_performance: true })).catch(() => null);
-      if (r) { V2.toast(t('Deleted {0} logs and results ({1} files).', r.runs, r.files), 'ok'); V2.reload(); }
+      if (r) { V2.toast(V2.plural(r.runs, 'Deleted {0} log and its results ({1}).', 'Deleted {0} logs and results ({1}).', V2.plural(r.files, '{0} file', '{0} files')), 'ok'); V2.reload(); }
     };
   } });
 })();

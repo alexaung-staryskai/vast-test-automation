@@ -86,7 +86,7 @@ dialog::backdrop{background:rgba(0,0,0,.6)}
 .rd-ipgrid{display:grid;grid-template-columns:repeat(32,minmax(0,1fr));gap:2px;margin-top:4px}
 .rd-ip{font:inherit;font-size:10px;padding:2px 0;border-radius:3px;border:0;background:#1E2633;color:var(--muted);cursor:pointer;min-width:0}
 .rd-ip.free{background:#0F2E24;color:#6EE7B7}.rd-ip.used{background:#3A1518;color:#FCA5A5;cursor:not-allowed}
-.rd-ip.proposed{background:var(--pri);color:var(--pri-ink)}.rd-ip.outside{background:#151B24;color:#4B5565;cursor:not-allowed}
+.rd-ip.proposed{background:var(--pri);color:var(--pri-ink)}.rd-ip.outside{background:#151B24;color:#7A8599;box-shadow:inset 0 0 0 1px #263041;cursor:not-allowed}
 .rd-legend{display:flex;flex-wrap:wrap;gap:14px;margin-top:12px;color:var(--muted)}.rd-legend i{display:inline-block;width:12px;height:12px;margin-right:6px;vertical-align:-2px}
 @media (max-width:860px){.rd-steps{grid-template-columns:repeat(2,minmax(0,1fr))}.rd-ipgrid{grid-template-columns:repeat(16,minmax(0,1fr))}}
 /* ---- settings.js (Site settings, App settings) ---- */
@@ -97,3 +97,9 @@ dialog::backdrop{background:rgba(0,0,0,.6)}
 .st-yaml{width:100%;min-height:520px;font-family:var(--mono);font-size:13px;line-height:1.5;tab-size:2;white-space:pre}
 .st-chip{display:inline-flex;align-items:center;gap:6px;margin:0 6px 6px 0;padding:3px 4px 3px 10px;border-radius:999px;background:#1E2633;font-size:13px}
 .st-chip button{border:0;background:none;color:var(--muted);cursor:pointer;font:inherit;padding:0 6px}
+/* ---- glossary dialog, help ---- */
+.gloss{display:grid;grid-template-columns:minmax(120px,max-content) 1fr;gap:8px 16px;margin:14px 0 0;font-size:14px}
+.gloss dt{font-weight:600;color:var(--text)}.gloss dd{margin:0;color:var(--text2)}
+@media (max-width:560px){.gloss{grid-template-columns:1fr}.gloss dd{margin-bottom:6px}}
+details.adv-only summary{cursor:pointer;color:var(--muted)}
+body.adv .noadv{display:none!important}

@@ -84,14 +84,14 @@ tr.rs-steady td:first-child{box-shadow:inset 3px 0 0 var(--cyan)}
   }
   /* "2026-12-17T07:40:49+0000" -> ms (Safari needs the colon in the offset) */
   function ms(s) { if (!s) return null; if (typeof s === 'number') return s < 1e12 ? s * 1000 : s; const d = Date.parse(String(s).replace(/([+-]\d\d)(\d\d)$/, '$1:$2')); return isNaN(d) ? null : d; }
-  const when = (s) => { const m = ms(s); return m ? new Date(m).toLocaleString() : '–'; };
-  const day = (s) => { const m = ms(s); return m ? new Date(m).toLocaleDateString(undefined, { day: 'numeric', month: 'short' }) : '–'; };
+  const when = (s) => { const m = ms(s); return m ? new Date(m).toLocaleString(V2.locale()) : '–'; };
+  const day = (s) => { const m = ms(s); return m ? new Date(m).toLocaleDateString(V2.locale(), { day: 'numeric', month: 'short' }) : '–'; };
   /* the server's wall-clock "YYYYMMDD-HHMMSS" of an ISO time it wrote (run ids use the same clock) */
   const stamp = (s) => { const m = String(s || '').match(/^(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d):(\d\d)/); return m ? `${m[1]}${m[2]}${m[3]}-${m[4]}${m[5]}${m[6]}` : ''; };
   const pct = (v, tg) => (v != null && tg) ? v / tg * 100 : null;
   const same = (a, b) => JSON.stringify(a || null) === JSON.stringify(b || null);
   const goalHref = (pid, rid, gid) => '#/site/goal/' + [pid, rid, gid].map(encodeURIComponent).join('/');
-  const cfgText = (c) => !c ? '–' : [c.threads != null ? t('{0} threads', c.threads) : '', c.iodepth != null ? t('queue depth {0}', c.iodepth) : '',
+  const cfgText = (c) => !c ? '–' : [c.threads != null ? V2.plural(c.threads, '{0} thread', '{0} threads') : '', c.iodepth != null ? t('queue depth {0}', c.iodepth) : '',
     c.block ? t('block {0}', c.block) : '', c.rand === true ? t('random') : c.rand === false ? t('sequential') : '',
     c.direct === true ? t('direct I/O') : c.direct === false ? t('buffered') : ''].filter(Boolean).join(' · ');
   function download(name, text, type) {
@@ -102,6 +102,16 @@ tr.rs-steady td:first-child{box-shadow:inset 3px 0 0 var(--cyan)}
   }
   const csvCell = (v) => { const s = String(v == null ? '' : v); return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
   const csv = (rows) => rows.map((r) => r.map(csvCell).join(',')).join('\r\n') + '\r\n';
+
+  const gname = (r) => V2.goalName(r);
+  /* A steady figure is confirmed when the kept settings ran at least 3 times ("repeat"); older records have no
+     repeat flag and count 2 rounds as steady. fio (steady_rounds null) measures once. */
+  const confirmed = (r) => (r.repeat === undefined ? (r.steady_rounds || 0) >= 2 : !!r.repeat);
+  const isFio = (r) => r.steady_rounds == null;
+  const spreadText = (r) => (r.status !== 'done' || isFio(r) ? '–' : !confirmed(r) || r.spread_pct == null ? t('not confirmed yet') : V2.fmt.num(r.spread_pct, 1) + '%');
+  const notConfirmedPill = (r) => (r.status === 'done' && !isFio(r) && !confirmed(r) ? h` <span class="pill warn">${t('not confirmed')}</span>` : '');
+  /* the buffered read round, shown apart from the goal figure (direct I/O) when the backend reports it */
+  const bufferedValue = (r) => (r.buffered == null ? null : typeof r.buffered === 'number' ? r.buffered : r.buffered.value != null ? r.buffered.value : null);
 
   /* goal state: met, below, skipped, failed, running, pending */
   function goalState(r) {
@@ -120,7 +130,7 @@ tr.rs-steady td:first-child{box-shadow:inset 3px 0 0 var(--cyan)}
   function verdict(r) {
     const p = pct(r.value, r.target);
     if (r.status !== 'done' || p == null) {
-      if (r.status === 'failed') return t('This goal could not be measured.') + (r.error ? ' ' + r.error : '');
+      if (r.status === 'failed') return t('This goal could not be measured.') + (r.error ? ' ' + (V2.adv ? r.error : V2.plainError(r.error)) : '');
       if (r.status === 'running' || r.status === 'pending') return t('This goal is still being measured.');
       return t('This goal was not measured in this run (the run stopped or failed before it).');
     }
@@ -130,9 +140,12 @@ tr.rs-steady td:first-child{box-shadow:inset 3px 0 0 var(--cyan)}
   function steadyText(r) {
     if (r.status !== 'done') return '';
     if (r.steady_rounds == null) return t('fio measured this goal once, for the full time of the goal; the figure is the sum over the machines.');
-    if (r.steady_rounds < 2) return t('Only one round used the best settings, so this is the best single round, not a steady figure. Give the goal more minutes to get a repeatable figure.');
+    if (!confirmed(r)) {
+      return V2.plural(r.steady_rounds || 0, 'The figure is not confirmed yet: the best settings ran only {0} time, and a steady figure needs at least 3 runs of them. Give the goal more minutes, or run it again, before you report it.',
+        'The figure is not confirmed yet: the best settings ran only {0} times, and a steady figure needs at least 3 runs of them. Give the goal more minutes, or run it again, before you report it.');
+    }
     const s = r.spread_pct || 0;
-    const base = t('The figure is the middle (median) of the {0} rounds that used the best settings.', r.steady_rounds) + ' ';
+    const base = V2.plural(r.steady_rounds, 'The figure is the middle (median) of the {0} round that used the best settings.', 'The figure is the middle (median) of the {0} rounds that used the best settings.') + ' ';
     if (s <= 5) return base + t('Those rounds varied by {0}%, so the figure is repeatable.', V2.fmt.num(s, 1));
     if (s <= 10) return base + t('Those rounds varied by {0}%: fairly steady. Run the goal again to confirm before you report it.', V2.fmt.num(s, 1));
     return base + t('Those rounds varied by {0}%, which is a lot: something else may have used the cluster or the network. Run the goal again before you report it.', V2.fmt.num(s, 1));
@@ -154,6 +167,9 @@ tr.rs-steady td:first-child{box-shadow:inset 3px 0 0 var(--cyan)}
     const d = await V2.get('/api/v2/plans');
     const out = [];
     for (const p of d.plans || []) for (const r of p.runs || []) out.push({ plan: p, run: r });
+    for (const p of d.deleted_plans || []) for (const r of p.runs || []) {
+      out.push({ plan: null, deleted: true, run: Object.assign({ plan_id: p.id, tool: p.tool }, r, { plan_name: r.plan_name || p.name }) });
+    }
     const live = d.running;
     if (live && live.run_id && !out.some((x) => x.run.run_id === live.run_id)) {
       out.push({ plan: (d.plans || []).find((p) => p.id === live.plan_id) || null, run: live });
@@ -161,7 +177,7 @@ tr.rs-steady td:first-child{box-shadow:inset 3px 0 0 var(--cyan)}
     out.sort((a, b) => (ms(b.run.started) || 0) - (ms(a.run.started) || 0));
     return { all: out, plans: d.plans || [], areas: d.areas || {}, protocols: d.protocols || {}, expected: d.expected || {} };
   }
-  const planName = (x) => (x.plan && x.plan.name) || x.run.plan_name || t('Deleted plan');
+  const planName = (x) => (x.plan && x.plan.name) || (x.run.plan_name ? (x.deleted ? t('{0} (deleted plan)', x.run.plan_name) : x.run.plan_name) : t('Deleted plan'));
   /* the newest run of each plan that measured something */
   function latestPerPlan(all) {
     const seen = new Set(), out = [];
@@ -223,12 +239,12 @@ tr.rs-steady td:first-child{box-shadow:inset 3px 0 0 var(--cyan)}
     V2.set(main, h`${V2.header({ crumb: V2.crumb(t('Results')), title: t('Results'),
       lead: t('Every goal this site has run, with the steady figure that goes in the report. Throughput is summed over all test machines.'),
       actions: h`<button class="btn" id="rsCsv">${t('Download as CSV')}</button><button class="btn" id="rsJson">${t('Download as JSON')}</button>
-        <a class="pri" href="#/site/report">${t('Make a report')}</a>` })}
+        <a class="${data.all.length ? 'pri' : 'btn'}" href="#/site/report">${t('Make a report')}</a>` })}
       <div class="rs-tiles">
         <div class="tile"><div class="h">${t('Goals met')}</div><b>${lres.length ? t('{0} of {1}', met.length, lres.length) : '–'}</b>
           <div class="small muted">${lres.length ? t('in the latest run of each plan') : t('no plan has run yet')}</div></div>
-        <div class="tile"><div class="h">${t('Below goal')}</div><b>${below.length}</b><div class="small muted">${below.map((r) => r.name).join(', ') || t('none')}</div></div>
-        <div class="tile"><div class="h">${t('Not measured')}</div><b>${notRun.length}</b><div class="small muted">${notRun.map((r) => r.name).join(', ') || t('none')}</div></div>
+        <div class="tile"><div class="h">${t('Below goal')}</div><b>${below.length}</b><div class="small muted">${below.map(gname).join(', ') || t('none')}</div></div>
+        <div class="tile"><div class="h">${t('Not measured')}</div><b>${notRun.length}</b><div class="small muted">${notRun.map(gname).join(', ') || t('none')}</div></div>
         <div class="tile"><div class="h">${t('Best read throughput')}</div><b id="rsBestRead">${fmtV('read_tp', bestRead, st.unit)}</b><div class="small muted">${t('steady figure, any plan run')}</div></div>
       </div>
       <section class="tile" id="rsCompare" aria-labelledby="rsCmpH"></section>
@@ -256,7 +272,7 @@ tr.rs-steady td:first-child{box-shadow:inset 3px 0 0 var(--cyan)}
     function drawCompare() {
       const box = V2.$('#rsCompare', main);
       const keys = new Map();
-      for (const x of data.all) for (const r of x.run.results || []) if (r.status === 'done') keys.set(r.protocol + '/' + r.area, r.name);
+      for (const x of data.all) for (const r of x.run.results || []) if (r.status === 'done') keys.set(r.protocol + '/' + r.area, gname(r));
       if (!keys.size) {
         V2.set(box, h`<h2 id="rsCmpH">${t('Compare runs')}</h2><p class="muted">${t('When a goal has been measured, its runs show here side by side, so you can see if the figure holds from run to run.')}</p>`);
         return;
@@ -300,18 +316,18 @@ tr.rs-steady td:first-child{box-shadow:inset 3px 0 0 var(--cyan)}
         const pid = x.run.plan_id;
         return h`<section class="tile rs-run" aria-label="${planName(x)} ${when(x.run.started)}">
           <div class="top"><h2>${planName(x)}</h2>${runPill(x.run.status)}
-            <span class="muted small">${when(x.run.started)} · ${t('tool: {0}', x.run.tool || '–')} · ${t('{0} of {1} goals met', m, res.length)}</span>
+            <span class="muted small">${when(x.run.started)} · ${t('tool: {0}', x.run.tool || '–')} · ${V2.plural(res.length, '{1} of {0} goal met', '{1} of {0} goals met', m)}</span>
             ${x.plan ? h`<a class="btn sm" style="margin-left:auto" href="#/site/plan/${encodeURIComponent(pid)}">${t('Open the plan')}</a>` : ''}</div>
-          ${steps.length ? h`<div class="small muted">${steps.map((s) => h`<span style="margin-right:14px"><span class="dot ${s.status === 'ok' ? 'ok' : s.status === 'warn' ? 'warn' : s.status === 'failed' ? 'bad' : ''}"></span> ${t(s.name)}: ${s.detail || t(s.status)}</span>`)}</div>` : ''}
-          ${x.run.error ? h`<div class="why" style="border-left-color:var(--red)">${x.run.error}</div>` : ''}
+          ${steps.length ? h`<div class="small muted">${steps.map((s) => h`<span style="margin-right:14px"><span class="dot ${s.status === 'ok' ? 'ok' : s.status === 'warn' ? 'warn' : s.status === 'failed' ? 'bad' : ''}"></span> ${t('{0}: {1}', t(s.name), s.detail || t(s.status))}</span>`)}</div>` : ''}
+          ${x.run.error ? h`<div class="why" style="border-left-color:var(--red)">${V2.errorHtml(x.run.error)}</div>` : ''}
           <div style="overflow-x:auto"><table><thead><tr><th>${t('Goal')}</th><th class="rs-num">${t('Target')}</th><th class="rs-num">${t('Steady result')}</th>
             <th>${t('Result')}</th><th class="rs-num">${t('Rounds varied by')}</th><th class="rs-num">${t('Best single round')}</th><th></th></tr></thead><tbody>
             ${res.map((r) => { const p = pct(r.value, r.target); return h`<tr>
-              <td><a href="${goalHref(pid, x.run.run_id, r.goal_id)}">${r.name}</a><div class="small muted">${V2.protoLabel(r.protocol)} · ${t(V2.areaLabel(r.area))} · ${V2.fmt.mins(r.minutes)}</div></td>
+              <td><a href="${goalHref(pid, x.run.run_id, r.goal_id)}">${gname(r)}</a><div class="small muted">${V2.protoLabel(r.protocol)} · ${t(V2.areaLabel(r.area))} · ${V2.fmt.mins(r.minutes)}</div></td>
               <td class="rs-num">${fmtV(r.area, r.target, st.unit)}</td>
-              <td class="rs-num"><b>${fmtV(r.area, r.value, st.unit)}</b>${p != null ? h`<div class="small muted">${t('{0}% of goal', V2.fmt.num(p, 0))}</div>` : ''}</td>
+              <td class="rs-num"><b>${fmtV(r.area, r.value, st.unit)}</b>${notConfirmedPill(r)}${p != null ? h`<div class="small muted">${t('{0}% of goal', V2.fmt.num(p, 0))}</div>` : ''}</td>
               <td>${statePill(r)}</td>
-              <td class="rs-num">${r.spread_pct != null ? V2.fmt.num(r.spread_pct, 1) + '%' : '–'}${r.steady_rounds ? h`<div class="small muted">${t('{0} rounds', r.steady_rounds)}</div>` : ''}</td>
+              <td class="rs-num">${spreadText(r)}${r.steady_rounds ? h`<div class="small muted">${V2.plural(r.steady_rounds, '{0} round', '{0} rounds')}</div>` : ''}</td>
               <td class="rs-num">${fmtV(r.area, r.best, st.unit)}</td>
               <td><a class="btn sm" href="${goalHref(pid, x.run.run_id, r.goal_id)}">${t('Details')}</a></td></tr>`; })}
           </tbody></table></div></section>`; })}</div>`);
@@ -497,7 +513,7 @@ tr.rs-steady td:first-child{box-shadow:inset 3px 0 0 var(--cyan)}
     const r = x && (x.run.results || []).find((g) => g.goal_id === p.goal);
     if (!r) {
       V2.set(main, h`${V2.header({ crumb: V2.crumb(h`<a href="#/site/results">${t('Results')}</a>`), title: t('Goal result') })}
-        <div class="empty"><p>${t('This goal result is no longer kept. A plan keeps its last 20 runs; older runs and deleted plans drop out.')}</p>
+        <div class="empty"><p>${t('This goal result is no longer kept. A plan keeps its last 20 runs; older runs drop out.')}</p>
         <a class="pri" href="#/site/results">${t('Back to results')}</a></div>`);
       return;
     }
@@ -505,16 +521,18 @@ tr.rs-steady td:first-child{box-shadow:inset 3px 0 0 var(--cyan)}
     const p100 = pct(r.value, r.target);
     const st = goalState(r);
     V2.set(main, h`${V2.header({ crumb: V2.crumb(h`<a href="#/site/results">${t('Results')}</a>`, planName(x)),
-      title: r.value != null ? t('{0}: {1} of {2}', r.name, fmtV(r.area, r.value, u), fmtV(r.area, r.target, u)) : r.name,
-      lead: h`${statePill(r)} ${verdict(r)} ${st === 'below' && r.limit ? limitText(r.limit) : ''}`,
+      title: r.value != null ? t('{0}: {1} of {2}', gname(r), fmtV(r.area, r.value, u), fmtV(r.area, r.target, u)) : gname(r),
+      lead: h`${statePill(r)}${notConfirmedPill(r)} ${verdict(r)} ${st === 'below' && r.limit ? limitText(r.limit) : ''} ${V2.glossaryButton()}`,
       actions: h`${plan ? h`<a class="btn" href="#/site/plan/${encodeURIComponent(plan.id)}">${t('Open the plan')}</a>
         <button class="pri" id="grAgain">${t('Run this goal again')}</button>` : ''}` })}
       <div class="rs-tiles">
-        <div class="tile"><div class="h">${t('Steady result')}</div><b>${fmtV(r.area, r.value, u)}</b><div class="small muted">${p100 != null ? t('{0}% of the goal', V2.fmt.num(p100, 0)) : t('not measured')}</div></div>
+        <div class="tile"><div class="h">${isFio(r) ? t('fio result') : confirmed(r) ? t('Steady result') : t('Result (not confirmed yet)')}</div><b>${fmtV(r.area, r.value, u)}</b><div class="small muted">${p100 != null ? t('{0}% of the goal', V2.fmt.num(p100, 0)) : t('not measured')}</div></div>
         <div class="tile"><div class="h">${t('Goal')}</div><b>${fmtV(r.area, r.target, u)}</b><div class="small muted">${V2.protoLabel(r.protocol)} · ${t(V2.areaLabel(r.area))}</div></div>
-        <div class="tile"><div class="h">${t('Best single round')}</div><b>${fmtV(r.area, r.best, u)}</b><div class="small muted">${t('the report uses the steady figure, which is fairer')}</div></div>
-        <div class="tile"><div class="h">${t('Rounds varied by')}</div><b>${r.spread_pct != null ? V2.fmt.num(r.spread_pct, 1) + '%' : '–'}</b>
-          <div class="small muted">${r.steady_rounds ? t('over {0} rounds with the best settings', r.steady_rounds) : t('no repeated rounds')}</div></div>
+        ${isFio(r) ? '' : h`<div class="tile"><div class="h">${t('Best single round')}</div><b>${fmtV(r.area, r.best, u)}</b><div class="small muted">${t('the report uses the steady figure, which is fairer')}</div></div>`}
+        <div class="tile"><div class="h">${t('Rounds varied by')}</div><b>${spreadText(r)}</b>
+          <div class="small muted">${isFio(r) ? t('fio runs each goal once') : r.steady_rounds ? V2.plural(r.steady_rounds, '{0} round with the best settings', 'over {0} rounds with the best settings') : t('no repeated rounds')}</div></div>
+        ${bufferedValue(r) != null ? h`<div class="tile"><div class="h">${t('Buffered read (shown apart)')}</div><b>${fmtV(r.area, bufferedValue(r), u)}</b>
+          <div class="small muted">${t('read through the machines\' memory cache; not the goal figure, which is direct I/O')}</div></div>` : ''}
       </div>
       <section class="tile" aria-labelledby="grRoundsH"><h2 id="grRoundsH" style="margin-bottom:10px">${t('Tuning rounds')}</h2><div id="grRounds" class="muted">${t('Loading the rounds…')}</div></section>
       <div class="rs-cols">
@@ -522,7 +540,7 @@ tr.rs-steady td:first-child{box-shadow:inset 3px 0 0 var(--cyan)}
           ${r.status === 'done' && r.best != null && r.value != null && r.best !== r.value ? h`<p class="small muted">${t('The best single round reached {0}; one lucky round is not a fair figure, so the steady figure is reported.', fmtV(r.area, r.best, u))}</p>` : ''}</section>
         <section class="tile"><div class="h">${t('What held it back')}</div>
           <p style="margin:0">${r.limit ? limitText(r.limit) : r.status === 'done' ? t('fio does not report what limited the run. Look at the cluster and machine graphs in Logs for that time.') : t('Not known: the goal was not measured.')}</p>
-          ${r.limit ? h`<p class="small muted mono">${t('Tuner diagnosis: {0}', r.limit)}</p>` : ''}</section>
+          ${r.limit ? h`<p class="small muted mono adv-only">${t('Tuner diagnosis: {0}', r.limit)}</p>` : ''}</section>
         <section class="tile"><div class="h">${t('Latency')}</div><div id="grLat" class="muted">${t('Loading…')}</div></section>
       </div>
       <section class="tile" aria-labelledby="grWhyH"><h2 id="grWhyH" style="margin-bottom:10px">${t('Why the tuner changed each setting')}</h2><div id="grWhy" class="muted">${t('Loading…')}</div></section>
@@ -530,19 +548,21 @@ tr.rs-steady td:first-child{box-shadow:inset 3px 0 0 var(--cyan)}
         <dl class="rs-kv">
           <dt>${t('Tool')}</dt><dd>${run.tool || '–'}</dd>
           <dt>${t('Machines')}</dt><dd id="grClients">${(plan && plan.settings && plan.settings.clients || []).join(', ') || '–'}</dd>
-          <dt>${t('Protocol')}</dt><dd>${V2.protoLabel(r.protocol)}${plan && plan.settings && plan.settings[r.protocol] && r.protocol !== 's3'
-            ? ' · ' + t('nconnect {0}, read-ahead {1} KiB', plan.settings[r.protocol].nconnect, plan.settings[r.protocol].read_ahead_kb) : ''}</dd>
+          <dt>${t('Protocol')}</dt><dd>${V2.protoLabel(r.protocol)}</dd>
+          ${plan && plan.settings && plan.settings[r.protocol] && r.protocol !== 's3' && run.tool !== 'fio' ? h`<dt>${t('Connections per mount (nconnect)')}</dt><dd>${plan.settings[r.protocol].nconnect != null && plan.settings[r.protocol].nconnect !== '' ? plan.settings[r.protocol].nconnect : t('as in the mount settings')}</dd>
+            <dt>${t('Read-ahead')}</dt><dd>${plan.settings[r.protocol].read_ahead_kb != null && plan.settings[r.protocol].read_ahead_kb !== '' ? t('{0} KiB', plan.settings[r.protocol].read_ahead_kb) : t('as in the mount settings')}</dd>` : ''}
           <dt>${t('Best settings found')}</dt><dd>${cfgText(r.settings)}</dd>
           <dt>${t('Time for the goal')}</dt><dd>${V2.fmt.mins(r.minutes)}${plan && plan.settings && run.tool === 'elbencho' ? ' · ' + t('rounds of {0} s', plan.settings.round_seconds) : ''}</dd>
-          <dt>${t('Run')}</dt><dd>${when(run.started)} · <span class="mono small">${run.run_id}</span></dd>
+          <dt>${t('Run')}</dt><dd>${when(run.started)}<span class="mono small adv-only"> · ${run.run_id}</span></dd>
           ${r.run_id ? h`<dt>${t('Result file')}</dt><dd><a href="/api/results/${encodeURIComponent(r.run_id + '.json')}" download>${r.run_id}.json</a> · <a href="/api/results/${encodeURIComponent(r.run_id + '.txt')}" download>${r.run_id}.txt</a></dd>` : ''}
         </dl>
-        ${r.command ? h`<div class="h" style="margin-top:14px">${t('Command')}</div><pre id="grCmd">${r.command}</pre><p><button class="btn sm" id="grCopy">${t('Copy command')}</button></p>` : ''}
+        ${r.command ? h`<div class="adv-only"><div class="h" style="margin-top:14px">${t('Command')}</div><pre id="grCmd">${r.command}</pre><p><button class="btn sm" id="grCopy">${t('Copy command')}</button></p></div>
+          <p class="small muted noadv">${t('Turn on Advanced mode to see the exact command.')}</p>` : ''}
       </section>`);
 
     const again = V2.$('#grAgain', main);
     if (again) again.onclick = async () => {
-      if (!await V2.ask({ title: t('Run this goal again?'), body: t('This runs only "{0}" from the plan "{1}", with the plan\'s current settings. It takes about {2}.', r.name, plan.name, V2.fmt.mins(r.minutes)), ok: t('Run it') })) return;
+      if (!await V2.ask({ title: t('Run this goal again?'), body: t('This runs only "{0}" from the plan "{1}", with the plan\'s current settings. It takes about {2}.', gname(r), plan.name, V2.fmt.mins(r.minutes)), ok: t('Run it') })) return;
       again.disabled = true; again.textContent = t('Starting…');
       try { await V2.post('/api/v2/plans/' + encodeURIComponent(plan.id) + '/run', { only: [r.goal_id] }); V2.go('/site/run'); }
       catch (e) { again.disabled = false; again.textContent = t('Run this goal again'); }
@@ -552,29 +572,30 @@ tr.rs-steady td:first-child{box-shadow:inset 3px 0 0 var(--cyan)}
 
     const [rd, file] = await Promise.all([run.tool === 'elbencho' ? goalRounds(run, r) : Promise.resolve({ source: 'fio', rounds: [], whys: [] }), goalFile(r)]);
     if (!main.isConnected || !V2.$('#grRounds', main)) return;
-    /* rounds */
+    /* rounds: settings in words; the short label ("t=64 qd=4 b=1m") only in Advanced mode */
+    const roundText = (q) => (q.cfg ? cfgText(q.cfg) : V2.roundLabel(q.label)) || '–';
     const box = V2.$('#grRounds', main);
     if (rd.rounds.length) {
       const steady = (q) => same(q.cfg, r.settings) && (q.status || 'done') === 'done';
       V2.set(box, h`<div class="rs-chart">${barChart(rd.rounds.map((q) => ({ label: t('#{0}', q.n), value: q.value, cls: q.status && q.status !== 'done' ? 'bad' : steady(q) ? 'run' : 'muted',
-          title: `${t('Round {0}', q.n)} · ${q.label || cfgText(q.cfg)} · ${fmtV(r.area, q.value, u)}` })), r.target, f, { label: t('Each tuning round of {0}', r.name) })}</div>
+          title: `${t('Round {0}', q.n)} · ${roundText(q)} · ${fmtV(r.area, q.value, u)}` })), r.target, f, { label: t('Each tuning round of {0}', gname(r)) })}</div>
         <div class="rs-legend"><span><span class="rs-sw" style="background:var(--cyan)"></span> ${t('rounds with the best settings (the steady figure is their middle)')}</span>
           <span><span class="rs-sw" style="background:#3B4A62"></span> ${t('rounds that tried other settings')}</span></div>
         <details style="margin-top:10px"><summary>${t('Table of rounds')}</summary><div style="overflow-x:auto"><table><thead><tr><th>${t('Round')}</th><th>${t('Settings')}</th>
           <th class="rs-num">${/iops/.test(r.area) ? 'IOPS' : u + '/s'}</th><th class="rs-num">${t('Machine CPU')}</th><th>${t('Status')}</th></tr></thead><tbody>
-          ${rd.rounds.map((q) => h`<tr class="${steady(q) ? 'rs-steady' : ''}"><td>${q.n}</td><td>${q.label || cfgText(q.cfg)}</td><td class="rs-num">${fmtV(r.area, q.value, u)}</td>
+          ${rd.rounds.map((q) => h`<tr class="${steady(q) ? 'rs-steady' : ''}"><td>${q.n}</td><td>${roundText(q)}${q.label ? h`<div class="small muted mono adv-only">${q.label}</div>` : ''}</td><td class="rs-num">${fmtV(r.area, q.value, u)}</td>
             <td class="rs-num">${q.cpu ? Object.entries(q.cpu).map(([k, v]) => `${k} ${v}%`).join(', ') : '–'}</td><td>${steady(q) ? t('best settings') : t(q.status || 'done')}</td></tr>`)}
         </tbody></table></div></details>
         ${rd.source === 'files' ? h`<p class="small muted">${t('Rebuilt from the round result files. Machine CPU per round is only kept for the tuner\'s latest run.')}</p>` : ''}`);
     } else {
       V2.set(box, h`<p class="muted" style="margin:0">${run.tool === 'fio'
         ? t('fio runs each goal once with fixed settings, so there are no tuning rounds. The figure is the fio result summed over the machines.')
-        : r.status === 'done' ? t('The single rounds of this run are no longer kept (they are in the results folder only until the logs are cleaned up). The plan record keeps the summary above: {0} rounds were run.', r.rounds || '–')
+        : r.status === 'done' ? (r.rounds == null ? t('The single rounds of this run are no longer kept (they are in the results folder only until the logs are cleaned up). The plan record keeps the summary above.') : V2.plural(r.rounds, 'The single rounds of this run are no longer kept (they are in the results folder only until the logs are cleaned up). The plan record keeps the summary above: {0} round was run.', 'The single rounds of this run are no longer kept (they are in the results folder only until the logs are cleaned up). The plan record keeps the summary above: {0} rounds were run.'))
           : t('No rounds were run for this goal.')}</p>`);
     }
     /* why lines */
     const why = V2.$('#grWhy', main);
-    V2.set(why, rd.whys.length ? h`<div class="rs-why">${rd.whys.map((w) => h`<div class="why"><b>${t('After round {0}', w.n)}:</b> ${w.msg}</div>`)}</div>
+    V2.set(why, rd.whys.length ? h`<div class="rs-why">${rd.whys.map((w) => h`<div class="why"><b>${t('After round {0}:', w.n)}</b> ${w.msg}</div>`)}</div>
         <p class="small muted">${t('A setting is kept only when it gives at least 3% more; smaller gains are not worth the extra load.')}</p>`
       : h`<p style="margin:0" class="muted">${run.tool === 'fio' ? t('fio does not tune, so there are no reasons to show.')
         : t('The tuner keeps its reasons only for its latest run. Run the goal again to see them here.')}</p>`);
@@ -608,6 +629,8 @@ tr.rs-steady td:first-child{box-shadow:inset 3px 0 0 var(--cyan)}
       }
       return [...new Set(ids)];
     };
+    /* a plan run with no result files (a fio run, or files removed) goes in by its steady figures (plan_runs) */
+    const byFigures = (x) => !filesOf(x, false).length;
     const inPlan = new Set(runs.flatMap((x) => filesOf(x, true)));
     const others = perf.filter((l) => !inPlan.has(l.id) && l.type !== 'workbench');
     const fmts = (localStorage.getItem('vtb.rp.fmt') || 'pptx').split(',');
@@ -615,16 +638,16 @@ tr.rs-steady td:first-child{box-shadow:inset 3px 0 0 var(--cyan)}
 
     V2.set(main, h`${V2.header({ crumb: V2.crumb(t('Reports')), title: t('Reports'),
       lead: t('Turn plan results into a PowerPoint deck or a Word document for the customer. Every site gets the same layout.'),
-      actions: h`<a class="btn" href="#/site/present">${t('Present on screen')}</a><button class="pri" id="rpGo2">${t('Make report')}</button>` })}
+      actions: h`<a class="btn" href="#/site/present">${t('Present on screen')}</a><button class="btn" id="rpGo2">${t('Make report')}</button>` })}
       <div class="grid2">
         <section class="tile" aria-labelledby="rpInH"><h2 id="rpInH" style="margin-bottom:6px">${t('1 · What goes in')}</h2>
           <p class="small muted" style="margin-top:0">${t('Each plan run adds the round with the best settings for each goal it measured. The newest run of each plan is ticked.')}</p>
           <div id="rpRuns">${runs.length ? runs.map((x) => { const res = (x.run.results || []).filter((r) => r.status === 'done'), ids = filesOf(x, false);
             const fio = x.run.tool === 'fio';
-            return h`<label class="rs-pick"><input type="checkbox" data-run="${x.run.run_id}" ${latestIds.has(x.run.run_id) && ids.length ? 'checked' : ''} ${ids.length ? '' : 'disabled'}>
+            return h`<label class="rs-pick"><input type="checkbox" data-run="${x.run.run_id}" ${latestIds.has(x.run.run_id) ? 'checked' : ''}>
               <span><b>${planName(x)}</b> ${runPill(x.run.status)} <span class="small muted">${when(x.run.started)}</span>
-              <span class="small muted" style="display:block">${t('{0} of {1} goals met', res.filter((r) => r.reached).length, (x.run.results || []).length)} · ${res.map((r) => r.name).join(', ')}</span>
-              ${!ids.length ? h`<span class="small" style="display:block;color:var(--amber)">${fio ? t('fio results cannot go in the report yet.') : t('The result files of this run are no longer in the results folder.')}</span>` : ''}</span></label>`; })
+              <span class="small muted" style="display:block">${V2.plural((x.run.results || []).length, '{1} of {0} goal met', '{1} of {0} goals met', res.filter((r) => r.reached).length)} · ${res.map(gname).join(', ')}</span>
+              ${!ids.length ? h`<span class="small muted" style="display:block">${fio ? t('fio run: the report shows its result for each goal, without tuning rounds or round charts.') : t('The result files of this run are no longer in the results folder: the report shows its steady figures only.')}</span>` : ''}</span></label>`; })
             : h`<div class="empty">${t('No plan has measured a goal yet.')} <a class="btn sm" href="#/site/plans">${t('Open test plans')}</a></div>`}</div>
           <label class="rs-pick"><input type="checkbox" id="rpEvery"><span>${t('Also add every tuning round of these runs')}<span class="small muted" style="display:block">${t('Many more pages; useful as an appendix for engineers.')}</span></span></label>
           ${others.length ? h`<details style="margin-top:10px"><summary>${t('Other runs ({0}): consoles and vperfcheck', others.length)}</summary>
@@ -677,7 +700,7 @@ tr.rs-steady td:first-child{box-shadow:inset 3px 0 0 var(--cyan)}
         }
       }
       const fromGoals = Object.keys(exp).length > 0;
-      if (fromGoals) exp.basis = t('Goals of the test plan(s): {0}', [...new Set(names)].join(', '));
+      if (fromGoals) { const pn = [...new Set(names)]; exp.basis = V2.plural(pn.length, 'Goals of the test plan: {1}', 'Goals of the test plans: {1}', pn.join(', ')); }
       for (const i of V2.$$('[data-e]', main)) {
         const k = i.dataset.e;
         i.value = fromGoals ? (k === 'p99_ms' ? (expectedSaved.p99_ms != null ? expectedSaved.p99_ms : '') : (exp[k] != null ? exp[k] : ''))
@@ -687,22 +710,24 @@ tr.rs-steady td:first-child{box-shadow:inset 3px 0 0 var(--cyan)}
     function outline() {
       const xs = picked(), res = xs.flatMap((x) => (x.run.results || []).filter((r) => r.status === 'done'));
       const met = res.filter((r) => r.reached).length;
-      const n = runIds().length, f = fmtsNow();
-      V2.$('#rpGo', main).disabled = V2.$('#rpGo2', main).disabled = !n || !f.length;
-      V2.set(V2.$('#rpMsg', main), !f.length ? t('Pick PowerPoint, Word or both.') : !n ? t('Tick at least one run.') : t('{0} result file(s) go in.', n));
+      const n = runIds().length, np = planRunIds().length, f = fmtsNow();
+      V2.$('#rpGo', main).disabled = V2.$('#rpGo2', main).disabled = !(n + np) || !f.length;
+      V2.set(V2.$('#rpMsg', main), !f.length ? t('Pick PowerPoint, Word or both.') : !(n + np) ? t('Tick at least one run.')
+        : [n ? V2.plural(n, '{0} result file goes in.', '{0} result files go in.') : '', np ? V2.plural(np, '{0} run goes in by its result figures.', '{0} runs go in by their result figures.') : ''].filter(Boolean).join(' '));
       V2.set(V2.$('#rpPrev', main), xs.length ? h`<ol style="margin:0;padding-left:20px;display:flex;flex-direction:column;gap:6px">
           <li><b>${(V2.site && V2.site.name) || ''}</b> · ${t('title, test period and author')}</li>
-          <li>${t('Summary: {0} of {1} goals met', met, res.length)}</li>
+          <li>${V2.plural(res.length, 'Summary: {1} of {0} goal met', 'Summary: {1} of {0} goals met', met)}</li>
           <li>${t('Test setup: cluster, machines, network')}${V2.$('#rpCluster', main).checked ? ' · ' + t('with the cluster\'s own figures') : ''}</li>
-          ${res.map((r) => h`<li>${r.name}: ${fmtV(r.area, r.value, V2.$('#rpUnit', main).value)} ${t('of')} ${fmtV(r.area, r.target, V2.$('#rpUnit', main).value)} ${statePill(r)}</li>`)}
+          ${res.map((r) => h`<li>${t('{0}: {1} of {2}', gname(r), fmtV(r.area, r.value, V2.$('#rpUnit', main).value), fmtV(r.area, r.target, V2.$('#rpUnit', main).value))} ${statePill(r)}${notConfirmedPill(r)}</li>`)}
           <li>${t('Estimated vs actual, commands used (appendix)')}</li></ol>
           <p class="small muted">${t('This outline is a guide; the exact pages depend on what the cluster reports. The report shows the best round of each goal; the steady figures are the ones listed here.')}</p>`
         : h`<p class="muted" style="margin:0">${t('Tick at least one plan run above.')}</p>`);
     }
     const runIds = () => {
       const every = V2.$('#rpEvery', main).checked;
-      return [...new Set([...picked().flatMap((x) => filesOf(x, every)), ...V2.$$('[data-log]:checked', main).map((c) => c.dataset.log)])];
+      return [...new Set([...picked().filter((x) => !byFigures(x)).flatMap((x) => filesOf(x, every)), ...V2.$$('[data-log]:checked', main).map((c) => c.dataset.log)])];
     };
+    const planRunIds = () => picked().filter(byFigures).map((x) => x.run.run_id);
     main.addEventListener('change', (e) => {
       if (e.target.matches('[data-run]')) fillExpected();
       if (e.target.matches('.rpFmt')) localStorage.setItem('vtb.rp.fmt', fmtsNow().join(','));
@@ -711,8 +736,8 @@ tr.rs-steady td:first-child{box-shadow:inset 3px 0 0 var(--cyan)}
     fillExpected(); outline();
 
     async function make(btn) {
-      const ids = runIds(), f = fmtsNow();
-      if (!ids.length || !f.length) return;
+      const ids = runIds(), planRuns = planRunIds(), f = fmtsNow();
+      if (!(ids.length + planRuns.length) || !f.length) return;
       const btns = [V2.$('#rpGo', main), V2.$('#rpGo2', main)];
       btns.forEach((b) => { b.disabled = true; }); btn.textContent = t('Making the report…');
       V2.set(V2.$('#rpMsg', main), t('Building the report: reading cluster figures from the VMS, drawing charts and tables. This can take a minute.'));
@@ -720,19 +745,19 @@ tr.rs-steady td:first-child{box-shadow:inset 3px 0 0 var(--cyan)}
       try {
         const expected = Object.fromEntries(V2.$$('[data-e]', main).map((i) => [i.dataset.e, i.value.trim()]));
         const labs = Object.fromEntries(V2.$$('[data-l]', main).map((i) => [i.dataset.l, i.value.trim()]));
-        const r = await V2.post('/api/reports/performance', { runs: ids, unit: V2.$('#rpUnit', main).value, expected, labels: labs,
+        const r = await V2.post('/api/reports/performance', { runs: ids, plan_runs: planRuns, unit: V2.$('#rpUnit', main).value, expected, labels: labs,
           cluster_metrics: V2.$('#rpCluster', main).checked, formats: f });
         V2.set(V2.$('#rpDone', main), h`<section class="tile" style="border-color:var(--green)"><h2>${t('Report ready')}</h2>
-          <p class="small muted">${[r.slides ? t('PowerPoint, {0} slides', r.slides) : '', r.word_template ? (r.word_template === 'uploaded' ? t('Word, in your template') : t('Word, built-in layout')) : '',
-            V2.$('#rpCluster', main).checked ? t('cluster figures for {0} run(s)', r.cluster_runs || 0) : ''].filter(Boolean).join(' · ')}</p>
-          <div class="rs-out">${(r.files || []).map((fl) => h`<a class="pri" href="/api/results/${encodeURIComponent(fl)}" download>${fl.endsWith('.docx') ? t('Download Word') : t('Download PowerPoint')}</a>`)}
+          <p class="small muted">${[r.slides ? V2.plural(r.slides, 'PowerPoint, {0} slide', 'PowerPoint, {0} slides') : '', r.word_template ? (r.word_template === 'uploaded' ? t('Word, in your template') : t('Word, built-in layout')) : '',
+            V2.$('#rpCluster', main).checked ? V2.plural(r.cluster_runs || 0, 'cluster figures for {0} run', 'cluster figures for {0} runs') : ''].filter(Boolean).join(' · ')}</p>
+          <div class="rs-out">${(r.files || []).map((fl) => h`<a class="btn" href="/api/results/${encodeURIComponent(fl)}" download>${fl.endsWith('.docx') ? t('Download Word') : t('Download PowerPoint')}</a>`)}
             <a class="btn" href="#/site/logs">${t('See it in Logs')}</a><a class="btn" href="#/site/present">${t('Present on screen')}</a></div>
-          <p class="small muted mono">${(r.files || []).join(' · ')}</p></section>`);
+          <p class="small muted mono adv-only">${(r.files || []).join(' · ')}</p></section>`);
         V2.set(V2.$('#rpMsg', main), '');
         V2.toast(t('Report ready.'), 'ok');
       } catch (e) {
         V2.set(V2.$('#rpMsg', main), '');
-        V2.set(V2.$('#rpDone', main), h`<div class="why" style="border-left-color:var(--red)">${e.message}</div>`);
+        V2.set(V2.$('#rpDone', main), h`<div class="why" style="border-left-color:var(--red)">${V2.errorHtml(e.raw || e.message)}</div>`);
       } finally {
         btns.forEach((b) => { b.disabled = false; }); btn.textContent = t('Make report'); outline();
       }
@@ -774,43 +799,44 @@ tr.rs-steady td:first-child{box-shadow:inset 3px 0 0 var(--cyan)}
       const protos = [...new Set(done.map((p) => V2.protoLabel(p.r.protocol)))];
       const bestOf = (area) => done.filter((p) => p.r.area === area).sort((a, b) => b.r.value - a.r.value)[0];
       const cards = ['read_tp', 'write_tp', 'read_iops', 'write_iops'].map(bestOf).filter(Boolean).slice(0, 2);
-      const head = met.length === done.length ? t('The cluster met every goal tested ({0} of {0}).', done.length) : t('The cluster met {0} of the {1} goals tested.', met.length, done.length);
+      const head = met.length === done.length ? V2.plural(done.length, 'The cluster met the goal tested.', 'The cluster met every goal tested ({0} of {0}).') : V2.plural(done.length, 'The cluster met {1} of the {0} goal tested.', 'The cluster met {1} of the {0} goals tested.', met.length);
       const out = [];
       out.push(h`<div class="vp-kick">${site} · ${period}</div><h1>${head}</h1>
-        <p class="vp-lead">${clients.length ? t('We tested from {0} machine(s) over {1}. Each result is the steady middle of the rounds with the best settings, measured against the agreed goals.', clients.length, protos.join(', ')) : t('We tested over {0}. Each result is the steady middle of the rounds with the best settings, measured against the agreed goals.', protos.join(', '))}</p>
+        <p class="vp-lead">${clients.length ? V2.plural(clients.length, 'We tested from {0} machine over {1}. Each result is the steady middle of the rounds with the best settings, measured against the agreed goals.', 'We tested from {0} machines over {1}. Each result is the steady middle of the rounds with the best settings, measured against the agreed goals.', protos.join(', ')) : t('We tested over {0}. Each result is the steady middle of the rounds with the best settings, measured against the agreed goals.', protos.join(', '))}</p>
         <div class="vp-cards"><div class="vp-card"><b class="${met.length === done.length ? 'vp-ok' : 'vp-miss'}">${t('{0} of {1}', met.length, done.length)}</b><span>${t('goals met')}</span></div>
-          ${cards.map((p) => h`<div class="vp-card"><b>${V2.value(p.r.area, p.r.value)}</b><span>${p.r.name}, ${t('{0}% of goal', V2.fmt.num(pct(p.r.value, p.r.target), 0))}</span></div>`)}
+          ${cards.map((p) => h`<div class="vp-card"><b>${V2.value(p.r.area, p.r.value)}</b><span>${t('{0}, {1}% of the goal', gname(p.r), V2.fmt.num(pct(p.r.value, p.r.target), 0))}</span></div>`)}
           ${notRun.length ? h`<div class="vp-card"><b class="vp-miss">${notRun.length}</b><span>${t('goals still to run')}</span></div>` : ''}</div>`);
       out.push(h`<h2>${t('Results against goals')}</h2><div class="vp-note">${t('Black mark = goal')}</div>
         ${xs.map((x) => h`<div class="vp-note" style="font-weight:600;text-transform:uppercase;letter-spacing:.05em;padding-top:14px">${planName(x)}</div>
           ${(x.run.results || []).filter((r) => r.status === 'done').map((r) => goalBar(r))}`)}`);
       for (const p of done) {
         const r = p.r;
-        out.push(h`<div class="vp-kick">${planName(p.x)} · ${V2.protoLabel(r.protocol)}</div><h1>${r.name}</h1>
+        out.push(h`<div class="vp-kick">${planName(p.x)} · ${V2.protoLabel(r.protocol)}</div><h1>${gname(r)}</h1>
           <div class="vp-huge ${r.reached ? 'vp-ok' : 'vp-miss'}">${V2.value(r.area, r.value)}</div>
           <p class="vp-lead">${t('Goal: {0}.', V2.value(r.area, r.target))} ${verdict(r)}</p>
           ${goalBar(r)}
           <ul class="vp-list">
-            ${r.steady_rounds >= 2 ? h`<li>${t('The steady middle of {0} rounds; they varied by {1}%.', r.steady_rounds, V2.fmt.num(r.spread_pct || 0, 1))}</li>` : ''}
+            ${!isFio(r) && !confirmed(r) ? h`<li>${t('This figure is not confirmed yet: the best settings did not run often enough to show it repeats.')}</li>` : ''}
+            ${confirmed(r) && r.steady_rounds >= 2 ? h`<li>${V2.plural(r.steady_rounds, 'The steady middle of {0} round; it varied by {1}%.', 'The steady middle of {0} rounds; they varied by {1}%.', V2.fmt.num(r.spread_pct || 0, 1))}</li>` : ''}
             ${!r.reached && r.limit ? h`<li>${limitText(r.limit)}</li>` : ''}
             <li>${t('Measured with {0} for {1}.', p.x.run.tool, V2.fmt.mins(r.minutes))}</li>
           </ul>`);
       }
       const short = done.filter((p) => !p.r.reached);
       out.push(h`<h2>${t('How we tested')}</h2><ul class="vp-list">
-          <li>${t('{0} test machine(s): {1}.', clients.length || '–', clients.join(', ') || '–')}</li>
+          <li>${V2.plural(clients.length || '–', '{0} test machine: {1}.', '{0} test machines: {1}.', clients.join(', ') || '–')}</li>
           <li>${t('Protocols: {0}. Tools: {1}.', protos.join(', '), [...new Set(xs.map((x) => x.run.tool))].join(', '))}</li>
           <li>${t('Each goal is tuned in rounds; the figure reported is the middle of the rounds with the best settings, not the single best round.')}</li>
           <li>${t('Anyone can repeat it: the report lists every setting and command.')}</li></ul>
-        ${short.length ? h`<h2 style="margin-top:28px">${t('Why goals fell short')}</h2><ul class="vp-list">${short.map((p) => h`<li><b>${p.r.name}:</b> ${p.r.limit ? limitText(p.r.limit) : verdict(p.r)}</li>`)}</ul>` : ''}`);
+        ${short.length ? h`<h2 style="margin-top:28px">${t('Why goals fell short')}</h2><ul class="vp-list">${short.map((p) => h`<li><b>${t('{0}:', gname(p.r))}</b> ${p.r.limit ? limitText(p.r.limit) : verdict(p.r)}</li>`)}</ul>` : ''}`);
       return out;
     }
     function goalBar(r) {
       const max = Math.max(r.value || 0, r.target || 0) * 1.15 || 1;
-      return h`<div class="vp-g"><span class="vp-lbl">${r.name}</span>
+      return h`<div class="vp-g"><span class="vp-lbl">${gname(r)}</span>
         <span class="vp-t" role="img" aria-label="${t('{0} of {1}', V2.value(r.area, r.value), V2.value(r.area, r.target))}"><i class="${r.reached ? '' : 'miss'}" style="width:${Math.min(100, (r.value || 0) / max * 100).toFixed(1)}%"></i>
           ${r.target ? h`<span class="vp-m" style="left:${(r.target / max * 100).toFixed(1)}%"></span>` : ''}</span>
-        <span class="vp-v"><b>${V2.value(r.area, r.value)}</b> ${t('of')} ${V2.value(r.area, r.target)}</span></div>`;
+        <span class="vp-v">${t('{0} of {1}', V2.value(r.area, r.value), V2.value(r.area, r.target))}</span></div>`;
     }
     function draw() {
       const all = slides();

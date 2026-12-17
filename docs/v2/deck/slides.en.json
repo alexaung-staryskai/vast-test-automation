@@ -1,0 +1,1084 @@
+{
+  "lang": "en",
+  "_translators": "Translate only the text values. Do not change keys, \"id\", \"layout\", \"kind\", \"tone\", \"primary\" or \"mono\" values. Keep {version} as it is. Keep these words in English: elbencho, fio, vperfcheck, NFSv3, NFSv4, S3, nconnect, remoteports, spread_reads, spread_writes, VMS, VIP, CNode, DBox, QoS, sudo, SSH. Keep button names the same as in the app's translation. Save as slides.<lang>.json (for example slides.zh-CN.json), then run build_deck.py.",
+  "meta": {
+    "deck_title": "VAST Test Bench 2 - Tester Manual",
+    "footer": "VAST Test Bench 2 · Tester Manual",
+    "version_label": "Version {version}",
+    "example_label": "Example"
+  },
+  "slides": [
+    {
+      "id": "title",
+      "layout": "title",
+      "title": "VAST Test Bench 2",
+      "subtitle": "Tester Manual",
+      "tagline": "Standard, repeatable VAST performance tests, step by step",
+      "stages": [
+        "Get ready",
+        "Plan",
+        "Run",
+        "Results"
+      ],
+      "notes": "This deck trains a newcomer to run a first VAST performance test with VAST Test Bench version 2. The full text is in docs/v2/manual.md."
+    },
+    {
+      "id": "stages",
+      "layout": "stages",
+      "section": "Overview",
+      "title": "What you will do",
+      "subtitle": "Four stages, in the order you run them",
+      "cards": [
+        {
+          "title": "Get ready",
+          "text": "Connect to the cluster, make the test area, add the machines, check the network and mounts.",
+          "screens": "Cluster connection · Test area · Machines · Network and mounts"
+        },
+        {
+          "title": "Plan",
+          "text": "Make a test plan with goals from the sizer. Apply the suggested settings.",
+          "screens": "Test plans · Suggested settings"
+        },
+        {
+          "title": "Run",
+          "text": "The app checks the environment, runs vperfcheck if you want, then runs each goal.",
+          "screens": "Environment check · VAST health check · Live run"
+        },
+        {
+          "title": "Results",
+          "text": "Read the steady figures, make the report, present it, clean up.",
+          "screens": "Results · Reports · Clean up"
+        }
+      ],
+      "notes": "Every stage has three parts in the manual: what it does, what you do, and what good looks like."
+    },
+    {
+      "id": "changed",
+      "layout": "compare",
+      "section": "Overview",
+      "title": "What changed from 1.x",
+      "subtitle": "Sites, test plans and goals",
+      "left": {
+        "title": "Version 1.x",
+        "items": [
+          "Tabs ①, ② and the Workbench",
+          "You pick tests and settings by hand",
+          "One result per run",
+          "Consoles always on screen"
+        ]
+      },
+      "right": {
+        "title": "Version 2",
+        "items": [
+          "Sites → test plans → goals",
+          "The app tunes each goal, with a reason for each step",
+          "A steady figure with its spread",
+          "Consoles and raw settings in Advanced mode"
+        ]
+      },
+      "footnote": "The 1.x screens are still at /classic, with every feature. Use them only when no test plan is running.",
+      "notes": "A site is one customer cluster. A site holds test plans. A test plan holds goals. Advanced mode is the switch at the bottom of the side menu."
+    },
+    {
+      "id": "checklist",
+      "layout": "checklist",
+      "section": "Before you start",
+      "title": "Before you start",
+      "subtitle": "Have these ready. Plan 1 to 2 hours for the first site.",
+      "items": [
+        {
+          "title": "Customer VPN",
+          "text": "Connected, to reach the VMS and the machines"
+        },
+        {
+          "title": "VMS address and API token",
+          "text": "Or a user name and password"
+        },
+        {
+          "title": "Client machines",
+          "text": "Address, user, password or key; SSH and sudo"
+        },
+        {
+          "title": "Sizer targets",
+          "text": "GB/s and IOPS for each goal"
+        },
+        {
+          "title": "DBoxes and CNodes",
+          "text": "From the sizer or the VMS"
+        },
+        {
+          "title": "Python 3.10 or newer",
+          "text": "On your laptop"
+        }
+      ],
+      "notes": "Use the same machines for every run of a site. The machines should have nothing else running during a test."
+    },
+    {
+      "id": "start",
+      "layout": "steps",
+      "section": "1 · Get ready",
+      "title": "Start the app and open All sites",
+      "steps": [
+        "Run run.bat (Windows), run.command (macOS) or ./run.sh (Linux).",
+        "The browser opens http://127.0.0.1:8080.",
+        "All sites lists your sites: one per customer cluster.",
+        "Click Go to site to open one, or + New site to start one."
+      ],
+      "screen": {
+        "route": "#/",
+        "title": "All sites",
+        "items": [
+          "Bank POC Jakarta · Ready to test",
+          "Telco POC Bangkok · Testing now"
+        ],
+        "buttons": [
+          {
+            "text": "+ New site",
+            "primary": true
+          },
+          {
+            "text": "Import site"
+          },
+          {
+            "text": "Go to site"
+          }
+        ]
+      },
+      "good": "Your sites show as cards, each with its state.",
+      "notes": "The first start takes 1 to 2 minutes because it installs what the app needs. The app only listens on your laptop."
+    },
+    {
+      "id": "new-site",
+      "layout": "steps",
+      "section": "1 · Get ready",
+      "title": "Create a site",
+      "steps": [
+        "Under About the site, type the Site name and a Description.",
+        "Under Start from, pick Standard setup, a Template, or Copy another site.",
+        "Click Create site and get it ready.",
+        "Export and Import site carry a site as a .zip."
+      ],
+      "screen": {
+        "route": "#/new-site",
+        "title": "New site",
+        "items": [
+          "Standard setup",
+          "Template",
+          "Copy another site"
+        ],
+        "buttons": [
+          {
+            "text": "Create site and get it ready",
+            "primary": true
+          },
+          {
+            "text": "Import a site .zip"
+          }
+        ]
+      },
+      "good": "The Overview shows Get ready: 0 of 4 done.",
+      "notes": "Leave Also include saved passwords and S3 keys off when you export, unless you send the file to yourself."
+    },
+    {
+      "id": "cluster",
+      "layout": "steps",
+      "section": "1 · Get ready",
+      "title": "Connect to the VMS",
+      "steps": [
+        "Management address: the VMS address, starting with https://.",
+        "Sign in with: API token (or user name and password).",
+        "Advanced: API path is /api/v8 for VMS 5.5.",
+        "Click Test connection, then Save and go to test area."
+      ],
+      "screen": {
+        "route": "#/site/cluster",
+        "title": "Cluster connection",
+        "fields": [
+          [
+            "Management address",
+            "https://vms.example.com"
+          ],
+          [
+            "Sign in with",
+            "API token"
+          ],
+          [
+            "API path",
+            "/api/v8"
+          ]
+        ],
+        "buttons": [
+          {
+            "text": "Test connection"
+          },
+          {
+            "text": "Save and go to test area",
+            "primary": true
+          }
+        ]
+      },
+      "good": "Connected: the cluster name, version and state show.",
+      "notes": "Testing the connection changes nothing on the cluster. If the certificate is self-signed, switch off Check the certificate."
+    },
+    {
+      "id": "test-area",
+      "layout": "steps",
+      "section": "1 · Get ready",
+      "title": "Test area: tenant, addresses and limits",
+      "steps": [
+        "Click Check names are free.",
+        "Show the address map › Pick a free block for me (at least 5).",
+        "Click Set up test area, then Set up.",
+        "Speed limits › Lift for testing."
+      ],
+      "callout": "Why lift the speed limit: a QoS limit caps every result, and a short burst can make a short test look faster.",
+      "screen": {
+        "route": "#/site/test-area",
+        "title": "Test area",
+        "fields": [
+          [
+            "Addresses",
+            "10.20.0.10 – 10.20.0.15"
+          ],
+          [
+            "Speed limits",
+            "Off: no speed limit"
+          ]
+        ],
+        "buttons": [
+          {
+            "text": "Set up test area",
+            "primary": true
+          },
+          {
+            "text": "Lift for testing"
+          }
+        ]
+      },
+      "good": "All setup steps are done. Speed limits: Off.",
+      "notes": "The test area is a walled-off space just for testing: its own tenant, logins, address pool, folder and bucket. Nothing else on the cluster is touched. Put limits back when you are done."
+    },
+    {
+      "id": "machines",
+      "layout": "steps",
+      "section": "1 · Get ready",
+      "title": "Machines: connect and install",
+      "steps": [
+        "Add a machine: name, address, how to sign in.",
+        "Click Connect all, then Install missing software.",
+        "VAST NFS driver: restart the machine after you install it.",
+        "The first machine is the coordinator. One machine = one host."
+      ],
+      "screen": {
+        "route": "#/site/machines",
+        "title": "Machines",
+        "items": [
+          "client-01 · coordinator · ready",
+          "client-02 · ready"
+        ],
+        "buttons": [
+          {
+            "text": "Add a machine"
+          },
+          {
+            "text": "Connect all"
+          },
+          {
+            "text": "Install missing software",
+            "primary": true
+          }
+        ]
+      },
+      "good": "N machines · all ready.",
+      "notes": "Do not add the same machine twice under two names: it doubles the load on one host and makes the results wrong. If a machine cannot connect, use Details › Test sign-in step by step."
+    },
+    {
+      "id": "network",
+      "layout": "table",
+      "section": "1 · Get ready",
+      "title": "Network and mounts in plain words",
+      "subtitle": "Network and mounts › Mount, then Check",
+      "header": [
+        "Setting",
+        "In plain words",
+        "Good start"
+      ],
+      "rows": [
+        [
+          "NFSv3 or NFSv4",
+          "Two versions of NFS. VAST reports NFSv3 as faster.",
+          "NFSv3"
+        ],
+        [
+          "nconnect (Paths per machine)",
+          "TCP connections per mount. One carries about 2.5 GB/s.",
+          "8 per 100 Gb card; max 16 without the VAST NFS driver"
+        ],
+        [
+          "Multipath (remoteports)",
+          "One mount uses every address, so every CNode works.",
+          "On, with the VAST NFS driver"
+        ],
+        [
+          "spread_reads, spread_writes",
+          "One file's I/O uses all connections. NFSv3 only.",
+          "On for NFSv3 with the driver"
+        ],
+        [
+          "Read-ahead (KB)",
+          "How much a machine reads ahead. Buffered reads only.",
+          "4096 or more"
+        ]
+      ],
+      "good": "Mounted on N of N, spread over every test address.",
+      "notes": "Suggestions on this screen come from VAST's guides. Click Use this, then Save mount settings, then Mount again."
+    },
+    {
+      "id": "plans",
+      "layout": "steps",
+      "section": "2 · Plan",
+      "title": "Test plans: start from a ready-made plan",
+      "steps": [
+        "Test plans › New plan.",
+        "Start from: pick a ready-made plan.",
+        "Name, tool and machines: keep Environment check ticked.",
+        "Goals: a target from the sizer for each goal. Click Create plan."
+      ],
+      "screen": {
+        "route": "#/site/plans/new",
+        "title": "New test plan",
+        "items": [
+          "Throughput baseline",
+          "Small random I/O (IOPS)",
+          "Full acceptance test",
+          "NFSv3 against NFSv4"
+        ],
+        "buttons": [
+          {
+            "text": "Create plan",
+            "primary": true
+          }
+        ]
+      },
+      "good": "The plan page shows its steps, goals and estimated time.",
+      "notes": "Only one test plan runs at a time. Plan templates in the All sites menu start the same ready-made plans in any site."
+    },
+    {
+      "id": "goals",
+      "layout": "cards",
+      "section": "2 · Plan",
+      "title": "Goals: what to measure",
+      "subtitle": "A goal is one thing to measure, with a target",
+      "cards": [
+        {
+          "title": "Protocol",
+          "text": "NFSv3, NFSv4 or S3"
+        },
+        {
+          "title": "What to measure",
+          "text": "Read or write; throughput (big files) or IOPS (small 4 KiB I/O)"
+        },
+        {
+          "title": "Target",
+          "text": "At least this figure, from the customer's sizer"
+        },
+        {
+          "title": "Minutes",
+          "text": "Minutes ÷ round length = about the number of rounds"
+        }
+      ],
+      "strip_title": "Recommended minimum time per goal",
+      "strip": [
+        {
+          "value": "12 min",
+          "label": "Throughput goal"
+        },
+        {
+          "value": "8 min",
+          "label": "IOPS goal"
+        },
+        {
+          "value": "60 s+",
+          "label": "Round length"
+        }
+      ],
+      "notes": "A throughput goal needs about 10 to 12 rounds: a baseline, thread steps, queue-depth steps, 3 block sizes, a buffered round and at least 2 rounds at the best settings."
+    },
+    {
+      "id": "tools",
+      "layout": "table",
+      "section": "2 · Plan",
+      "title": "elbencho or fio",
+      "subtitle": "Pick elbencho unless the customer asks for fio",
+      "header": [
+        "",
+        "elbencho (recommended)",
+        "fio"
+      ],
+      "rows": [
+        [
+          "How it runs",
+          "All machines as one test, from the coordinator",
+          "A fixed job on each machine; results added up"
+        ],
+        [
+          "Tuning",
+          "Threads, queue depth, block size, round by round",
+          "None: one fixed run per goal"
+        ],
+        [
+          "Steady figure and spread",
+          "Yes",
+          "No"
+        ],
+        [
+          "Protocols",
+          "NFSv3, NFSv4, S3",
+          "NFSv3, NFSv4 (no S3)"
+        ],
+        [
+          "Latency",
+          "Not in tuning rounds",
+          "Yes"
+        ],
+        [
+          "In the report (2.0.0)",
+          "Yes",
+          "Not yet"
+        ]
+      ],
+      "notes": "fio uses the site's mount from Network and mounts. Mount the test folder there before a fio plan."
+    },
+    {
+      "id": "suggest",
+      "layout": "steps",
+      "section": "2 · Plan",
+      "title": "Suggested settings: Why, Sources, Apply",
+      "steps": [
+        "On the plan, click Suggest settings.",
+        "No environment check yet? Run it, then Find again.",
+        "Read Why, Now, Suggested and Sources. Unverified = use your judgement.",
+        "Apply, or Apply all changes. Targets too high? Use realistic goals."
+      ],
+      "screen": {
+        "route": "#/site/plan/…/suggest",
+        "title": "NFSv3: more connections per mount",
+        "fields": [
+          [
+            "Why",
+            "One TCP connection carries about 2.5 GB/s"
+          ],
+          [
+            "Now",
+            "nconnect=1"
+          ],
+          [
+            "Suggested",
+            "nconnect=8"
+          ],
+          [
+            "Sources",
+            "MP · MNT · BENCH"
+          ]
+        ],
+        "buttons": [
+          {
+            "text": "Apply",
+            "primary": true
+          }
+        ]
+      },
+      "good": "Only ok and info items are left, or you know why a change does not apply.",
+      "notes": "The rules and their sources are in docs/v2/vast-testing-best-practices.md."
+    },
+    {
+      "id": "env-check",
+      "layout": "levels",
+      "section": "3 · Run",
+      "title": "Environment check",
+      "subtitle": "The first step of every plan. It only reads.",
+      "levels": [
+        {
+          "tone": "ok",
+          "title": "Passed",
+          "text": "All good. Nothing to do."
+        },
+        {
+          "tone": "warn",
+          "title": "Worth a look",
+          "text": "The plan runs, but a result may be lower. Fix it if you can."
+        },
+        {
+          "tone": "bad",
+          "title": "Blocking",
+          "text": "The plan will not start. Fix it, then Check again."
+        }
+      ],
+      "list_title": "Usual blockers and their fixes",
+      "list": [
+        [
+          "Machine not connected",
+          "Machines › Connect all"
+        ],
+        [
+          "Tool missing",
+          "Machines › Install missing software"
+        ],
+        [
+          "Mount point in use",
+          "Network and mounts › Unmount"
+        ],
+        [
+          "nconnect over 16, no driver",
+          "Lower it to 16, or install the driver"
+        ],
+        [
+          "Two machines, one host",
+          "Remove the duplicate on Machines"
+        ],
+        [
+          "\"View 404\" error",
+          "Set up the test area again"
+        ]
+      ],
+      "notes": "The check also shows mount settings for these machines (Use these in the plan) and goals against what the hardware allows (Use realistic goals)."
+    },
+    {
+      "id": "vperfcheck",
+      "layout": "steps",
+      "section": "3 · Run",
+      "title": "vperfcheck: VAST's health check",
+      "steps": [
+        "Open the consoles of the machines first.",
+        "Set up vperfcheck › Install or update.",
+        "The coordinator can sign in to the others › Set up, then Test.",
+        "Pre-check, then Run vperfcheck. Dataset: Prepare automatically."
+      ],
+      "screen": {
+        "route": "#/site/vperfcheck",
+        "title": "VAST health check",
+        "fields": [
+          [
+            "Profiles",
+            "bw · iops · lat"
+          ],
+          [
+            "Dataset",
+            "Prepare automatically"
+          ]
+        ],
+        "buttons": [
+          {
+            "text": "Pre-check"
+          },
+          {
+            "text": "Dry run"
+          },
+          {
+            "text": "Run vperfcheck",
+            "primary": true
+          }
+        ]
+      },
+      "good": "Its figures tell a cluster problem apart from a low elbencho or fio figure.",
+      "notes": "Run it once per site before the first plan, and again after you add machines. SSH trust uses its own key; nothing else is changed."
+    },
+    {
+      "id": "live",
+      "layout": "anatomy",
+      "section": "3 · Run",
+      "title": "Live run: what you see",
+      "mock": {
+        "steps": [
+          "Checks ✓",
+          "Goal 1 ✓",
+          "Goal 2 …"
+        ],
+        "tiles": [
+          [
+            "Last round",
+            "31.2 GB/s"
+          ],
+          [
+            "Steady so far",
+            "31.9 GB/s"
+          ],
+          [
+            "Machines now",
+            "32.0 GB/s"
+          ]
+        ],
+        "chart": "Speed over time",
+        "rounds": "Rounds",
+        "why": "Why: threads 64 kept (+8.1 %)"
+      },
+      "callouts": [
+        {
+          "title": "Progress",
+          "text": "The checks, then each goal"
+        },
+        {
+          "title": "Last round",
+          "text": "The figure and % of the goal"
+        },
+        {
+          "title": "Steady so far",
+          "text": "The middle of the rounds at the best settings"
+        },
+        {
+          "title": "Speed over time",
+          "text": "Machines and cluster; a mark per round"
+        },
+        {
+          "title": "Rounds",
+          "text": "Threads, queue depth, block size, result"
+        },
+        {
+          "title": "Why lines",
+          "text": "Each tuning step with its reason"
+        }
+      ],
+      "buttons": [
+        {
+          "text": "Skip to next goal"
+        },
+        {
+          "text": "Skip to next protocol"
+        },
+        {
+          "text": "Stop and put machines back",
+          "primary": true
+        }
+      ],
+      "notes": "You can close the page; the run carries on. If a goal is below target and nothing is full, the tuner may offer to mount again with more connections: Approve and remount, or Skip."
+    },
+    {
+      "id": "why",
+      "layout": "example",
+      "section": "3 · Run",
+      "title": "Why lines: how the tuner decides",
+      "subtitle": "One change at a time. Kept only when it is at least 3 % better.",
+      "lines": [
+        {
+          "text": "baseline: 26.4 GB/s - the figure to beat",
+          "kind": "base"
+        },
+        {
+          "text": "threads 32 → 64: 31.2 GB/s, +18.2 % - kept",
+          "kind": "kept"
+        },
+        {
+          "text": "queue depth 4 → 8: 31.9 GB/s, +2.2 % - dropped",
+          "kind": "dropped"
+        },
+        {
+          "text": "block 4m: 30.8 GB/s, -1.3 % - dropped",
+          "kind": "dropped"
+        },
+        {
+          "text": "best settings again: 31.3 · 31.5 · 31.0 GB/s",
+          "kind": "base"
+        }
+      ],
+      "items": [
+        {
+          "title": "Threads",
+          "text": "More parallel workers. Low concurrency is the top cause of poor results."
+        },
+        {
+          "title": "Queue depth",
+          "text": "More requests in flight per worker."
+        },
+        {
+          "title": "Block size",
+          "text": "Large blocks first, so small writes do not fragment the files."
+        },
+        {
+          "title": "Buffered round",
+          "text": "One read round that can use read-ahead."
+        }
+      ],
+      "notes": "When the goal's time is nearly used up, the tuner repeats the best settings. Those rounds make the steady figure."
+    },
+    {
+      "id": "results",
+      "layout": "stats",
+      "section": "4 · Results",
+      "title": "Results: the steady figure",
+      "subtitle": "Report the steady figure, not one lucky round",
+      "tiles": [
+        {
+          "value": "31.3 GB/s",
+          "label": "Steady result",
+          "text": "Median of 3 rounds at the best settings",
+          "tone": "accent"
+        },
+        {
+          "value": "31.5 GB/s",
+          "label": "Best single round",
+          "text": "Information only"
+        },
+        {
+          "value": "1.6 %",
+          "label": "Rounds varied by",
+          "text": "Spread = (highest − lowest) ÷ highest"
+        },
+        {
+          "value": "Met",
+          "label": "Outcome",
+          "text": "Target 30 GB/s",
+          "tone": "ok"
+        }
+      ],
+      "guide_title": "Spread guide",
+      "guide": [
+        {
+          "tone": "ok",
+          "title": "5 % or less",
+          "text": "Repeatable: report it"
+        },
+        {
+          "tone": "warn",
+          "title": "5 % to 10 %",
+          "text": "Run the goal again to confirm"
+        },
+        {
+          "tone": "bad",
+          "title": "More than 10 %",
+          "text": "Find out why, then run again"
+        }
+      ],
+      "notes": "Aim for 3 rounds at the best settings. If the screen says Only one round used the best settings, the figure is a single round: give the goal more minutes."
+    },
+    {
+      "id": "limited",
+      "layout": "table",
+      "section": "4 · Results",
+      "title": "Limited by: what to do next",
+      "subtitle": "Goal result › What held it back",
+      "header": [
+        "Limited by",
+        "In plain words",
+        "What to do next"
+      ],
+      "rows": [
+        [
+          "Client network",
+          "The machines' network cards are full",
+          "Add machines, or use faster cards"
+        ],
+        [
+          "Client CPU",
+          "The machines ran out of CPU first",
+          "Add machines; try RDMA"
+        ],
+        [
+          "QoS limit",
+          "A speed limit capped the result",
+          "Test area › Lift for testing"
+        ],
+        [
+          "Cluster",
+          "The cluster reached its expected figure",
+          "Report it: this is the cluster's figure"
+        ],
+        [
+          "Nothing full yet",
+          "Nothing was full",
+          "Apply suggestions; accept the remount; more minutes"
+        ]
+      ],
+      "notes": "In 2.0.0, QoS limit can also show when the result is far above the limit. Check the limit on the Test area screen first."
+    },
+    {
+      "id": "repeat",
+      "layout": "steps",
+      "section": "4 · Results",
+      "title": "Repeat and compare",
+      "steps": [
+        "Goal result › Run this goal again.",
+        "Results › Compare runs: the figure should hold.",
+        "To repeat this exactly › Copy command.",
+        "Spread above 10 %? Find out why, then repeat."
+      ],
+      "screen": {
+        "route": "#/site/goal/…",
+        "title": "Goal result",
+        "fields": [
+          [
+            "Steady result",
+            "31.3 GB/s"
+          ],
+          [
+            "Rounds varied by",
+            "1.6 %"
+          ],
+          [
+            "Best single round",
+            "31.5 GB/s"
+          ]
+        ],
+        "buttons": [
+          {
+            "text": "Run this goal again",
+            "primary": true
+          },
+          {
+            "text": "Copy command"
+          }
+        ]
+      },
+      "good": "Two runs within a few per cent of each other.",
+      "notes": "In 2.0.0, Run this goal again tunes from the start and can pick other best settings. Compare the steady figures, not the settings."
+    },
+    {
+      "id": "report",
+      "layout": "steps",
+      "section": "4 · Results",
+      "title": "Report and present",
+      "steps": [
+        "Reports › What goes in: tick the plan runs.",
+        "Format and labels: PowerPoint, Word or both; Author; Expected figures.",
+        "Outline: check the pages, then Make report.",
+        "Present on screen for the customer meeting."
+      ],
+      "screen": {
+        "route": "#/site/report",
+        "title": "Reports",
+        "items": [
+          "PowerPoint, for a meeting",
+          "Word, for a written record"
+        ],
+        "buttons": [
+          {
+            "text": "Present on screen"
+          },
+          {
+            "text": "Make report",
+            "primary": true
+          }
+        ]
+      },
+      "good": "The customer sees each goal: target, steady figure, spread, met or missed.",
+      "notes": "In 2.0.0, fio results cannot go in the report yet, and the report pages show the round with the best settings: quote the steady figures from Results."
+    },
+    {
+      "id": "cleanup",
+      "layout": "flow",
+      "section": "4 · Results",
+      "title": "Clean up in the right order",
+      "steps": [
+        {
+          "title": "No plan running",
+          "text": "Test plans shows Running now if one is"
+        },
+        {
+          "title": "Put machines back",
+          "text": "Overview, if changes were left"
+        },
+        {
+          "title": "Unmount",
+          "text": "Network and mounts › Unmount all"
+        },
+        {
+          "title": "Export the site",
+          "text": "Everything, with results and logs"
+        },
+        {
+          "title": "Remove test area",
+          "text": "Clean up › Look on the cluster › Remove"
+        },
+        {
+          "title": "Recycle bin",
+          "text": "Results kept; Move to Trash later"
+        }
+      ],
+      "footnote": "Deleting a plan removes its results. Export the site first. Cluster items cannot be brought back.",
+      "notes": "Clean up removes only what this app made, in reverse order, after a review. Every clean up is written in the Delete log."
+    },
+    {
+      "id": "trouble",
+      "layout": "table",
+      "section": "Help",
+      "title": "Troubleshooting (top 8)",
+      "header": [
+        "Symptom",
+        "Fix"
+      ],
+      "rows": [
+        [
+          "Test connection fails",
+          "VPN on? Check the address; get a new API token"
+        ],
+        [
+          "\"View: GET /views/… failed (404)\"",
+          "The test area is missing: set it up again on Test area"
+        ],
+        [
+          "Two machines are duplicates",
+          "One host was added twice: remove one on Machines"
+        ],
+        [
+          "Plan refused: no targets",
+          "Enter a target for each goal"
+        ],
+        [
+          "Mount: incorrect mount option",
+          "Load the VAST NFS driver (restart), or nconnect 16"
+        ],
+        [
+          "Stale file handle",
+          "Network and mounts › Unmount all, then Mount"
+        ],
+        [
+          "Low result, spread above 10 %",
+          "Other traffic: run the goal again at a quiet time"
+        ],
+        [
+          "Only one round at the best settings",
+          "Give the goal more minutes (12 for throughput)"
+        ]
+      ],
+      "notes": "The full table is in the manual, section 10."
+    },
+    {
+      "id": "method",
+      "layout": "rules",
+      "section": "Method",
+      "title": "Method: 8 rules behind trusted numbers",
+      "rules": [
+        {
+          "title": "Warm up first",
+          "text": "A baseline before tuning"
+        },
+        {
+          "title": "Rounds of 60 s or more",
+          "text": "Not the start-up or a burst"
+        },
+        {
+          "title": "Large dataset",
+          "text": "~4 TB per DBox; > 2 × machine RAM"
+        },
+        {
+          "title": "Direct I/O",
+          "text": "The storage, not the machine's memory"
+        },
+        {
+          "title": "QoS off",
+          "text": "No limit, no burst"
+        },
+        {
+          "title": "Same machines",
+          "text": "For every run of a site"
+        },
+        {
+          "title": "Repeat, take the middle",
+          "text": "Median of the best-settings rounds"
+        },
+        {
+          "title": "Network first",
+          "text": "Check before the goals"
+        }
+      ],
+      "footnote": "Sources: VAST benchmarking guides, in docs/v2/vast-testing-best-practices.md",
+      "notes": "In 2.0.0 the tuner sizes the dataset from the machines' memory and the goal time, not yet from 4 TB per DBox. For a formal acceptance test, check the dataset size in the run log."
+    },
+    {
+      "id": "glossary",
+      "layout": "glossary",
+      "section": "Help",
+      "title": "Glossary and links",
+      "terms": [
+        [
+          "Site",
+          "One customer cluster"
+        ],
+        [
+          "Test plan",
+          "Goals, tool, machines and checks"
+        ],
+        [
+          "Goal",
+          "Protocol, area, target, minutes"
+        ],
+        [
+          "Machine",
+          "A test client that makes load"
+        ],
+        [
+          "Coordinator",
+          "The first machine; it drives the others"
+        ],
+        [
+          "Round",
+          "One run with one set of settings"
+        ],
+        [
+          "Steady figure",
+          "Median of the best-settings rounds"
+        ],
+        [
+          "Spread",
+          "(highest − lowest) ÷ highest"
+        ],
+        [
+          "Address pool",
+          "The VIPs of the test area"
+        ],
+        [
+          "nconnect",
+          "TCP connections per NFS mount"
+        ],
+        [
+          "Read-ahead",
+          "How much a machine reads ahead"
+        ],
+        [
+          "QoS",
+          "A speed limit; lift it for testing"
+        ]
+      ],
+      "links_title": "Read more",
+      "links": [
+        "docs/v2/manual.md",
+        "docs/v2/vast-testing-best-practices.md",
+        "Classic screens: /classic"
+      ],
+      "notes": "The full glossary is in the manual, section 11."
+    },
+    {
+      "id": "limits",
+      "layout": "columns",
+      "section": "Help",
+      "title": "Known limits of 2.0.0",
+      "columns": [
+        {
+          "title": "Figures",
+          "items": [
+            "Steady figure can fall back to one round: check the count",
+            "Read figure can come from the buffered round",
+            "Dataset not yet 4 TB per DBox"
+          ]
+        },
+        {
+          "title": "fio",
+          "items": [
+            "One run per goal: no spread",
+            "Uses the site's mount, not the plan's",
+            "Not in the report yet"
+          ]
+        },
+        {
+          "title": "Plans and screens",
+          "items": [
+            "S3 write IOPS is not tested",
+            "One plan at a time; no classic tests meanwhile",
+            "Deleting a plan deletes its results"
+          ]
+        }
+      ],
+      "footnote": "The full list is in the manual, section 13. Fixes are tracked in GitHub issues.",
+      "notes": "Check the CHANGELOG for what a later version fixed."
+    }
+  ]
+}

@@ -61,7 +61,7 @@
     const changed = dirtySet.has(f.p) ? ' st-changed' : '';
     const cls = (f.adv ? 'adv-only ' : '') + 'fld';
     const style = f.wide || f.type === 'long' || f.type === 'json' || f.type === 'checks' ? raw(' style="grid-column:1/-1"') : '';
-    const hint = f.hint ? h`<span class="hint">${t(f.hint)}</span>` : '';
+    const hint = f.hint ? h`<span class="hint${f.hint.includes('${') ? ' adv-only' : ''}">${t(f.hint)}</span>` : '';
     const s = v == null ? '' : v;
     if (f.type === 'bool') return h`<label class="${cls} st-chk"${style}><input type="checkbox" data-p="${f.p}" data-type="bool" id="${id}"${v ? raw(' checked') : ''}> ${t(f.l)}${hint}</label>`;
     if (f.type === 'select') {
@@ -206,11 +206,11 @@
       <tbody>${AREAS.map((a) => h`<tr><th scope="row">${t(a[0].toUpperCase() + a.slice(1))}</th>${VERBS.map((x) => h`<td><input type="checkbox" data-perm="${x}_${a}" aria-label="${t(x)} ${t(a)}"${permSet.has(x + '_' + a) ? raw(' checked') : ''}></td>`)}</tr>`)}</tbody></table></div>
       <div style="margin-top:10px">${form([{ p: 'tenant_admin.user_type', l: 'Admin user type' }, { p: 'tenant_admin.password_length', l: 'Length of a made-up password', type: 'num' }])}</div>
       ${more('tenant_admin', ['role_permissions', 'user_type', 'password_length'])}`)}
-    ${card('Setup steps', 'Run in this order by Set up test area. Experts can edit the API call behind a step.', h`${form([
+    ${card('Setup steps', 'Run in this order by Set up test area. In Advanced mode you can edit the API call behind a step.', h`${form([
       { p: 'provisioning.on_existing', l: 'If an item already exists', type: 'select', def: 'fail', opts: [['fail', 'Stop and tell me'], ['reuse', 'Re-use it']] },
       { p: 'provisioning.continue_on_error', l: 'Carry on after a failed step', type: 'bool' }])}
       <ol style="list-style:none;padding:0;margin:12px 0 0">${steps.map((s, i) => h`<li class="row" style="align-items:flex-start"><span class="muted" style="width:22px">${i + 1}</span>
-        <div style="flex:1;min-width:220px"><b>${s.name || s.id}</b><div class="small muted mono">${s.type === 'vip_check' ? t('reads the address map') : (s.method || 'POST') + ' ' + (s.endpoint || '')}</div>
+        <div style="flex:1;min-width:220px"><b>${s.name || s.id}</b>${s.type === 'vip_check' ? h`<div class="small muted">${t('reads the address map')}</div>` : h`<div class="small muted mono adv-only">${(s.method || 'POST') + ' ' + (s.endpoint || '')}</div>`}
           <details class="adv-only"><summary class="small">${t('Edit API call')}</summary><textarea class="in" style="width:100%;margin-top:6px" rows="${Math.min(24, JSON.stringify(s, null, 2).split('\n').length + 1)}" data-step="${i}" spellcheck="false" aria-label="${t('API call of step {0}', i + 1)}">${JSON.stringify(s, null, 2)}</textarea></details></div>
         <button class="btn sm adv-only" data-rowact="up" data-row="provisioning.steps" data-i="${i}"${i ? '' : raw(' disabled')}>${t('Up')}</button>
         <button class="danger sm adv-only" data-rowact="del" data-row="provisioning.steps" data-i="${i}">${t('Remove')}</button></li>`)}</ol>
@@ -243,7 +243,7 @@
     const sys = getAt(ST.data, 'packages.system'), req = getAt(ST.data, 'packages.required');
     const groups = (getAt(ST.data, 'command_groups') || []).map((g, i) => [g, i]).filter(([g]) => !isCustom(g));
     const byMenu = {};
-    groups.forEach(([g, i]) => { const m = g.menu || (g.section === 'packages' ? 'Client Cmds' : 'Presets'); (byMenu[m] = byMenu[m] || []).push([g, i]); });
+    groups.forEach(([g, i]) => { const m = g.menu || (g.section === 'packages' ? 'Machine commands' : 'Presets'); (byMenu[m] = byMenu[m] || []).push([g, i]); });
     return h`${card('Software on the machines', 'Checked and installed from the Machines screen, with each machine\'s own package manager (dnf, apt or zypper).', h`
       <div class="h">${t('System packages')}</div><div>${(Array.isArray(sys) ? sys : []).map((n, i) => h`<span class="st-chip">${typeof n === 'string' ? n : n && n.name}<button data-sysdel="${i}" aria-label="${t('Remove {0}', typeof n === 'string' ? n : n && n.name)}">×</button></span>`)}
         <span style="display:inline-flex;gap:6px"><input class="in" id="sysAdd" placeholder="${t('package name')}" aria-label="${t('Add a system package')}" style="width:160px"><button class="btn sm" id="sysAddBtn">${t('Add')}</button></span></div>
@@ -262,9 +262,9 @@
       { p: 'execution.input_prompt_regex', l: 'What counts as a question', wide: true, mono: true, hint: 'A regular expression', adv: true }])}
       ${more('execution', ['delay_between_commands_seconds', 'command_timeout_seconds', 'stop_on_error', 'parallel_clients', 'use_pty', 'input_idle_seconds', 'input_prompt_regex'])}`)}
     ${card('Command menus', 'The menus of the consoles in Advanced mode. Your own commands are in My commands below.', h`
-      ${Object.entries(byMenu).map(([m, list]) => h`<div class="row" style="align-items:flex-start"><b style="min-width:140px">${m}</b><div style="flex:1">${list.map(([g, i]) => h`<div style="margin-bottom:6px">
+      ${Object.entries(byMenu).map(([m, list]) => h`<div class="row" style="align-items:flex-start"><b style="min-width:140px">${t(m)}</b><div style="flex:1">${list.map(([g, i]) => h`<div style="margin-bottom:6px">
         <input class="in" data-row="command_groups" data-i="${i}" data-k="label" value="${g.label || g.id}" aria-label="${t('Menu name of {0}', g.id)}" style="min-width:240px">
-        <span class="small muted">${t('{0} commands', (g.commands || []).length)}</span>
+        <span class="small muted">${V2.plural((g.commands || []).length, '{0} command', '{0} commands')}</span>
         <details class="adv-only"><summary class="small">${t('Edit')}</summary><textarea class="in" style="width:100%" rows="${Math.min(20, JSON.stringify(g, null, 2).split('\n').length + 1)}" data-group="${i}" spellcheck="false" aria-label="${t('Commands of {0}', g.label || g.id)}">${JSON.stringify(g, null, 2)}</textarea></details></div>`)}</div></div>`)}
       <p class="small muted">${t('Values like ${mount.mount_point}, ${tenant_vip.start} and ${client.name} are filled in on each machine.')}</p>`)}
     <section class="tile" id="ccTile"></section>
@@ -301,7 +301,7 @@
           <div style="display:flex;gap:16px;flex-wrap:wrap;align-items:center"><label class="st-chk"><input type="checkbox" data-ck="sudo"${c.sudo ? raw(' checked') : ''}> ${t('Run with sudo')}</label>
             <label class="st-chk"><input type="checkbox" data-ck="results"${c.results ? raw(' checked') : ''}> ${t('Save elbencho results')}</label>
             <label class="fld" style="flex-direction:row;align-items:center;gap:8px">${t('Ask before running')}<input class="in" data-ck="confirm" value="${c.confirm || ''}" placeholder="${t('Message shown first (empty = do not ask)')}" style="min-width:260px"></label></div></div>`)}
-      <div style="display:flex;gap:10px;margin-top:12px"><button class="btn" id="ccAdd">${t('New command')}</button><button class="pri" id="ccSave"${cc.dirty ? '' : raw(' disabled')}>${t('Save my commands')}</button><button class="btn" id="ccUndo"${cc.dirty ? '' : raw(' disabled')}>${t('Undo')}</button></div>
+      <div style="display:flex;gap:10px;margin-top:12px"><button class="btn" id="ccAdd">${t('New command')}</button><button class="btn" id="ccSave"${cc.dirty ? '' : raw(' disabled')}>${t('Save my commands')}</button><button class="btn" id="ccUndo"${cc.dirty ? '' : raw(' disabled')}>${t('Undo')}</button></div>
       <div id="ccMsg" class="small" aria-live="polite"></div>`);
     const payload = () => cc.list.map((c) => c.editable === false ? { id: c.id, keep: true } : { id: c.id, label: c.label, mode: c.mode === 'script' ? 'script' : 'lines', text: c.text || '', sudo: !!c.sudo, confirm: c.confirm || '', results: !!c.results });
     const mark = () => { if (!cc.dirty) { cc.dirty = true; drawCustom(box); } };
@@ -319,7 +319,7 @@
       try { const r = await V2.put('/api/custom-commands', { commands: payload(), base_mtime: cc.mtime }, { quiet: true });
         ST.cc = { list: r.commands, mtime: r.mtime, dirty: false };
         await refreshFileOnly();
-        V2.toast(t('Saved {0} commands. They are in the Customs menu.', r.commands.length), 'ok'); drawCustom(box);
+        V2.toast(V2.plural(r.commands.length, 'Saved {0} command. It is in the Customs menu.', 'Saved {0} commands. They are in the Customs menu.'), 'ok'); drawCustom(box);
       } catch (err) { V2.set(V2.$('#ccMsg', box), h`<span style="color:var(--red)">${t('Not saved:')} ${errText(err)}</span>`); }
     });
     V2.$('#ccExport', box).onclick = (e) => busy(e.currentTarget, null, async () => {
@@ -333,7 +333,7 @@
         let added = 0;
         for (const c of r.commands) { let label = c.label, k = 2; while (cc.list.some((x) => String(x.label).toLowerCase() === label.toLowerCase())) label = (c.label + ' (' + (k++) + ')').slice(0, 60); cc.list.push(Object.assign({}, c, { label })); added++; }
         cc.dirty = true; await drawCustom(box);
-        V2.set(V2.$('#ccMsg', box), t('Imported {0} commands from {1}. Check them, then click Save my commands.', added, f.name) + (r.skipped.length ? ' ' + t('Skipped: {0}', r.skipped.join('; ')) : ''));
+        V2.set(V2.$('#ccMsg', box), V2.plural(added, 'Imported {0} command from {1}. Check it, then click Save my commands.', 'Imported {0} commands from {1}. Check them, then click Save my commands.', f.name) + (r.skipped.length ? ' ' + t('Skipped: {0}', r.skipped.join('; ')) : ''));
       } catch (err) { V2.set(V2.$('#ccMsg', box), h`<span style="color:var(--red)">${t('Not imported:')} ${errText(err)}</span>`); }
     };
   }
@@ -351,7 +351,7 @@
     const ti = await V2.get('/api/reports/word-template', { quiet: true }).catch(() => ({ exists: false }));
     V2.set(box, h`<h2>${t('Report template (Word)')}</h2><p class="lead">${t('Saved in this site and included in Export site settings.')}</p>
       ${ti.exists ? h`<p>${t('Word reports use {0}: its page size, header and footer, logo, fonts and the styles Title, Heading 1, Heading 2, List Bullet and Table Grid.', ti.name)}</p>
-        ${ti.error ? h`<p style="color:var(--red)">${ti.error}</p>` : ''}${ti.missing_styles && ti.missing_styles.length ? h`<p class="small" style="color:var(--amber)">${t('Missing styles: {0}. Plain formatting is used for them.', ti.missing_styles.join(', '))}</p>` : ''}
+        ${ti.error ? h`<p style="color:var(--red)">${V2.errorHtml(ti.error)}</p>` : ''}${ti.missing_styles && ti.missing_styles.length ? h`<p class="small" style="color:var(--amber)">${t('Missing styles: {0}. Plain formatting is used for them.', ti.missing_styles.join(', '))}</p>` : ''}
         ${ti.placeholders && ti.placeholders.length ? h`<p class="small muted">${t('Labels found: {0}', ti.placeholders.map((x) => '{{' + x + '}}').join(' '))}</p>` : ''}`
         : h`<p>${t('No template yet: the Word report uses a plain built-in layout. Start from the starter template or upload your company\'s .docx.')}</p>`}
       <p class="small muted">${t('Labels filled in anywhere: {{title}} {{site}} {{tenant}} {{date}} {{author}} {{vms}} {{period}}. A paragraph with only {{content}} is where the report goes.')}</p>
@@ -382,9 +382,9 @@
     function bar() {
       const n = dirtyPaths().length, td = textDirty();
       return h`<div class="st-bar" role="region" aria-label="${t('Save bar')}">
-        <span class="tabs" role="group" aria-label="${t('Edit as')}"><a class="btn sm" href="#/site/settings/${textMode ? (ST.lastTab || 'access') : tab}" aria-pressed="${!textMode}">${t('Form')}</a><a class="btn sm" href="#/site/settings/yaml" aria-pressed="${textMode}">${t('Text (YAML)')}</a></span>
+        <span class="tabs" role="group" aria-label="${t('Edit as')}"><a class="btn sm" href="#/site/settings/${textMode ? (ST.lastTab || 'access') : tab}" aria-pressed="${!textMode}">${t('Form')}</a><a class="btn sm${textMode ? '' : ' adv-only'}" href="#/site/settings/yaml" aria-pressed="${textMode}">${t('Text (YAML)')}</a></span>
         <span id="stCount">${textMode ? (td ? h`<span class="pill warn">${t('Text changed, not saved')}</span>` : h`<span class="pill ok">${t('No unsaved changes')}</span>`)
-          : n ? h`<span class="pill warn">${n === 1 ? t('1 unsaved change') : t('{0} unsaved changes', n)}</span>` : h`<span class="pill ok">${t('No unsaved changes')}</span>`}</span>
+          : n ? h`<span class="pill warn">${V2.plural(n, '{0} unsaved change', '{0} unsaved changes')}</span>` : h`<span class="pill ok">${t('No unsaved changes')}</span>`}</span>
         <span id="stMsg" class="small" style="flex:1" aria-live="polite"></span>
         <button class="btn" id="stCheck">${t('Check')}</button><button class="btn" id="stUndo">${t('Undo')}</button><button class="pri" id="stSave">${t('Save')}</button></div>`;
     }
@@ -395,7 +395,7 @@
     const body = textMode ? yamlTab(blockText) : tab === 'access' ? tabAccess() : tab === 'test-area' ? tabTestArea() : tab === 'tools' ? tabTools() : tabRun();
     V2.set(main, h`${V2.header({ crumb: V2.crumb(t('Site settings')), title: t('Site settings'),
       lead: t('Every setting of this site, grouped by job. The Get ready screens change the same settings step by step.') })}
-      <nav class="tabs" aria-label="${t('Settings sections')}">${TABS.map(([k, l]) => h`<a class="btn${k === 'yaml' ? ' ' : ''}" href="#/site/settings/${k}"${k === tab ? raw(' aria-current="page"') : ''}>${t(l)}${k === 'yaml' ? h` <span class="small muted">${t('for experts')}</span>` : ''}</a>`)}</nav>
+      <nav class="tabs" aria-label="${t('Settings sections')}">${TABS.map(([k, l]) => h`<a class="btn${k === 'yaml' ? ' adv-only' : ''}" href="#/site/settings/${k}"${k === tab ? raw(' aria-current="page"') : ''}>${t(l)}${k === 'yaml' ? h` <span class="small muted">${t('for experts')}</span>` : ''}</a>`)}</nav>
       <div id="stBar">${bar()}</div>
       ${blockForm ? h`<div class="why">${t('The text in Text (YAML) has unsaved changes. Save or undo them there before you change the form.')} <a href="#/site/settings/yaml">${t('Go to the text')}</a></div>` : ''}
       <div id="stBody"${blockForm ? raw(' inert aria-disabled="true" style="opacity:.6"') : ''} style="display:flex;flex-direction:column;gap:18px">${body}</div>`);
@@ -468,7 +468,7 @@
         if (other.length) {
           const fresh = await V2.get('/api/config/raw');
           if (!Object.keys(esCh).length && ST.mtime && Math.abs(fresh.mtime - ST.mtime) > 0.001) {
-            const go = await V2.ask({ title: t('The settings file changed since you opened it'), ok: t('Save my changes on top'), body: t('Another screen or tab saved it. Your {0} changes are written on top of the new file; everything else in it stays.', other.length) });
+            const go = await V2.ask({ title: t('The settings file changed since you opened it'), ok: t('Save my changes on top'), body: V2.plural(other.length, 'Another screen or tab saved it. Your {0} change is written on top of the new file; everything else in it stays.', 'Another screen or tab saved it. Your {0} changes are written on top of the new file; everything else in it stays.') });
             if (!go) { msg(t('Not saved.')); return; }
           }
           for (const p of other) setAt(fresh.data, p, clone(getAt(ST.data, p)));
@@ -478,7 +478,7 @@
       } catch (err) { msg(h`<span style="color:var(--red)">${t('Not saved:')} ${errText(err)}</span>`); await refreshFileOnly().catch(() => null); redrawBar(); return; }
       await load(true);
       ST.cc = null;
-      V2.toast(t('Saved {0} changes.', changed.length) + (backup ? ' ' + t('The earlier file was kept as a backup.') : ''), 'ok');
+      V2.toast(V2.plural(changed.length, 'Saved {0} change.', 'Saved {0} changes.') + (backup ? ' ' + t('The earlier file was kept as a backup.') : ''), 'ok');
       warnings.forEach((w) => V2.toast(w));
       rerender();
     }
@@ -498,7 +498,7 @@
         const out = $('#vmsOut');
         try { const r = await V2.post('/api/vms/test', { vms: Object.fromEntries(['url', 'api_base', 'auth_type', 'api_token', 'username', 'password', 'token_endpoint', 'verify_ssl', 'timeout_seconds', 'health_endpoint'].map((k) => [k, getAt(ST.data, 'vms.' + k)]).filter(([, x]) => x !== undefined)) });
           const s = r.summary || {};
-          V2.set(out, r.ok ? h`<span style="color:var(--green)">${t('Connected')}</span> · ${s.name || ''} ${s.sw_version ? '· ' + s.sw_version : ''}` : h`<span style="color:var(--red)">${t('Could not connect:')} ${r.error || 'HTTP ' + r.status}</span>`);
+          V2.set(out, r.ok ? h`<span style="color:var(--green)">${t('Connected')}</span> · ${s.name || ''} ${s.sw_version ? '· ' + s.sw_version : ''}` : h`<span style="color:var(--red)">${t('Could not connect:')} ${V2.errorHtml(r.error || 'HTTP ' + r.status)}</span>`);
         } catch (err) { V2.set(out, h`<span style="color:var(--red)">${errText(err)}</span>`); }
       });
     }

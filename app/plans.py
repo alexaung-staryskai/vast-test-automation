@@ -9,8 +9,11 @@ A plan:
 
 Running a plan (PlanRunner): 1. environment check (the workbench's check), 2. vperfcheck (VAST's health check),
 3. the goals: elbencho goals go to the Auto Performance Workbench with per-protocol goals (target and time per goal);
-fio goals run as fixed fio runs on the site's mounts, one goal after another. Each goal's result is the steady
-figure (the median of the rounds with the best settings) next to the best single round.
+fio goals run as fixed timed fio runs on the plan's own mount (mounted and restored like the workbench does), in
+VAST's order, with the plan's cool-downs; the read data is laid down in full first (see fio.py). An elbencho goal's
+result is the steady figure (the median of the kept settings' rounds) next to the best single round; a fio goal's
+is its timed run. Stop stops the running SSH run by its run id and the clean-up still runs. A deleted plan's runs
+are kept under deleted_plans in plans.yaml.
 """
 from __future__ import annotations
 
@@ -18,7 +21,9 @@ import asyncio
 import copy
 import re
 import secrets
+import shlex
 import statistics
+import threading
 import time
 from pathlib import Path
 from typing import Any, Callable
@@ -32,7 +37,35 @@ AREAS = wbm.AREAS
 PROTOS = wbm.PROTOS
 TOOLS = ("elbencho", "fio")
 MAX_RUNS_KEPT = 20
+MAX_DELETED_KEPT = 50          # deleted plans whose runs stay for Results
 NAME_RE = re.compile(r"^[^\x00-\x1f<>]{1,80}$")
+RUNNING_MSG = "A test plan is running. Stop it on the Live run screen first."
+# fio runs the goals in VAST's order: sequential write, sequential read, random read, random write (small random
+# writes fragment the files that the big reads use)
+FIO_ORDER = ("write_tp", "read_tp", "read_iops", "write_iops")
+FIO_IGNORES = [f"settings.{k}" for k in fiom.IGNORED_SETTINGS]   # plan settings a fio plan does not use
+START_LEAD_S = 8               # fio: every client waits for the same start second, this far ahead
+
+
+class Stopped(Exception):
+    """Stop was pressed: the flow ends, clean-up still runs."""
+
+
+_TRUE = {"true", "yes", "on", "1"}
+_FALSE = {"false", "no", "off", "0", ""}
+
+
+def strict_bool(v: Any, what: str) -> bool:
+    """True/False, 1/0 or the words true/false, yes/no, on/off. 'false' is False (bool('false') would be True)."""
+    if isinstance(v, bool):
+        return v
+    if v is None:
+        return False
+    if isinstance(v, (int, float)) and v in (0, 1):
+        return bool(v)
+    if isinstance(v, str) and v.strip().lower() in _TRUE | _FALSE:
+        return v.strip().lower() in _TRUE
+    raise ValueError(f"{what}: true or false")
 
 STARTERS = [
     {"key": "throughput", "name": "Throughput baseline", "note": "Big-file read and write speed over NFSv3",
@@ -81,7 +114,19 @@ def validate(raw: dict, expected: dict | None = None) -> dict:
         errs.append("Tool: elbencho or fio")
     p["tool"] = tool
     st = raw.get("steps") or {}
-    p["steps"] = {"env_check": bool(st.get("env_check", True)), "vperfcheck": bool(st.get("vperfcheck", False))}
+    if not isinstance(st, dict):
+        errs.append("Steps: a list of on/off switches")
+        st = {}
+    p["steps"] = {}
+    for k, label, dflt in (("env_check", "Environment check step", True), ("vperfcheck", "vperfcheck step", False)):
+        try:
+            p["steps"][k] = strict_bool(st.get(k, dflt), label)
+        except ValueError as e:
+            errs.append(str(e))
+            p["steps"][k] = dflt
+    if not isinstance(raw.get("goals") or [], list):
+        errs.append("Goals: a list of goals")
+        raw = {**raw, "goals": []}
     goals = []
     seen = set()
     for i, g in enumerate(raw.get("goals") or [], 1):
@@ -125,7 +170,32 @@ def validate(raw: dict, expected: dict | None = None) -> dict:
         errs.append("Add at least one goal")
     p["goals"] = goals
     s = raw.get("settings") or {}
-    clients = [str(c) for c in dict.fromkeys(s.get("clients") or []) if str(c).strip()]
+    if not isinstance(s, dict):
+        errs.append("Plan settings: not readable - open the plan again and save it")
+        s = {}
+    p["settings"] = settings_clean(s, errs)
+    if errs:
+        raise ValueError("\n".join(errs))
+    return p
+
+
+def _dict(v: Any, what: str, errs: list[str]) -> dict:
+    if v in (None, ""):
+        return {}
+    if not isinstance(v, dict):
+        errs.append(f"{what}: not readable - set it again")
+        return {}
+    return v
+
+
+def settings_clean(s: dict, errs: list[str]) -> dict:
+    """The plan settings, checked the way the run will use them (so a bad value is refused when the plan is saved,
+    not when it runs). Adds one line per problem to errs."""
+    cl = s.get("clients") or []
+    if not isinstance(cl, list):
+        errs.append("Client machines: a list of client names")
+        cl = []
+    clients = [str(c).strip() for c in dict.fromkeys(str(c) for c in cl) if str(c).strip()]
     out_s: dict[str, Any] = {"clients": clients}
     try:
         out_s["round_seconds"] = _num(s.get("round_seconds", 60), "Round length (s)", 15, 3600, True)
@@ -133,17 +203,91 @@ def validate(raw: dict, expected: dict | None = None) -> dict:
         errs.append(str(e))
         out_s["round_seconds"] = 60
     cd = dict(wbm.DEFAULTS["cooldown"])
-    cd.update({k: v for k, v in (s.get("cooldown") or {}).items() if k in cd})
+    names = {"round": "Cool-down between rounds (s)", "rw": "Cool-down between writing and reading (s)",
+             "proto": "Cool-down between protocols (s)"}
+    for k, v in _dict(s.get("cooldown"), "Cool-downs", errs).items():
+        if k not in cd:
+            continue
+        try:
+            cd[k] = _num(v, names.get(k, f"Cool-down {k} (s)"), 0, 3600, True)
+        except ValueError as e:
+            errs.append(str(e))
     out_s["cooldown"] = cd
+    paths: dict[str, str] = {}
     for proto in ("nfs3", "nfs4"):
+        name = PROTOS[proto]
         d = dict(wbm.DEFAULTS["protocols"][proto])
-        d.update({k: v for k, v in (s.get(proto) or {}).items() if k in ("path", "read_ahead_kb", "nconnect", "spread")})
-        out_s[proto] = {k: d[k] for k in ("path", "read_ahead_kb", "nconnect", "spread")}
-    out_s["s3"] = {"bucket": str((s.get("s3") or {}).get("bucket") or "")}
-    p["settings"] = out_s
+        d.update({k: v for k, v in _dict(s.get(proto), f"{name} settings", errs).items()
+                  if k in ("path", "read_ahead_kb", "nconnect", "spread")})
+        path = str(d.get("path") or "").strip().rstrip("/") or wbm.DEFAULTS["protocols"][proto]["path"]
+        if not wbm.MP_RE.match(path) or ".." in path.split("/"):
+            errs.append(f"{name} mount point: an absolute path with at least two levels, letters, digits, . _ and - "
+                        f"only, such as /mnt/vast-bench-{proto}")
+        elif path.startswith(wbm.SYSTEM_DIRS) and not path.startswith("/var/tmp/"):
+            errs.append(f"{name} mount point: {path} is inside a system folder - use a path under /mnt")
+        elif path in paths.values():
+            errs.append(f"{name} mount point: NFSv3 and NFSv4 need different paths")
+        paths[proto] = path
+        ra = d.get("read_ahead_kb")
+        try:
+            ra = _num(ra, f"{name} read-ahead (KB)", 1, 1048576, True)
+        except ValueError as e:
+            errs.append(str(e))
+        nc = d.get("nconnect")
+        if nc in (None, ""):
+            nc = None
+        else:
+            try:
+                if isinstance(nc, bool):
+                    raise ValueError(f"{name} nconnect: '{nc}' is not a number")
+                nc = _num(nc, f"{name} nconnect", 1, 64, True)
+            except ValueError as e:
+                errs.append(str(e))
+        try:
+            spread = strict_bool(d.get("spread"), f"{name} spread over every VIP")
+        except ValueError as e:
+            errs.append(str(e))
+            spread = False
+        out_s[proto] = {"path": path, "read_ahead_kb": ra, "nconnect": nc, "spread": spread}
+    out_s["s3"] = {"bucket": str(_dict(s.get("s3"), "S3 settings", errs).get("bucket") or "")}
+    return out_s
+
+
+def check_advice_input(plan: Any) -> dict:
+    """POST /api/v2/advice: the plan's shape, so a wrong body gives a clear 422 and never a 500."""
+    if plan in (None, ""):
+        return {}
+    if not isinstance(plan, dict):
+        raise ValueError("plan: an object with tool, goals and settings")
+    errs: list[str] = []
+    if not isinstance(plan.get("goals") or [], list) or not all(isinstance(g, dict) for g in plan.get("goals") or []):
+        errs.append("plan.goals: a list of goals")
+    s = plan.get("settings") or {}
+    if not isinstance(s, dict):
+        errs.append("plan.settings: an object")
+    else:
+        for k in ("nfs3", "nfs4", "s3", "cooldown"):
+            if s.get(k) not in (None, "") and not isinstance(s.get(k), dict):
+                errs.append(f"plan.settings.{k}: an object")
+        if not isinstance(s.get("clients") or [], list):
+            errs.append("plan.settings.clients: a list of client names")
+        if s.get("round_seconds") not in (None, ""):
+            try:
+                _num(s.get("round_seconds"), "plan.settings.round_seconds", 1, 86400)
+            except ValueError as e:
+                errs.append(str(e))
+        for p in ("nfs3", "nfs4"):
+            ra = (s.get(p) or {}).get("read_ahead_kb") if isinstance(s.get(p), dict) else None
+            if ra not in (None, ""):
+                try:
+                    _num(ra, f"plan.settings.{p}.read_ahead_kb", 0, 1048576, True)
+                except ValueError as e:
+                    errs.append(str(e))
+    if plan.get("tool") not in (None, "") and plan.get("tool") not in TOOLS:
+        errs.append("plan.tool: elbencho or fio")
     if errs:
         raise ValueError("\n".join(errs))
-    return p
+    return plan
 
 
 def workbench_settings(plan: dict) -> dict:
@@ -165,78 +309,170 @@ def workbench_settings(plan: dict) -> dict:
 
 
 def steady(rounds: list[dict], proto: str, area: str, best_cfg: dict | None) -> dict:
-    """The steady figure: the median of the finished rounds that used the best settings (2 or more), and their count."""
+    """The steady figure: the median of the finished rounds that used the tuner's kept settings (best_cfg) and only
+    those, so a dropped setting is never the reported figure. The tuner runs the kept settings at least 3 times;
+    with fewer than 3 such rounds the figure is "not confirmed": spread_pct is None (not 0.0) and repeat is False.
+    Without kept settings there is no steady figure."""
+    if not best_cfg:
+        return {"value": None, "n": 0, "spread_pct": None, "repeat": False}
     vals = [r["value"] for r in rounds if r.get("proto") == proto and r.get("area") == area and r.get("value") is not None
-            and r.get("status", "done") == "done" and (best_cfg is None or r.get("cfg") == best_cfg)]
+            and r.get("status", "done") == "done" and r.get("cfg") == best_cfg]
     if not vals:
-        return {"value": None, "n": 0}
-    return {"value": round(statistics.median(vals), 3 if unit(area) != "IOPS" else 0), "n": len(vals),
-            "spread_pct": round((max(vals) - min(vals)) / max(vals) * 100, 1) if len(vals) > 1 and max(vals) else 0.0}
+        return {"value": None, "n": 0, "spread_pct": None, "repeat": False}
+    n = len(vals)
+    spread = round((max(vals) - min(vals)) / max(vals) * 100, 1) if n >= 3 and max(vals) else None
+    return {"value": round(statistics.median(vals), 3 if unit(area) != "IOPS" else 0), "n": n,
+            "spread_pct": spread, "repeat": n >= 3}
+
+
+_LOCKS: dict[str, threading.RLock] = {}
+_LOCKS_GUARD = threading.Lock()
+
+
+def _lock_for(path: Path) -> threading.RLock:
+    """One lock per plans.yaml: the endpoints (thread pool) and the plan runner (event loop) both rewrite it."""
+    key = str(path.resolve()) if path.parent.exists() else str(path)
+    with _LOCKS_GUARD:
+        return _LOCKS.setdefault(key, threading.RLock())
+
+
+def _iso(ts: float) -> str:
+    return _colon(time.strftime("%Y-%m-%dT%H:%M:%S%z", time.localtime(ts)))
+
+
+def _colon(s: Any) -> Any:
+    """2026-12-17T10:00:00+0800 -> ...+08:00 (Python 3.10's fromisoformat reads only the second form)."""
+    if isinstance(s, str) and re.search(r"[+-]\d{4}$", s):
+        return s[:-2] + ":" + s[-2:]
+    return s
+
+
+def check_hint(c: dict) -> str:
+    """A next step for an environment check failure that doesn't say what to do."""
+    item, detail = str(c.get("item") or ""), str(c.get("detail") or "")
+    if item == "View" and "404" in detail:
+        return (" (the test area is missing on the cluster, for example after a cluster reset: run the setup steps "
+                "again on Cluster connection)")
+    return ""
 
 
 class PlanStore:
-    """plans.yaml in the site folder."""
+    """plans.yaml in the site folder: {plans: [...], deleted_plans: [{id, name, tool, deleted, runs}]}.
+    A deleted plan's runs stay under deleted_plans so Results can still show them."""
 
     def __init__(self, site: Path):
         self.path = site / "plans.yaml"
+        self.lock = _lock_for(self.path)
 
-    def load(self) -> list[dict]:
+    def _read(self) -> dict:
         try:
             data = yaml.safe_load(self.path.read_text()) or {}
         except FileNotFoundError:
-            return []
-        plans = data.get("plans") if isinstance(data, dict) else None
+            return {}
+        return data if isinstance(data, dict) else {}
+
+    def load(self) -> list[dict]:
+        with self.lock:
+            plans = self._read().get("plans")
         return [p for p in plans or [] if isinstance(p, dict) and p.get("id")]
 
+    def load_deleted(self) -> list[dict]:
+        """Deleted plans that had runs: {id, name, tool, deleted, runs}, newest deletion last."""
+        with self.lock:
+            dels = self._read().get("deleted_plans")
+        return [p for p in dels or [] if isinstance(p, dict) and p.get("id")]
+
+    def _write(self, plans: list[dict], deleted: list[dict] | None = None) -> None:
+        with self.lock:
+            if deleted is None:
+                deleted = self.load_deleted()
+            body: dict[str, Any] = {"plans": plans}
+            if deleted:
+                body["deleted_plans"] = deleted[-MAX_DELETED_KEPT:]
+            tmp = self.path.with_suffix(".yaml.tmp")
+            tmp.write_text("# VAST Test Bench test plans for this site (version 2). Edit in the app.\n"
+                           + yaml.safe_dump(body, sort_keys=False, allow_unicode=True))
+            tmp.replace(self.path)
+
     def save(self, plans: list[dict]) -> None:
-        tmp = self.path.with_suffix(".yaml.tmp")
-        tmp.write_text("# VAST Test Bench test plans for this site (version 2). Edit in the app.\n"
-                       + yaml.safe_dump({"plans": plans}, sort_keys=False, allow_unicode=True))
-        tmp.replace(self.path)
+        self._write(plans)
 
     def get(self, pid: str) -> dict | None:
         return next((p for p in self.load() if p["id"] == pid), None)
 
     def upsert(self, plan: dict) -> dict:
-        plans = self.load()
-        old = next((p for p in plans if p["id"] == plan.get("id")), None)
-        if old:
-            plan = {**old, **plan, "id": old["id"], "created": old.get("created"), "updated": now_iso(),
-                    "runs": old.get("runs") or []}
-            plans = [plan if p["id"] == old["id"] else p for p in plans]
-        else:
-            plan = {**plan, "id": secrets.token_hex(5), "created": now_iso(), "updated": now_iso(), "runs": []}
-            plans.append(plan)
-        self.save(plans)
+        with self.lock:
+            plans = self.load()
+            old = next((p for p in plans if p["id"] == plan.get("id")), None)
+            if old:
+                plan = {**old, **plan, "id": old["id"], "created": old.get("created"), "updated": now_iso(),
+                        "runs": old.get("runs") or []}
+                plans = [plan if p["id"] == old["id"] else p for p in plans]
+            else:
+                plan = {**plan, "id": secrets.token_hex(5), "created": now_iso(), "updated": now_iso(), "runs": []}
+                plans.append(plan)
+            self._write(plans)
         return plan
 
     def delete(self, pid: str) -> bool:
-        plans = self.load()
-        keep = [p for p in plans if p["id"] != pid]
-        if len(keep) == len(plans):
-            return False
-        self.save(keep)
+        """Remove the plan; its runs move to deleted_plans (Results keeps showing them)."""
+        with self.lock:
+            plans = self.load()
+            gone = next((p for p in plans if p["id"] == pid), None)
+            if gone is None:
+                return False
+            keep = [p for p in plans if p["id"] != pid]
+            deleted = self.load_deleted()
+            if gone.get("runs"):
+                deleted = [d for d in deleted if d["id"] != pid] + [
+                    {"id": pid, "name": gone.get("name"), "tool": gone.get("tool"), "deleted": now_iso(),
+                     "runs": gone.get("runs") or []}]
+            self._write(keep, deleted)
         return True
 
     def put_run(self, pid: str, run: dict) -> None:
-        plans = self.load()
-        for p in plans:
-            if p["id"] == pid:
-                runs = [r for r in p.get("runs") or [] if r.get("run_id") != run["run_id"]] + [run]
-                p["runs"] = runs[-MAX_RUNS_KEPT:]
-        self.save(plans)
+        with self.lock:
+            plans = self.load()
+            deleted = self.load_deleted()
+            hit = False
+            for p in plans:
+                if p["id"] == pid:
+                    runs = [r for r in p.get("runs") or [] if r.get("run_id") != run["run_id"]] + [run]
+                    p["runs"] = runs[-MAX_RUNS_KEPT:]
+                    hit = True
+            if not hit:   # the plan was deleted while it ran (refused by the app, but keep the result anyway)
+                d = next((x for x in deleted if x["id"] == pid), None)
+                if d is None:
+                    d = {"id": pid, "name": run.get("plan_name"), "tool": run.get("tool"), "deleted": now_iso(), "runs": []}
+                    deleted.append(d)
+                d["runs"] = [r for r in d.get("runs") or [] if r.get("run_id") != run["run_id"]] + [run]
+            self._write(plans, deleted)
+
+    def all_runs(self) -> list[dict]:
+        """Every kept plan run, of current and deleted plans (each with plan_id, plan_name, plan_deleted)."""
+        out = []
+        for p in self.load():
+            out += [{**r, "plan_id": p["id"], "plan_name": r.get("plan_name") or p.get("name"), "plan_deleted": False}
+                    for r in p.get("runs") or []]
+        for p in self.load_deleted():
+            out += [{**r, "plan_id": p["id"], "plan_name": r.get("plan_name") or p.get("name"), "plan_deleted": True}
+                    for r in p.get("runs") or []]
+        return out
 
 
 class PlanRunner:
     """Runs one plan at a time for the open site. deps (from main.py):
     wb() -> Workbench; store() -> PlanStore; start_group(group, session_ids) -> run; runs() -> {run_id: run};
-    vperfcheck(coordinator_sid, host_sids) -> awaitable run; sessions_for(names) -> (sessions, missing)."""
+    vperfcheck(coordinator_sid, host_sids) -> awaitable run; sessions_for(names) -> (sessions, missing);
+    stop_run(run_id, session_ids) -> awaitable (stops a running SSH run); stop_vperfcheck(coordinator_sid, host_sids)."""
 
     def __init__(self, deps: dict[str, Callable]):
         self.d = deps
         self.run: dict | None = None
         self.task: asyncio.Task | None = None
         self._stop = False
+        self._cur: dict | None = None      # the SSH run (fio, vperfcheck) going on now: Stop stops it by its run id
+        self._stop_stage: dict = {}
 
     @property
     def active(self) -> bool:
@@ -247,15 +483,24 @@ class PlanRunner:
 
     def start(self, plan: dict, only: list[str] | None = None) -> dict:
         if self.active:
-            raise RuntimeError("A test plan is running - stop it first")
+            raise RuntimeError(RUNNING_MSG)
         wb = self.d["wb"]()
         if wb.active:
-            raise RuntimeError("The workbench is running a test - wait for it or stop it first")
+            raise RuntimeError("The Auto Performance Workbench is running a test - wait for it or stop it first")
+        if getattr(wb, "ledger", None):
+            raise RuntimeError("The last test left changes on the clients (mounts or test data) - "
+                               "use Restore clients first, then run the plan again")
         if not plan["settings"].get("clients"):
             raise RuntimeError("Pick the client machines for this plan first (Plan settings)")
         goals = [g for g in plan["goals"] if not only or g["id"] in only]
         if not goals:
-            raise RuntimeError("No goals to run")
+            raise RuntimeError("No goals to run: pick at least one goal")
+        if "sessions_for" in self.d:
+            sessions, _ = self.d["sessions_for"](plan["settings"]["clients"])
+            busy = [x.client.get("name") for x in sessions if getattr(x, "busy", False)]
+            if busy:
+                raise RuntimeError(f"These clients are running another test (vperfcheck or a preset): {', '.join(busy)}. "
+                                   "Wait for it to finish or stop it first")
         steps = []
         if plan["steps"].get("env_check"):
             steps.append({"key": "env_check", "name": "Environment check", "status": "pending", "detail": ""})
@@ -264,25 +509,49 @@ class PlanRunner:
         steps.append({"key": "goals", "name": f"Goals with {plan['tool']}", "status": "pending", "detail": ""})
         self.run = {"run_id": time.strftime("%Y%m%d-%H%M%S") + "-plan", "plan_id": plan["id"], "plan_name": plan["name"],
                     "tool": plan["tool"], "status": "running", "started": now_iso(), "finished": None, "steps": steps,
+                    "clients": list(plan["settings"].get("clients") or []),
                     "results": [{"goal_id": g["id"], "name": g["name"], "protocol": g["protocol"], "area": g["area"],
                                  "target": g["target"], "unit": unit(g["area"]), "minutes": g["minutes"], "status": "pending",
                                  "value": None, "best": None, "reached": None} for g in goals],
-                    "error": "", "log": []}
+                    "error": "", "log": [], "notes": []}
+        if plan["tool"] == "fio":
+            self.run["ignored_settings"] = list(FIO_IGNORES)
         self._stop = False
+        self._cur = None
+        self._stop_stage = {}
         self.task = asyncio.create_task(self._flow(plan, goals))
         return self.view()
 
     async def stop(self) -> None:
+        """Stop now: the running test (workbench round, fio goal or vperfcheck) is stopped, then the flow cleans up
+        (test files deleted, mounts and read-ahead restored). Raises RuntimeError when no plan is running."""
+        if not self.active:
+            raise RuntimeError("No test plan is running")
+        if self._stop:
+            return
         self._stop = True
+        self._say("Stop pressed: stopping the running test, then cleaning up")
         wb = self.d["wb"]()
-        if wb.active:
-            await wb.stop()
+        self._stop_stage = dict(getattr(wb, "stage", None) or {})
+        try:
+            if wb.active:
+                await wb.stop()
+        except Exception as e:  # noqa: BLE001
+            self._say(f"Stopping the workbench failed: {e}")
+        await self.stop_current()
 
     def _say(self, msg: str) -> None:
         """A line for the live run screen (kept short: the last 300 lines)."""
         log = self.run.setdefault("log", [])
         log.append({"t": now_iso(), "msg": msg})
         del log[:-300]
+
+    def _note(self, msg: str) -> None:
+        """Something the tester should know about the figures (shown with the results), also in the log."""
+        notes = self.run.setdefault("notes", [])
+        if msg not in notes:
+            notes.append(msg)
+        self._say(msg)
 
     def _step(self, key: str, status: str, detail: str = "") -> None:
         for s in self.run["steps"]:
@@ -296,6 +565,57 @@ class PlanRunner:
         while not cond() and time.time() < end:
             await asyncio.sleep(1)
 
+    async def _cool(self, secs: Any, why: str) -> None:
+        """Idle time between goals so the cluster settles (Stop ends it at once)."""
+        try:
+            secs = int(secs or 0)
+        except (TypeError, ValueError):
+            secs = 0
+        if secs <= 0 or self._stop:
+            return
+        self._say(f"Cool-down {secs} s ({why})")
+        self.run["cool_until"] = time.time() + secs
+        try:
+            end = time.time() + secs
+            while time.time() < end and not self._stop:
+                await asyncio.sleep(min(1.0, max(0.0, end - time.time())))
+        finally:
+            self.run.pop("cool_until", None)
+
+    async def _group(self, group: dict, sids: list[str]) -> dict:
+        """Start an SSH run group on the clients and wait for it to end. Stop stops it by its run id."""
+        if self._stop:
+            raise Stopped()
+        try:
+            run = self.d["start_group"](group, sids)
+        except ValueError as e:
+            raise RuntimeError(f"Could not start {group.get('label', 'the test')}: {e}")
+        rid = run["run_id"]
+        self._cur = {"kind": group.get("id"), "run_id": rid, "sids": list(sids)}
+        try:
+            if self._stop and "stop_run" in self.d:    # Stop came while this run was starting
+                await self.d["stop_run"](rid, sids)
+            await self._wait(lambda: self.d["runs"]().get(rid, {}).get("status") != "running")
+        finally:
+            self._cur = None
+        return {**(self.d["runs"]().get(rid) or {}), "run_id": rid}
+
+    def _end_marks(self) -> None:
+        """After a stop or a failure: what was running shows stopped (or failed), what never started shows skipped."""
+        stopped = self.run["status"] == "stopped"
+        for s in self.run["steps"]:
+            if s["status"] == "running":
+                s["status"] = "stopped" if stopped else "failed"
+            elif s["status"] == "pending":
+                s["status"] = "skipped"
+        for r in self.run["results"]:
+            if r["status"] == "running":
+                r["status"] = "stopped" if stopped else "failed"
+                if stopped:
+                    r["reached"] = None
+            elif r["status"] == "pending":
+                r["status"] = "skipped"
+
     async def _flow(self, plan: dict, goals: list[dict]) -> None:
         wb = self.d["wb"]()
         try:
@@ -306,58 +626,77 @@ class PlanRunner:
             settings = wbm.validate(raw)
             if plan["steps"].get("env_check"):
                 self._step("env_check", "running")
+                wb.tool = plan["tool"]  # the check's advice speaks for this plan's tool
                 wb.make_plan(settings)
                 wb.start_check()
                 await self._wait(lambda: wb.phase not in ("checking",))
+                if self._stop:              # Stop cancelled the check: its rows are not a verdict
+                    self._step("env_check", "stopped")
+                    raise Stopped()
                 fails = [c for c in wb.checks if c["status"] == "fail"]
                 warns = [c for c in wb.checks if c["status"] == "warn"]
                 if fails or wb.phase == "check_failed":
                     self._step("env_check", "failed", f"{len(fails)} problem(s) to fix: "
-                               + "; ".join(f"{c['item']}: {c['detail']}" for c in fails[:3]))
-                    raise RuntimeError("The environment check found problems - fix them, then run the plan again")
+                               + "; ".join(f"{c['item']}: {c['detail']}" + check_hint(c) for c in fails[:3]))
+                    raise RuntimeError("The environment check found problems - fix them, then run the plan again"
+                                       + next((check_hint(c) for c in fails if check_hint(c)), ""))
                 self._step("env_check", "warn" if warns else "ok",
                            f"{len(wb.checks)} checks, {len(warns)} warning(s)" if wb.checks else "passed")
             if self._stop:
-                raise asyncio.CancelledError
+                raise Stopped()
             if plan["steps"].get("vperfcheck"):
                 self._step("vperfcheck", "running")
                 sessions, missing = self.d["sessions_for"](plan["settings"]["clients"])
                 if missing or not sessions:
                     self._step("vperfcheck", "failed", f"not connected: {', '.join(missing)}")
-                    raise RuntimeError(f"Open the consoles of {', '.join(missing)} first")
-                r = await self.d["vperfcheck"](sessions[0].id, [x.id for x in sessions])
+                    raise RuntimeError(f"Open the consoles of {', '.join(missing)} first (Machines and software)")
+                coord, hosts = sessions[0].id, [x.id for x in sessions]
+                r = await self.d["vperfcheck"](coord, hosts)
                 rid = r["run_id"]
-                self._step("vperfcheck", "running", f"run {rid}")
-                await self._wait(lambda: self.d["runs"]().get(rid, {}).get("status") != "running")
-                vr = self.d["runs"]().get(rid) or {}
-                self._step("vperfcheck", "ok" if vr.get("status") == "done" else "failed",
-                           f"{vr.get('status', '?')} · see Results for run {rid}")
                 for s in self.run["steps"]:
                     if s["key"] == "vperfcheck":
                         s["run_id"] = rid
+                self._cur = {"kind": "vperfcheck", "run_id": rid, "sids": [coord], "coord": coord, "hosts": hosts}
+                try:
+                    if self._stop:
+                        await self.stop_current()
+                    self._step("vperfcheck", "running", f"run {rid}")
+                    await self._wait(lambda: self.d["runs"]().get(rid, {}).get("status") != "running")
+                finally:
+                    self._cur = None
+                if self._stop:
+                    self._step("vperfcheck", "stopped", f"see Results for run {rid}")
+                    raise Stopped()
+                vr = self.d["runs"]().get(rid) or {}
+                self._step("vperfcheck", "ok" if vr.get("status") == "done" else "failed",
+                           f"{vr.get('status', '?')} · see Results for run {rid}")
             if self._stop:
-                raise asyncio.CancelledError
+                raise Stopped()
             self._step("goals", "running")
             if plan["tool"] == "elbencho":
                 await self._elbencho(settings)
             else:
-                await self._fio(plan, goals)
+                await self._fio(plan, goals, settings)
+            if self._stop:
+                raise Stopped()
             res = self.run["results"]
             ok = [r for r in res if r["status"] == "done"]
             self._step("goals", "ok" if len(ok) == len(res) else "warn" if ok else "failed",
                        f"{len(ok)} of {len(res)} goal(s) measured, {sum(1 for r in res if r.get('reached'))} reached")
-            if not ok and not self._stop:
+            if not ok:
                 first = next((r.get("error") for r in res if r.get("error")), "")
                 raise RuntimeError("No goal could be measured" + (f": {first}" if first else ""))
-            self.run["status"] = "stopped" if self._stop else "done"
-        except asyncio.CancelledError:
+            self.run["status"] = "done"
+        except (Stopped, asyncio.CancelledError):
             self.run["status"] = "stopped"
+            self._end_marks()
         except Exception as e:  # noqa: BLE001
-            self.run["status"] = "failed"
-            self.run["error"] = str(e) if isinstance(e, (RuntimeError, ValueError)) else f"{type(e).__name__}: {e}"
-            for s in self.run["steps"]:
-                if s["status"] in ("pending", "running"):
-                    s["status"] = "failed" if s["status"] == "running" else "skipped"
+            if self._stop:
+                self.run["status"] = "stopped"
+            else:
+                self.run["status"] = "failed"
+                self.run["error"] = str(e) if isinstance(e, (RuntimeError, ValueError)) else f"{type(e).__name__}: {e}"
+            self._end_marks()
         finally:
             self.run["finished"] = now_iso()
             for r in self.run["results"]:
@@ -368,9 +707,20 @@ class PlanRunner:
             except Exception:  # noqa: BLE001 - the run stays in memory
                 pass
 
+    async def stop_current(self) -> None:
+        cur = getattr(self, "_cur", None) or {}
+        try:
+            if cur.get("run_id") and "stop_run" in self.d:
+                await self.d["stop_run"](cur["run_id"], cur.get("sids") or [])
+            if cur.get("kind") == "vperfcheck" and "stop_vperfcheck" in self.d:
+                await self.d["stop_vperfcheck"](cur["coord"], cur.get("hosts") or [])
+        except Exception as e:  # noqa: BLE001
+            self._say(f"Stopping failed: {e}")
+
     async def _elbencho(self, settings: dict) -> None:
         wb = self.d["wb"]()
         wb.rounds, wb.results = [], {}
+        wb.tool = "elbencho"
         wb.make_plan(settings)
         wb.start()
         for r in self.run["results"]:
@@ -379,6 +729,19 @@ class PlanRunner:
             self._collect(wb)
             await asyncio.sleep(2)
         self._collect(wb, final=True)
+        for r in self.run["results"]:          # each goal's time window (for the cluster's own figures in reports)
+            ts = [x for x in wb.rounds if x.get("proto") == r["protocol"] and x.get("area") == r["area"]]
+            if ts:
+                a = min((x.get("start") or 0) for x in ts)
+                b = max((x.get("end") or x.get("start") or 0) for x in ts)
+                if a and b:
+                    r["window"] = [_iso(a), _iso(b)]
+        if self._stop:
+            st = self._stop_stage
+            for r in self.run["results"]:
+                if r["status"] in ("running", "pending") or (st.get("proto") == r["protocol"] and st.get("area") == r["area"]):
+                    r["status"], r["reached"] = "stopped", None
+            raise Stopped()
         if wb.phase == "failed":
             raise RuntimeError(f"The test failed: {wb.error}")
 
@@ -390,68 +753,203 @@ class PlanRunner:
                     r["status"] = "skipped"
                 continue
             best = res.get("best") or {}
-            st = steady(wb.rounds, r["protocol"], r["area"], best.get("cfg"))
-            r.update(best=best.get("value"), value=st["value"] if st["n"] >= 2 else best.get("value"),
-                     steady_rounds=st["n"], spread_pct=st.get("spread_pct"), rounds=res.get("rounds"),
-                     settings=best.get("cfg"), command=best.get("command"), limit=res.get("limit") or "",
-                     run_id=best.get("run_id"))
+            kept = res.get("kept") or {}        # the tuner's kept settings (never a dropped one)
+            st = steady(wb.rounds, r["protocol"], r["area"], kept.get("cfg"))
+            r.update(best=best.get("value"), value=st["value"], steady_rounds=st["n"], spread_pct=st["spread_pct"],
+                     repeat=st["repeat"], rounds=res.get("rounds"), settings=kept.get("cfg"),
+                     command=kept.get("command"), limit=kept.get("limit") or res.get("limit") or "",
+                     run_id=kept.get("run_id"), buffered=res.get("buffered"), dataset=res.get("dataset"))
             r["reached"] = bool(r["value"] is not None and r["target"] and r["value"] >= float(r["target"]))
             if final:
                 r["status"] = "done" if r["value"] is not None else "skipped"
 
-    async def _fio(self, plan: dict, goals: list[dict]) -> None:
-        sessions, missing = self.d["sessions_for"](plan["settings"]["clients"])
+    async def _fio(self, plan: dict, goals: list[dict], settings: dict) -> None:
+        """fio goals, protocol by protocol: mount with the plan's settings (as the workbench does: mount point,
+        read-ahead, nconnect, multipath), lay the read data down once in full, run each goal as one timed run that
+        starts on every client together, cool down between goals, then always delete the test files and restore."""
+        wb = self.d["wb"]()
+        names = plan["settings"]["clients"]
+        sessions, missing = self.d["sessions_for"](names)
         if missing or not sessions:
             raise RuntimeError(f"Open the consoles of {', '.join(missing) or 'the clients'} first (Machines and software)")
-        for g in goals:
+        sids = [x.id for x in sessions]
+        cd = plan["settings"].get("cooldown") or {}
+        facts = getattr(wb, "facts", None) or {}
+        ds = fiom.dataset_mib([(facts.get(n) or {}).get("mem") for n in names],
+                              (getattr(wb, "cluster", None) or {}).get("quota_free"))
+        self.run["dataset"] = {"per_client_gib": round(ds["mib"] / 1024, 1), "basis": ds["basis"], "note": ds["note"]}
+        if ds["basis"] != "ram":
+            self._note(f"fio data: {ds['note']}")
+        else:
+            self._say(f"fio data: {ds['note']}")
+        protos = list(dict.fromkeys(g["protocol"] for g in goals))
+        ordered = [g for p in protos for a in FIO_ORDER for g in goals if g["protocol"] == p and g["area"] == a]
+        if [g["id"] for g in ordered] != [g["id"] for g in goals]:
+            self._note("fio runs the goals in VAST's order: sequential write, sequential read, random read, random "
+                       "write (small random writes would fragment the files the big reads use)")
+        wb.save_settings(settings)          # the plan's mount settings, for the mounts below (keeps the check's facts)
+        for pi, proto in enumerate(protos):
             if self._stop:
                 break
-            r = next(x for x in self.run["results"] if x["goal_id"] == g["id"])
-            r["status"] = "running"
-            self._say(f"fio: {g['name']} for {g['minutes']} min on {len(sessions)} machine(s)")
-            section = "mount" if g["protocol"] == "nfs3" else "mount_nfs4"
-            mp = self.d["mount_point"](section) if "mount_point" in self.d else ""
-            mp = mp or "${" + section + ".mount_point}"
-            folder = f"{mp}/vast-bench-fio/${{client.name}}"
-            check = {"run": f'mountpoint -q "{mp}" || {{ echo "{mp} is not mounted - mount it in Network and mounts"; exit 1; }}',
-                     "display": f"check that {mp} is mounted"}
-            cmds = [check, {"run": fiom.command(g["area"], folder, g["minutes"]), "display": f"fio: {g['name']}"}]
-            if g["area"].startswith("read"):
-                # read goals need data first: a short write lays it down (not counted)
-                lay = fiom.command("write_tp" if g["area"] == "read_tp" else "write_tp", folder, 1)
-                cmds.insert(1, {"run": lay, "display": "fio: lay down the data to read"})
-            cmds.append({"run": fiom.cleanup_command(folder), "display": "fio: delete the test files"})
-            group = {"id": "fio", "label": f"fio {g['name']}", "parse": "fio", "commands": cmds,
-                     "delay_between_commands_seconds": 0, "command_timeout_seconds": int(g["minutes"] * 60) + 900}
-            run = self.d["start_group"](group, [x.id for x in sessions])
+            if pi:
+                await self._cool(cd.get("proto"), "between protocols")
+            mp = plan["settings"][proto]["path"]
+            folder = f"{wbm.data_dir(mp, proto)}/fio-${{client.name}}"
+            try:
+                self._say(f"{PROTOS[proto]}: mounting {mp} on {len(sessions)} client(s) with the plan's settings")
+                await wb._prepare_nfs(proto, sessions)
+                laid, prev = False, None
+                for g in [x for x in ordered if x["protocol"] == proto]:
+                    if self._stop:
+                        break
+                    r = next(x for x in self.run["results"] if x["goal_id"] == g["id"])
+                    reading = g["area"].startswith("read")
+                    if reading and not laid:
+                        if prev:
+                            await self._cool(cd.get("round"), "between goals")
+                        laid = await self._lay_down(g, r, mp, folder, ds["mib"], sids)
+                        if not laid:
+                            prev = "write"
+                            continue
+                        await self._cool(cd.get("rw"), "between writing and reading")
+                    elif prev:
+                        rw = prev == "write" and reading
+                        await self._cool(cd.get("rw") if rw else cd.get("round"),
+                                         "between writing and reading" if rw else "between goals")
+                    await self._fio_goal(g, r, mp, folder, ds["mib"], sids)
+                    prev = "read" if reading else "write"
+            finally:
+                await self._fio_cleanup(proto, mp, folder, sids)
+
+    def _mounted(self, mp: str) -> str:
+        q = shlex.quote(mp)
+        return f'mountpoint -q {q} || {{ echo "{mp} is not mounted"; exit 1; }}; '
+
+    async def _lay_down(self, g: dict, r: dict, mp: str, folder: str, mib: int, sids: list[str]) -> bool:
+        """Write the read data once, in full (size-based). Its result is never a goal's figure."""
+        gib = round(mib / 1024, 1)
+        self._say(f"fio: laying down the data to read: {gib:g} GiB per client, every file written in full (not counted)")
+        r["status"] = "running"
+        cmd = fiom.lay_down_command(folder, mib)
+        group = {"id": "fio", "label": "fio lay down the data to read", "parse": "fio",
+                 "commands": [{"run": self._mounted(mp) + cmd, "display": f"fio: lay down the data to read ({gib:g} GiB "
+                                                                          f"per client): {cmd}"}],
+                 "delay_between_commands_seconds": 0,
+                 "command_timeout_seconds": int(max(1800, mib * fiom.MiB / 100e6 + 900))}
+        done = await self._group(group, sids)
+        if self._stop:
+            raise Stopped()
+        bad = [c.get("client") for c in done.get("clients") or [] if c.get("status") != "ok"]
+        if done.get("status") != "done" or bad or len(done.get("clients") or []) < len(sids):
+            errs = [x.get("error") or (x.get("output") or "")[-200:] for c in done.get("clients") or []
+                    for x in c.get("commands") or [] if x.get("error") or x.get("exit_code") not in (0, None)]
+            err = (errs[0] if errs else done.get("error") or "").strip()
+            r.update(status="failed", value=None, reached=None,
+                     error=f"laying down the read data failed on {', '.join(b for b in bad if b) or 'a client'}"
+                           + (f": {err}" if err else ""))
+            self._say(f"fio: {g['name']} not measured: {r['error']}")
+            return False
+        self._say("fio: the read data is laid down")
+        return True
+
+    async def _fio_goal(self, g: dict, r: dict, mp: str, folder: str, mib: int, sids: list[str]) -> None:
+        r["status"] = "running"
+        r["started"] = now_iso()
+        start_at = int(time.time()) + START_LEAD_S
+        cmd = fiom.command(g["area"], folder, g["minutes"], size_mib=mib, start_at=start_at)
+        plain = fiom.command(g["area"], folder, g["minutes"], size_mib=mib)
+        self._say(f"fio: {g['name']} for {g['minutes']} min on {len(sids)} machine(s), all starting together")
+        group = {"id": "fio", "label": f"fio {g['name']}", "parse": "fio",
+                 "commands": [{"run": self._mounted(mp) + cmd, "display": f"fio: {g['name']} (every client starts at "
+                                                                          f"the same second): {plain}"}],
+                 "delay_between_commands_seconds": 0,
+                 "command_timeout_seconds": int(g["minutes"] * 60) + START_LEAD_S + fiom.BARRIER_MAX_S + 900}
+        done = await self._group(group, sids)
+        r["finished"] = now_iso()
+        r["window"] = [r["started"], r["finished"]]
+        r["run_id"] = done.get("run_id")
+        r["command"] = plain
+        r["dataset_gib"] = round(mib / 1024, 1)
+        if self._stop:
+            r.update(status="stopped", value=None, best=None, reached=None)
+            raise Stopped()
+        fig = fiom.goal_figure(g["area"], done.get("clients") or [], len(sids), 0)
+        got = fig["value"] is not None
+        r.update(value=fig["value"], best=None, lat_ms=fig["lat_ms"], steady_rounds=1, spread_pct=None,
+                 status="done" if got else "failed")
+        if not got:
+            r["error"] = fig["error"] or done.get("error") or "no fio result"
+        r["reached"] = bool(got and r["target"] and r["value"] >= float(r["target"]))
+        self._say(f"fio: {g['name']} " + (f"measured {r['value']} {unit(g['area'])}" + (" - target reached" if r["reached"] else " - below target")
+                                          if got else f"gave no figure: {r.get('error', '')}"))
+
+    async def _fio_cleanup(self, proto: str, mp: str, folder: str, sids: list[str]) -> None:
+        """Always: delete the fio files, then undo the mount and read-ahead (also after a failure or Stop)."""
+        wb = self.d["wb"]()
+        self._say(f"{PROTOS[proto]}: deleting the fio test files and restoring the clients")
+        try:
+            run = self.d["start_group"]({"id": "fio-cleanup", "label": "fio delete the test files", "sudo": True,
+                                         "commands": [{"run": self._mounted(mp) + fiom.cleanup_command(folder),
+                                                       "display": f"fio: delete the test files ({folder})"}],
+                                         "delay_between_commands_seconds": 0, "command_timeout_seconds": 3600}, sids)
             rid = run["run_id"]
-            r["run_id"] = rid
-            await self._wait(lambda: self.d["runs"]().get(rid, {}).get("status") == "running" and not self._stop, 0)
-            await self._wait(lambda: self.d["runs"]().get(rid, {}).get("status") != "running")
-            done = self.d["runs"]().get(rid) or {}
-            # the goal's figure: the timed fio (the second-to-last command's result per client, summed)
-            total = 0.0
-            got = False
-            lats = []
-            for c in done.get("clients") or []:
-                res = [x.get("fio") for x in c.get("commands") or [] if x.get("fio")]
-                if res:
-                    v = fiom.value(g["area"], res[-1])
-                    if v is not None:
-                        total += v
-                        got = True
-                    lat = res[-1].get(("read" if g["area"].startswith("read") else "write") + "_lat_ms")
-                    if lat is not None:
-                        lats.append(lat)
-            if lats:
-                r["lat_ms"] = round(sum(lats) / len(lats), 3)
-            if not got:
-                errs = [x.get("error") or (x.get("output") or "")[-200:] for c in done.get("clients") or []
-                        for x in c.get("commands") or [] if x.get("error") or x.get("exit_code") not in (0, None)]
-                r["error"] = (errs[0] if errs else done.get("error") or "no fio result").strip()
-            r.update(value=round(total, 3 if unit(g["area"]) != "IOPS" else 0) if got else None, best=None,
-                     command=fiom.command(g["area"], folder, g["minutes"]),
-                     status="done" if got and done.get("status") == "done" else "failed")
-            r["reached"] = bool(got and r["target"] and r["value"] >= float(r["target"]))
-            self._say(f"fio: {g['name']} " + (f"measured {r['value']} {unit(g['area'])}" + (" - target reached" if r["reached"] else " - below target")
-                                              if got else f"gave no figure: {r.get('error', '')}"))
+            await self._wait(lambda: self.d["runs"]().get(rid, {}).get("status") != "running", 3700)
+            if (self.d["runs"]().get(rid) or {}).get("status") != "done":
+                self._note(f"{PROTOS[proto]}: some fio test files may be left in {folder} - see the console")
+        except Exception as e:  # noqa: BLE001
+            self._note(f"{PROTOS[proto]}: the fio test files were not deleted ({e}) - the restore below deletes the "
+                       f"test folder")
+        try:
+            await wb._restore(lambda e, p=proto: e.get("proto") == p)
+        except Exception as e:  # noqa: BLE001
+            self._note(f"{PROTOS[proto]}: restoring the clients failed ({e}) - use Restore clients")
+        if getattr(wb, "ledger", None):
+            self._note(f"{PROTOS[proto]}: some changes on the clients could not be undone - use Restore clients")
+
+
+# ---------------------------------------------------------------- reports
+
+def _block_bytes(b: Any, default: int) -> int:
+    m = re.fullmatch(r"(\d+)([kmg]?)", str(b or "").strip().lower())
+    if not m:
+        return default
+    return int(m.group(1)) * {"": 1, "k": 1024, "m": 1024 ** 2, "g": 1024 ** 3}[m.group(2)]
+
+
+def report_runs(plan_runs: list[dict]) -> list[dict]:
+    """Plan runs -> run records the performance report reads (one per measured goal). The figure is the goal's
+    steady figure (value: the median of the kept settings' rounds for elbencho, the timed run for fio), never the
+    best single round."""
+    out = []
+    for run in plan_runs:
+        for r in run.get("results") or []:
+            v = r.get("value")
+            if r.get("status") != "done" or v is None or r.get("area") not in AREAS:
+                continue
+            area = r["area"]
+            op = "READ" if area.startswith("read") else "WRITE"
+            iops_goal = area.endswith("iops")
+            dflt = 4096 if iops_goal else 1024 ** 2
+            bs = _block_bytes((r.get("settings") or {}).get("block"), dflt) if run.get("tool") != "fio" else dflt
+            if iops_goal:
+                iops = float(v)
+                mib_s = iops * bs / 1024 ** 2
+            else:
+                mib_s = float(v) * 1e9 / 1024 ** 2
+                iops = float(v) * 1e9 / bs
+            tot = {"Throughput MiB/s": round(mib_s, 1), "IOPS": round(iops)}
+            row = {"command_index": 1, "operation": op, "clients": list(run.get("clients") or []),
+                   "command": r.get("command") or "", "totals_first_done": tot, "totals_last_done": tot,
+                   "profile": f"{run.get('tool', '')} {r.get('name') or goal_name(r)}".strip()}
+            if r.get("lat_ms") is not None:
+                row["lat"] = {"avg": float(r["lat_ms"]) * 1000}
+            if r.get("window"):
+                row["window"] = [_colon(x) for x in r["window"]]
+            out.append({"run_id": f"{run.get('run_id')}-{r.get('goal_id')}", "group": "plan",
+                        "label": f"{run.get('plan_name') or 'Test plan'}: {r.get('name') or goal_name(r)}",
+                        "status": "done", "started_at": _colon(r.get("started") or run.get("started")),
+                        "finished_at": _colon(r.get("finished") or run.get("finished")), "protocol": r.get("protocol"),
+                        "plan_run_id": run.get("run_id"), "tool": run.get("tool"), "steady_rounds": r.get("steady_rounds"),
+                        "spread_pct": r.get("spread_pct"), "target": r.get("target"), "reached": r.get("reached"),
+                        "vars": {}, "clients": [], "summary": [row]})
+    return out

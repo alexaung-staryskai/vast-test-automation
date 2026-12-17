@@ -12,6 +12,19 @@
   const lastPlan = (id) => { if (id) localStorage.setItem('vtb.v2.plan', id); return localStorage.getItem('vtb.v2.plan'); };
   V2.lastPlan = V2.lastPlan || lastPlan;
   const clone = (o) => JSON.parse(JSON.stringify(o));
+  /* fio's results: whether they can go in the PowerPoint / Word report (app/main.py _perf_groups) */
+  const FIO_IN_REPORTS = true;   // POST /api/reports/performance takes plan_runs (fio and elbencho)
+  /* plan settings fio does not use: from GET /api/v2/plans (ignored_settings.fio), else app/fio.py IGNORED_SETTINGS */
+  let fioIgnores = ['settings.round_seconds', 'settings.s3.bucket'];
+  const fioIgnored = (path) => fioIgnores.some((x) => path === x || path.startsWith(x + '.'));
+  const fioFacts = () => h`<div class="why" style="margin-top:10px"><b>${t('What fio results can and cannot do')}</b>
+    <ul class="small" style="margin:6px 0 0;padding-left:18px">
+      <li>${t('fio runs each goal once with fixed settings. It does not tune, so there are no rounds, no spread and no "what held it back".')}</li>
+      <li>${t('The figure is the sum of every machine\'s fio result. It shows in Results and on the Goal result screen.')}</li>
+      <li>${FIO_IN_REPORTS ? t('fio results go in the PowerPoint and Word report as one figure per goal, without round charts.') : t('fio results cannot go in the PowerPoint or Word report yet. Use elbencho for goals you need in the report.')}</li>
+      <li>${t('fio cannot test S3.')}</li></ul></div>`;
+  /* tuning rounds a goal's minutes buy: the workbench's clock stops during cool-downs, so they add time outside the minutes */
+  const roundsFor = (plan, g) => Math.max(1, Math.floor((+g.minutes || 0) * 60 / Math.max(15, +(plan.settings && plan.settings.round_seconds) || 60)));
   const toolHint = () => t('elbencho runs every machine as one test, tunes itself round by round and also tests S3. fio is the widely known Linux tool: each machine runs a fixed fio job on its mount at the same time and the results are added up. fio cannot test S3.');
   const areaHint = (a) => ({ read_tp: t('big files, 1 MiB and larger, read back'), write_tp: t('big files written in large blocks'),
     read_iops: t('small 4 KiB random reads'), write_iops: t('small 4 KiB random writes') })[a] || '';
@@ -30,10 +43,23 @@
     let m = (plan.goals || []).reduce((a, g) => a + (+g.minutes || 0), 0);
     if (plan.steps && plan.steps.env_check) m += STEP_MIN.env_check;
     if (plan.steps && plan.steps.vperfcheck) m += STEP_MIN.vperfcheck;
-    const cd = (plan.settings && plan.settings.cooldown) || { rw: 30, proto: 30 };
-    const protos = new Set((plan.goals || []).map((g) => g.protocol));
-    m += ((protos.size - 1 > 0 ? protos.size - 1 : 0) * (+cd.proto || 0) + protos.size * (+cd.rw || 0)) / 60;
-    return Math.round(m);
+    const cd = (plan.settings && plan.settings.cooldown) || { round: 0, rw: 30, proto: 30 };
+    const goals = plan.goals || [];
+    const protos = [...new Set(goals.map((g) => g.protocol))];
+    let cool = (protos.length > 1 ? protos.length - 1 : 0) * (+cd.proto || 0);
+    for (const p of protos) {
+      const gs = goals.filter((g) => g.protocol === p);
+      if (gs.some((g) => /^write/.test(g.area)) && gs.some((g) => /^read/.test(g.area))) cool += +cd.rw || 0;
+      cool += (plan.tool === 'fio' ? Math.max(0, gs.length - 1) : gs.reduce((a, g) => a + roundsFor(plan, g), 0)) * (+cd.round || 0);
+    }
+    return Math.round(m + cool / 60);
+  }
+  /* "One check first, then 3 goals. ..." without joining sentence parts */
+  function planLead(plan) {
+    const checks = (plan.steps.env_check ? 1 : 0) + (plan.steps.vperfcheck ? 1 : 0), n = plan.goals.length;
+    const first = checks === 2 ? V2.plural(n, 'Two checks first, then {0} goal.', 'Two checks first, then {0} goals.')
+      : checks === 1 ? V2.plural(n, 'One check first, then {0} goal.', 'One check first, then {0} goals.') : V2.plural(n, '{0} goal.', '{0} goals.');
+    return first + ' ' + (plan.tool === 'fio' ? t('Each result is one timed fio run, added up over the machines.') : t('Each result is the steady middle of the rounds with the best settings.'));
   }
   function lastRun(plan) { const r = plan.runs || []; return r.length ? r[r.length - 1] : null; }
   function goalOutcome(run, g) {
@@ -93,7 +119,7 @@
   function goalsTable(plan) {
     const goals = plan.goals || [];
     if (!goals.length) return h`<div class="empty">${t('No goals yet. A goal is one thing to measure, for example NFSv3 read throughput of at least 20 GB/s.')}
-      <div style="margin-top:12px"><button class="pri" data-act="add-goal">${t('Add a goal')}</button></div></div>`;
+      <div style="margin-top:12px"><button class="btn" data-act="add-goal">${t('Add a goal')}</button></div></div>`;
     return h`<table class="goals"><thead><tr><th>${t('Protocol')}</th><th>${t('What to measure')}</th><th>${t('Target (at least)')}</th><th>${t('Minutes')}</th><th><span class="skip">${t('Remove')}</span></th></tr></thead><tbody>
       ${goals.map((g, i) => {
         const prob = goalProblem(plan.tool, g, goals);
@@ -106,7 +132,8 @@
             <div class="small muted">${areaHint(g.area)}</div></td>
           <td><span style="display:flex;gap:6px;align-items:center"><input class="in" type="number" min="0" step="${u === 'IOPS' ? 1000 : 0.1}" data-g="target" value="${g.target == null ? '' : g.target}"
             style="width:120px" aria-label="${t('Target of goal {0} in {1}', i + 1, u)}" placeholder="${u === 'IOPS' ? '500000' : '20'}"><span class="muted">${u}</span></span></td>
-          <td><input class="in" type="number" min="1" max="1440" step="1" data-g="minutes" value="${g.minutes}" style="width:80px" aria-label="${t('Minutes for goal {0}', i + 1)}"></td>
+          <td><input class="in" type="number" min="1" max="1440" step="1" data-g="minutes" value="${g.minutes}" style="width:80px" aria-label="${t('Minutes for goal {0}', i + 1)}">
+            ${plan.tool !== 'fio' && +g.minutes >= 1 ? h`<div class="small muted" data-rounds="${i}">${V2.plural(roundsFor(plan, g), 'about {0} round', 'about {0} rounds')}</div>` : ''}</td>
           <td><button class="btn sm" data-act="del-goal" aria-label="${t('Remove goal {0}', i + 1)}">${t('Remove')}</button></td></tr>
           ${prob ? h`<tr class="prob"><td colspan="5" style="border-top:0;padding-top:0"><span class="pill bad">${t('Fix')}</span> <span class="small">${prob}</span></td></tr>` : ''}`;
       })}</tbody></table>
@@ -136,7 +163,15 @@
         ['fio', t('The widely known Linux tool. Each machine runs a fixed fio job at the same time; the results are added up. Cannot test S3.')]].map(([k, d]) =>
         h`<label class="card" style="flex-direction:row;gap:12px;cursor:pointer"><input type="radio" name="${name}" value="${k}" ${tool === k ? V2.raw('checked') : ''}>
           <span><b class="mono">${k}</b><br><span class="small muted">${d}</span></span></label>`)}</div>
-      <p class="small muted" style="margin:8px 0 0">${toolHint()}</p></fieldset>`;
+      <p class="small muted" style="margin:8px 0 0">${toolHint()}</p>${fioFacts()}</fieldset>`;
+  }
+  /* "A 10-minute goal gives about 10 rounds of 60 s" and what a steady figure needs */
+  function roundsNote(plan) {
+    const rs = Math.max(15, +plan.settings.round_seconds || 60), cd = +((plan.settings.cooldown || {}).round) || 0;
+    const ten = roundsFor(plan, { minutes: 10 });
+    return h`${V2.plural(ten, 'A 10-minute goal buys about {0} round of {1} s.', 'A 10-minute goal buys about {0} rounds of {1} s.', rs)}
+      ${t('The tuner tries other settings first; a steady figure needs the best settings to run at least 3 times, so give each goal enough minutes.')}
+      ${cd ? V2.plural(cd, 'Each cool-down between rounds ({0} second) adds time outside the goal\'s minutes.', 'Each cool-down between rounds ({0} seconds) adds time outside the goal\'s minutes.') : ''}`;
   }
 
   /* ---------- /site/plans ---------- */
@@ -153,14 +188,14 @@
       const below = allGoals.filter((r) => r && r.status === 'done' && !r.reached).length;
       V2.set(main, h`${V2.header({ crumb: V2.crumb(t('Test')), title: t('Test plans'),
         lead: t('A plan is a set of goals the customer cares about, for example "read big files at 50 GB/s". One plan runs at a time.'),
-        actions: h`<a class="btn" href="#/site/preflight">${t('Environment check')}</a><a class="btn" href="#/site/vperfcheck">${t('VAST health check')}</a><a class="pri" href="#/site/plans/new">${t('New plan')}</a>` })}
+        actions: h`<a class="btn" href="#/site/preflight">${t('Environment check')}</a><a class="btn" href="#/site/vperfcheck">${t('VAST health check')}</a><a class="${running || !data.plans.length ? 'btn' : 'pri'}" href="#/site/plans/new">${t('New plan')}</a>` })}
         ${running ? h`<div class="tile" style="border-color:var(--cyan)" role="status"><div class="row" style="border:0;padding:0">
           <span class="dot run"></span><b>${t('Running now: {0}', running.plan_name)}</b>
           <span class="muted">${(running.steps.find((s) => s.status === 'running') || {}).name ? t((running.steps.find((s) => s.status === 'running') || {}).name) : ''}</span>
           <a class="pri sm" style="margin-left:auto" href="#/site/run">${t('Watch the run')}</a></div></div>` : ''}
         ${data.plans.length ? h`<div class="tabs" role="group" aria-label="${t('Show')}">${[['all', t('All'), data.plans.length], ['attention', t('Needs attention'), data.plans.filter(needs).length], ['notrun', t('Not run'), data.plans.filter(notRun).length]].map(([k, l, n]) =>
           h`<button class="btn sm" data-filter="${k}" aria-pressed="${filter === k}">${l} <span class="muted">${n}</span></button>`)}
-          <span class="small muted" style="margin-left:auto">${t('{0} goals on this site: {1} met, {2} below the target, {3} not run yet', allGoals.length, met, below, allGoals.filter((r) => !r).length)}</span></div>` : ''}
+          <span class="small muted" style="margin-left:auto">${V2.plural(allGoals.length, '{0} goal on this site: {1} met, {2} below the target, {3} not run yet', '{0} goals on this site: {1} met, {2} below the target, {3} not run yet', met, below, allGoals.filter((r) => !r).length)}</span></div>` : ''}
         ${!data.plans.length ? h`<div class="empty"><h2>${t('No test plans on this site yet')}</h2><p>${t('Start from a ready-made plan (throughput, IOPS, full acceptance or NFSv3 against NFSv4) and set the targets the customer expects.')}</p>
           <a class="pri" href="#/site/plans/new">${t('Make the first plan')}</a></div>` : ''}
         ${data.plans.length && !plans.length ? h`<div class="empty">${t('No plan matches this filter.')}</div>` : ''}
@@ -171,16 +206,16 @@
       const protos = [...new Set(p.goals.map((g) => V2.protoLabel(g.protocol)))].join(', ');
       return h`<div class="card" data-plan="${p.id}">
         <div style="display:flex;gap:10px;align-items:flex-start"><div style="flex:1"><h2><a href="#/site/plan/${encodeURIComponent(p.id)}" style="color:inherit;text-decoration:none">${p.name}</a></h2>
-          <div class="small muted">${protos} · <span class="mono">${p.tool}</span> · ${t('{0} machine(s)', (p.settings.clients || []).length)} · ${t('about {0}', V2.fmt.mins(estimate(p)))}</div></div>
+          <div class="small muted">${protos} · <span class="mono">${p.tool}</span> · ${V2.plural((p.settings.clients || []).length, '{0} machine', '{0} machines')} · ${t('about {0}', V2.fmt.mins(estimate(p)))}</div></div>
           ${isRun ? h`<span class="pill run">${t('running')}</span>` : lr ? h`<span class="pill ${lr.status === 'done' ? (lr.results.every((r) => r.reached) ? 'ok' : 'warn') : lr.status === 'failed' ? 'bad' : ''}">${t(lr.status === 'done' ? (lr.results.every((r) => r.reached) ? 'all goals met' : 'goals below target') : lr.status)}</span>` : h`<span class="pill">${t('not run')}</span>`}</div>
         ${p.note ? h`<div class="small muted">${p.note}</div>` : ''}
         <div>${p.goals.map((g) => { const res = goalOutcome(lr, g); return h`<div class="row" style="padding:7px 0">
           <span style="flex:1">${t(V2.areaLabel(g.area))} · ${V2.protoLabel(g.protocol)} <span class="muted small">${t('goal {0}', V2.value(g.area, g.target))} · ${V2.fmt.mins(g.minutes)}</span></span>
           ${res && res.value != null ? h`<span class="mono small">${V2.value(g.area, res.value)}</span>` : ''}${outcomePill(res)}
           ${res && res.goal_id && lr ? h`<a class="small" href="#/site/goal/${encodeURIComponent(p.id)}/${encodeURIComponent(lr.run_id)}/${encodeURIComponent(res.goal_id)}">${t('Result')}</a>` : ''}</div>`; })}</div>
-        ${lr ? h`<div class="small muted">${t('Last run {0}', V2.fmt.when(lr.started))}${lr.error ? ' · ' + lr.error : ''}</div>` : ''}
+        ${lr ? h`<div class="small muted">${t('Last run {0}', V2.fmt.when(lr.started))}${lr.error ? h` · ${V2.errorHtml(lr.error)}` : ''}</div>` : ''}
         <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:auto">
-          <button class="pri sm" data-act="run" ${run ? V2.raw('disabled') : ''} title="${run ? t('Another plan is running') : ''}">${t('Run')}</button>
+          <button class="btn sm" data-act="run" ${run ? V2.raw('disabled') : ''} title="${run ? t('Another plan is running') : ''}">${t('Run')}</button>
           <a class="btn sm" href="#/site/plan/${encodeURIComponent(p.id)}">${t('Edit')}</a>
           <button class="btn sm" data-act="dup">${t('Duplicate')}</button>
           <button class="danger sm" data-act="del" ${isRun ? V2.raw('disabled') : ''}>${t('Delete')}</button></div></div>`;
@@ -192,7 +227,8 @@
       const b = e.target.closest('button[data-act]'); if (!b) return;
       const card = b.closest('[data-plan]'); const p = data.plans.find((x) => x.id === card.dataset.plan); if (!p) return;
       if (b.dataset.act === 'run') {
-        const ok = await V2.ask({ title: t('Run {0}?', p.name), body: t('It runs {0} goal(s) on {1} machine(s), about {2}. Test data is written to the cluster and removed afterwards.', p.goals.length, (p.settings.clients || []).length, V2.fmt.mins(estimate(p))), ok: t('Run') });
+        const ok = await V2.ask({ title: t('Run {0}?', p.name), body: V2.plural(p.goals.length, 'It runs {0} goal on {1}, about {2}. Test data is written to the cluster and removed afterwards.', 'It runs {0} goals on {1}, about {2}. Test data is written to the cluster and removed afterwards.',
+          V2.plural((p.settings.clients || []).length, '{0} machine', '{0} machines'), V2.fmt.mins(estimate(p))), ok: t('Run') });
         if (!ok) return;
         await busy(b, async () => { await V2.post('/api/v2/plans/' + encodeURIComponent(p.id) + '/run', {}); lastPlan(p.id); V2.go('/site/run'); });
       } else if (b.dataset.act === 'dup') {
@@ -228,7 +264,7 @@
         lead: t('Pick where the goals come from. You can change every goal and setting afterwards.') })}
         <section class="tile"><h2 class="h">${t('1 · Start from')}</h2>
           <div class="grid">${starters.map((s) => h`<button class="card" style="text-align:left;cursor:pointer;${from === s.key ? 'border-color:var(--pri)' : ''}" data-start="${s.key}" aria-pressed="${from === s.key}">
-            <b>${t(s.name)}</b><span class="small muted">${t(s.note)}</span><span class="small">${t('{0} goals', s.goals.length)}</span></button>`)}
+            <b>${t(s.name)}</b><span class="small muted">${t(s.note)}</span><span class="small">${V2.plural(s.goals.length, '{0} goal', '{0} goals')}</span></button>`)}
             <button class="card" style="text-align:left;cursor:pointer;${from === 'blank' ? 'border-color:var(--pri)' : ''}" data-start="blank" aria-pressed="${from === 'blank'}"><b>${t('Empty plan')}</b><span class="small muted">${t('Add goals one by one.')}</span></button></div></section>
         ${from ? h`<section class="tile"><h2 class="h">${t('2 · Name, tool and machines')}</h2>
           <div class="form"><label class="fld">${t('Plan name')}<input class="in" id="pname" maxlength="80" value="${plan.name}" required></label>
@@ -242,11 +278,12 @@
             <label class="row" style="border:0"><input type="checkbox" id="penv" ${plan.steps.env_check ? V2.raw('checked') : ''}> ${t('Environment check')} <span class="small muted">${t('machines, network, mounts, space and tools; recommended so the results can be trusted')}</span></label>
             <label class="row"><input type="checkbox" id="pvpc" ${plan.steps.vperfcheck ? V2.raw('checked') : ''}> ${t('VAST health check (vperfcheck)')} <span class="small muted">${t('VAST\'s own standard test, about 5 minutes; a baseline VAST support recognises')}</span></label></fieldset></section>
         <section class="tile"><h2 class="h">${t('3 · Goals')}</h2>
-          <p class="small muted" style="margin-top:0">${t('A goal is met when the steady result (the middle of the rounds with the best settings) reaches the target. Throughput targets come from the expected figures of this site when set.')}</p>
+          <p class="small muted" style="margin-top:0">${t('A goal is met when the steady result (the middle of the rounds with the best settings) reaches the target. Throughput targets come from the expected figures of this site when set.')} ${V2.glossaryButton()}</p>
+          ${plan.tool !== 'fio' ? h`<p class="small muted">${roundsNote(plan)}</p>` : ''}
           <div id="goals">${goalsTable(plan)}</div></section>
         <div class="tile" style="display:flex;flex-wrap:wrap;gap:12px;align-items:center">
-          <span>${t('{0} checks and {1} goals', (plan.steps.env_check ? 1 : 0) + (plan.steps.vperfcheck ? 1 : 0), plan.goals.length)} · <b id="nestimate">${t('about {0}', V2.fmt.mins(estimate(plan)))}</b> <span class="small muted">${t('(estimate)')}</span></span>
-          ${probs.length ? h`<span class="pill warn">${t('{0} goal(s) to fix', probs.length)}</span>` : ''}
+          <span>${V2.plural((plan.steps.env_check ? 1 : 0) + (plan.steps.vperfcheck ? 1 : 0), '{0} check', '{0} checks')} · ${V2.plural(plan.goals.length, '{0} goal', '{0} goals')} · <b id="nestimate">${t('about {0}', V2.fmt.mins(estimate(plan)))}</b> <span class="small muted">${t('(estimate)')}</span></span>
+          ${probs.length ? h`<span class="pill warn">${V2.plural(probs.length, '{0} goal to fix', '{0} goals to fix')}</span>` : ''}
           <span style="margin-left:auto;display:flex;gap:10px"><a class="btn" href="#/site/plans">${t('Cancel')}</a><button class="pri" id="create">${t('Create plan')}</button></span></div>` : ''}`);
     };
     const read = () => {
@@ -286,6 +323,8 @@
   /* ---------- /site/plan/:id ---------- */
   V2.route('/site/plan/:id', { nav: 'plans', site: true, title: 'Test plan', render: async (main, params) => {
     const data = await V2.get('/api/v2/plans');
+    const ign = (data.ignored_settings && data.ignored_settings.fio) || data.fio_ignores;
+    if (Array.isArray(ign)) fioIgnores = ign.map((x) => (/^settings\./.test(x) ? x : 'settings.' + x));
     const orig = data.plans.find((p) => p.id === params.id);
     if (!orig) { V2.set(main, h`<div class="empty"><h2>${t('This plan is not on this site')}</h2><a class="pri" href="#/site/plans">${t('Back to test plans')}</a></div>`); return; }
     lastPlan(orig.id);
@@ -298,7 +337,7 @@
     const draw = () => {
       const probs = plan.goals.map((g) => goalProblem(plan.tool, g, plan.goals)).filter(Boolean);
       V2.set(main, h`${V2.header({ crumb: V2.crumb(h`<a href="#/site/plans">${t('Test plans')}</a>`, plan.name), title: plan.name,
-        lead: t('{0} steps: {1} check(s), then {2} goal(s). Each result is the steady middle of the rounds with the best settings.', (plan.steps.env_check ? 1 : 0) + (plan.steps.vperfcheck ? 1 : 0) + plan.goals.length, (plan.steps.env_check ? 1 : 0) + (plan.steps.vperfcheck ? 1 : 0), plan.goals.length),
+        lead: h`${planLead(plan)} ${V2.glossaryButton()}`,
         actions: h`<span id="dirty" class="pill warn" ${dirty ? '' : V2.raw('hidden')}>${t('Unsaved changes')}</span>
           <button class="btn" data-act="suggest">${t('Suggest settings')}</button>
           <button class="btn" data-act="save">${t('Save')}</button>
@@ -314,8 +353,8 @@
           <label class="row"><input type="checkbox" data-f="steps.vperfcheck" ${plan.steps.vperfcheck ? V2.raw('checked') : ''}> <b>${t('VAST health check (vperfcheck)')}</b>
             <span class="small muted">${t('VAST\'s standard test from the first machine; about 5 minutes; needs SSH trust between the machines')}</span> <a class="small" href="#/site/vperfcheck">${t('Open')}</a></label></section>
         <section class="tile"><h2 class="h">${t('Goals')}</h2><div id="goals">${goalsTable(plan)}</div>
-          ${lr ? h`<div class="small muted" style="margin-top:10px">${t('Last run {0}: ', V2.fmt.when(lr.started))}${plan.goals.map((g) => { const r = goalOutcome(lr, g); return r ? h`<span style="margin-right:12px">${V2.protoLabel(g.protocol)} ${t(V2.areaLabel(g.area))} ${outcomePill(r)}${r.value != null ? ' ' + V2.value(g.area, r.value) : ''} <a href="#/site/goal/${encodeURIComponent(plan.id)}/${encodeURIComponent(lr.run_id)}/${encodeURIComponent(r.goal_id)}">${t('Result')}</a></span>` : ''; })}</div>` : ''}
-          ${plan.goals.length > 1 ? h`<div class="small muted" style="margin-top:10px">${t('Run one goal only:')} ${plan.goals.map((g, i) => g.id ? h`<button class="btn sm" data-act="run-one" data-gid="${g.id}" ${running ? V2.raw('disabled') : ''}>${V2.protoLabel(g.protocol)} ${t(V2.areaLabel(g.area))}</button> ` : '')}</div>` : ''}</section>
+          ${lr ? h`<div class="small muted" style="margin-top:10px">${t('Last run {0}:', V2.fmt.when(lr.started))} ${plan.goals.map((g) => { const r = goalOutcome(lr, g); return r ? h`<span style="margin-right:12px">${V2.goalName(g)} ${outcomePill(r)}${r.value != null ? ' ' + V2.value(g.area, r.value) : ''} <a href="#/site/goal/${encodeURIComponent(plan.id)}/${encodeURIComponent(lr.run_id)}/${encodeURIComponent(r.goal_id)}">${t('Result')}</a></span>` : ''; })}</div>` : ''}
+          ${plan.goals.length > 1 ? h`<div class="small muted" style="margin-top:10px">${t('Run one goal only:')} ${plan.goals.map((g, i) => g.id ? h`<button class="btn sm" data-act="run-one" data-gid="${g.id}" ${running ? V2.raw('disabled') : ''}>${V2.goalName(g)}</button> ` : '')}</div>` : ''}</section>
         <section class="tile"><h2 class="h">${t('Machines')}</h2>
           ${(data.clients || []).length ? h`<div class="tabs">${data.clients.map((c) => h`<label class="btn sm"><input type="checkbox" class="pcl" value="${c}" ${s.clients.includes(c) ? V2.raw('checked') : ''}> ${c}${s.clients[0] === c ? ' ' + t('(coordinator)') : ''}</label>`)}</div>
             <div class="small muted" style="margin-top:6px">${t('The first ticked machine coordinates the test (it sends the commands to the others and adds up the results).')}</div>`
@@ -323,26 +362,30 @@
           ${s.clients.filter((c) => !(data.clients || []).includes(c)).length ? h`<div class="small" style="color:var(--amber)">${t('Not on this site any more: {0}', s.clients.filter((c) => !(data.clients || []).includes(c)).join(', '))}</div>` : ''}</section>
         <details class="tile" ${sessionStorage.getItem('vtb.v2.more') === '1' ? V2.raw('open') : ''} id="more"><summary class="h" style="cursor:pointer">${t('More settings')}</summary>
           <div class="form" style="margin-top:12px">
-            <label class="fld">${t('Round length (seconds)')}<input class="in" type="number" min="15" max="3600" data-f="settings.round_seconds" value="${s.round_seconds}"><span class="hint">${t('Each tuning round runs this long; 60 s or more gives steady figures.')}</span></label>
-            <label class="fld">${t('Cool-down between rounds (s)')}<input class="in" type="number" min="0" data-f="settings.cooldown.round" value="${num(s.cooldown && s.cooldown.round)}"></label>
-            <label class="fld">${t('Cool-down from write to read (s)')}<input class="in" type="number" min="0" data-f="settings.cooldown.rw" value="${num(s.cooldown && s.cooldown.rw)}"><span class="hint">${t('Lets the cluster finish writing before reads are measured.')}</span></label>
-            <label class="fld">${t('Cool-down between protocols (s)')}<input class="in" type="number" min="0" data-f="settings.cooldown.proto" value="${num(s.cooldown && s.cooldown.proto)}"></label></div>
+            <label class="fld" data-opt="settings.round_seconds">${t('Round length (seconds)')}<input class="in" type="number" min="15" max="3600" data-f="settings.round_seconds" value="${s.round_seconds}"><span class="hint">${t('Each tuning round runs this long; 60 s or more gives steady figures.')}</span><span class="hint" id="roundsNote">${roundsNote(plan)}</span></label>
+            <label class="fld" data-opt="settings.cooldown.round">${plan.tool === 'fio' ? t('Cool-down between goals (s)') : t('Cool-down between rounds (s)')}<input class="in" type="number" min="0" data-f="settings.cooldown.round" value="${num(s.cooldown && s.cooldown.round)}"></label>
+            <label class="fld" data-opt="settings.cooldown.rw">${t('Cool-down from write to read (s)')}<input class="in" type="number" min="0" data-f="settings.cooldown.rw" value="${num(s.cooldown && s.cooldown.rw)}"><span class="hint">${t('Lets the cluster finish writing before reads are measured.')}</span></label>
+            <label class="fld" data-opt="settings.cooldown.proto">${t('Cool-down between protocols (s)')}<input class="in" type="number" min="0" data-f="settings.cooldown.proto" value="${num(s.cooldown && s.cooldown.proto)}"></label></div>
           ${['nfs3', 'nfs4'].map((p) => h`<h3 class="h" style="margin-top:18px">${V2.protoLabel(p)}</h3><div class="form">
-            <label class="fld">${t('Mount point on the machines')}<input class="in mono" data-f="settings.${p}.path" value="${(s[p] || {}).path || ''}"><span class="hint">${t('An empty folder the test mounts and removes again.')}</span></label>
-            <label class="fld">${t('Read-ahead (KB)')}<input class="in" type="number" min="0" data-f="settings.${p}.read_ahead_kb" value="${num((s[p] || {}).read_ahead_kb)}"><span class="hint">${t('How much the machine reads ahead for big files; 16384 is a good start.')}</span></label>
-            <label class="fld">${t('Connections per mount (nconnect)')}<input class="in" type="number" min="1" max="64" data-f="settings.${p}.nconnect" value="${num((s[p] || {}).nconnect)}" placeholder="${t('as in the mount settings')}"><span class="hint">${t('More TCP connections carry more data; empty keeps the site\'s mount settings.')}</span></label>
-            <label class="fld" style="justify-content:center"><span><input type="checkbox" data-f="settings.${p}.spread" ${(s[p] || {}).spread ? V2.raw('checked') : ''}> ${t('Use all VIPs (VAST multipath)')}</span><span class="hint">${t('Spreads each mount over every CNode; needs the VAST NFS driver on the machines.')}</span></label></div>`)}
-          <h3 class="h" style="margin-top:18px">S3</h3><div class="form">
-            <label class="fld">${t('Bucket')}<input class="in mono" data-f="settings.s3.bucket" value="${(s.s3 || {}).bucket || ''}" placeholder="${t('the view\'s bucket')}"><span class="hint">${t('Empty uses the bucket of the test area.')}</span></label></div>
+            <label class="fld" data-opt="settings.${p}.path">${t('Mount point on the machines')}<input class="in mono" data-f="settings.${p}.path" value="${(s[p] || {}).path || ''}"><span class="hint">${t('An empty folder the test mounts and removes again.')}</span></label>
+            <label class="fld" data-opt="settings.${p}.read_ahead_kb">${t('Read-ahead (KB)')}<input class="in" type="number" min="0" data-f="settings.${p}.read_ahead_kb" value="${num((s[p] || {}).read_ahead_kb)}"><span class="hint">${t('How much the machine reads ahead for big files; 16384 is a good start.')}</span></label>
+            <label class="fld" data-opt="settings.${p}.nconnect">${t('Connections per mount (nconnect)')}<input class="in" type="number" min="1" max="64" data-f="settings.${p}.nconnect" value="${num((s[p] || {}).nconnect)}" placeholder="${t('as in the mount settings')}"><span class="hint">${t('More TCP connections carry more data; empty keeps the site\'s mount settings.')}</span></label>
+            <label class="fld" data-opt="settings.${p}.spread" style="justify-content:center"><span><input type="checkbox" data-f="settings.${p}.spread" ${(s[p] || {}).spread ? V2.raw('checked') : ''}> ${t('Use the whole address pool (VAST multipath)')}</span><span class="hint">${t('Spreads each mount over every address of the address pool (VIP pool), so every CNode serves it; needs the VAST NFS driver on the machines.')}</span></label></div>`)}
+          <div data-opt="settings.s3.bucket"><h3 class="h" style="margin-top:18px">S3</h3><div class="form">
+            <label class="fld">${t('Bucket')}<input class="in mono" data-f="settings.s3.bucket" value="${(s.s3 || {}).bucket || ''}" placeholder="${t('the view\'s bucket')}"><span class="hint">${t('Empty uses the bucket of the test area.')}</span></label></div></div>
+          ${plan.tool === 'fio' ? h`<p class="small muted" style="margin:12px 0 0">${t('Settings that fio does not use are hidden while fio is the tool.')}</p>` : ''}
         </details>
         <div class="tile" style="display:flex;flex-wrap:wrap;gap:12px;align-items:center">
-          <span>${t('Estimated total time')}: <b id="est">${V2.fmt.mins(estimate(plan))}</b> <span class="small muted">${t('(goals, checks and cool-downs; an estimate)')}</span></span>
-          ${probs.length ? h`<span class="pill warn">${t('{0} goal(s) to fix', probs.length)}</span>` : ''}
+          <span>${t('Estimated total time:')} <b id="est">${V2.fmt.mins(estimate(plan))}</b> <span class="small muted">${t('(goals, checks and cool-downs; an estimate)')}</span></span>
+          ${probs.length ? h`<span class="pill warn">${V2.plural(probs.length, '{0} goal to fix', '{0} goals to fix')}</span>` : ''}
           <span style="margin-left:auto;display:flex;gap:10px"><a class="btn" href="#/site/plan/${encodeURIComponent(plan.id)}/suggest">${t('Suggested settings')}</a><button class="btn" data-act="save">${t('Save')}</button></span></div>
         ${lr ? h`<details class="tile adv-only"><summary class="h" style="cursor:pointer">${t('Commands of the last run')}</summary>
           ${(lr.results || []).filter((r) => r.command).map((r) => h`<div style="margin-top:10px"><div class="small muted">${r.name}</div><pre>${r.command}</pre></div>`)}</details>` : ''}`);
       const more = $('#more', main); if (more) more.addEventListener('toggle', () => sessionStorage.setItem('vtb.v2.more', more.open ? '1' : '0'));
+      hideForFio();
     };
+    /* fio does not use some plan settings (the round length, the S3 bucket): hide them while fio is picked */
+    const hideForFio = () => $$('[data-opt]', main).forEach((el) => { el.style.display = plan.tool === 'fio' && fioIgnored(el.dataset.opt) ? 'none' : ''; });
     const read = () => {
       $$('[data-f]', main).forEach((el) => {
         const k = el.dataset.f;
@@ -356,7 +399,11 @@
       s.clients = s.clients.filter((c) => ticked.includes(c) || !(data.clients || []).includes(c)).concat(ticked.filter((c) => !s.clients.includes(c)));
       readGoals(main, plan);
     };
-    const markDirty = () => { dirty = true; const d = $('#dirty', main); if (d) d.hidden = false; const est = $('#est', main); if (est) est.textContent = V2.fmt.mins(estimate(plan)); };
+    const markDirty = () => {
+      dirty = true; const d = $('#dirty', main); if (d) d.hidden = false; const est = $('#est', main); if (est) est.textContent = V2.fmt.mins(estimate(plan));
+      const rn = $('#roundsNote', main); if (rn) V2.set(rn, roundsNote(plan));
+      $$('[data-rounds]', main).forEach((el) => { const g = plan.goals[+el.dataset.rounds]; if (g) el.textContent = V2.plural(roundsFor(plan, g), 'about {0} round', 'about {0} rounds'); });
+    };
     const save = async () => {
       read();
       if (!plan.goals.length) { V2.toast(t('Add at least one goal.'), 'bad'); return null; }
@@ -383,7 +430,7 @@
         if (!plan.settings.clients.length) { V2.toast(t('Tick at least one machine first.'), 'bad'); return; }
         const only = act === 'run-one' ? [b.dataset.gid] : [];
         const g = only.length ? plan.goals.find((x) => x.id === only[0]) : null;
-        const ok = await V2.ask({ title: g ? t('Run one goal: {0}?', g.name || (V2.protoLabel(g.protocol) + ' ' + t(V2.areaLabel(g.area)))) : t('Run {0}?', plan.name),
+        const ok = await V2.ask({ title: g ? t('Run one goal: {0}?', V2.goalName(g)) : t('Run {0}?', plan.name),
           body: t('Test data is written to the cluster and removed afterwards; the machines are put back the way they were. You can stop at any time.'), ok: t('Run') });
         if (!ok) return;
         await busy(b, async () => { await V2.post('/api/v2/plans/' + encodeURIComponent(plan.id) + '/run', { only }); V2.go('/site/run'); });
@@ -420,14 +467,14 @@
           <button class="pri" data-act="all" ${applicable.length ? '' : V2.raw('disabled')}>${t('Apply all changes ({0})', applicable.length)}</button>` })}
         ${!adv.checked ? h`<div class="tile" role="note"><b>${t('No environment check yet')}</b><p class="small muted" style="margin:4px 0 0">${t('Without it the suggestions are general. Run the environment check for advice that fits these machines (their cores, memory, network cards and NFS driver).')}</p></div>` : ''}
         ${real.length ? h`<div class="tile" style="border-color:var(--amber)"><b>${t('Some targets are above what this setup can reach')}</b>
-          <ul class="small">${real.map(([a, r]) => h`<li>${t(V2.areaLabel(a))}: ${t('realistic about {0}, limited by {1}', V2.value(a, r.value), r.limit || '–')}</li>`)}</ul>
+          <ul class="small">${real.map(([a, r]) => h`<li>${t('{0}: realistic about {1}, limited by {2}', t(V2.areaLabel(a)), V2.value(a, r.value), r.limit || '–')}</li>`)}</ul>
           <button class="btn sm" data-act="realistic">${t('Use realistic goals')}</button> <span class="small muted">${t('or add machines to show the cluster\'s own limit')}</span></div>` : ''}
         ${LEVELS.map(([lvl, label, pill]) => { const list = items.filter((a) => a.level === lvl); if (!list.length) return ''; return h`<section class="tile"><h2 class="h">${t(label)} <span class="pill ${pill}">${list.length}</span></h2>
           ${list.map((a) => { const done = a.apply && getPath(plan, planPath(a.apply.path)) === a.apply.value; return h`<div class="row" style="align-items:flex-start" data-id="${a.id}">
             <div style="flex:1;min-width:260px"><b>${a.title}</b>${a.unverified ? h` <span class="pill warn" title="${t('We could not confirm this at a primary source; use your judgement.')}">${t('unverified')}</span>` : ''}
-              <div class="why" style="margin-top:6px"><span class="small muted">${t('Why')}: </span>${a.reason}</div>
-              ${a.current != null || a.suggested != null ? h`<div class="small" style="margin-top:6px">${t('Now')}: <span class="mono">${fmtv(a.current != null ? a.current : a.apply ? getPath(plan, planPath(a.apply.path)) : null)}</span> → ${t('Suggested')}: <b class="mono">${fmtv(a.suggested != null ? a.suggested : a.apply && a.apply.value)}</b></div>` : ''}
-              ${(a.sources || []).length ? h`<div class="small" style="margin-top:6px">${t('Sources')}: ${a.sources.map((s) => h`<a href="${/^https:\/\//.test(s.url) ? s.url : '#'}" target="_blank" rel="noopener noreferrer">${s.key}</a> `)}</div>` : ''}</div>
+              <div class="why" style="margin-top:6px"><span class="small muted">${t('Why:')}</span> ${a.reason}</div>
+              ${a.current != null || a.suggested != null ? h`<div class="small" style="margin-top:6px">${t('Now:')} <span class="mono">${fmtv(a.current != null ? a.current : a.apply ? getPath(plan, planPath(a.apply.path)) : null)}</span> → ${t('Suggested:')} <b class="mono">${fmtv(a.suggested != null ? a.suggested : a.apply && a.apply.value)}</b></div>` : ''}
+              ${(a.sources || []).length ? h`<div class="small" style="margin-top:6px">${t('Sources:')} ${a.sources.map((s) => h`<a href="${/^https:\/\//.test(s.url) ? s.url : '#'}" target="_blank" rel="noopener noreferrer">${s.key}</a> `)}</div>` : ''}</div>
             ${a.apply ? (done ? h`<span class="pill ok">${t('applied')}</span>` : h`<button class="btn sm" data-act="apply" data-id="${a.id}">${t('Apply')}</button>`) : ''}</div>`; })}</section>`; })}
         ${!items.length ? h`<div class="empty">${t('No suggestions for this plan.')}</div>` : ''}
         <div><a class="btn" href="#/site/plan/${encodeURIComponent(plan.id)}">${t('Back to the plan')}</a></div>`);
@@ -436,7 +483,7 @@
     const applyAll = async (list) => {
       list.forEach((a) => setPath(plan, planPath(a.apply.path), a.apply.value));
       plan = await savePlan(plan);
-      V2.toast(t('{0} change(s) saved in the plan', list.length), 'ok');
+      V2.toast(V2.plural(list.length, '{0} change saved in the plan', '{0} changes saved in the plan'), 'ok');
       await load();
     };
     await load();
@@ -447,11 +494,11 @@
       else if (act === 'apply') { const a = adv.advice.find((x) => x.id === b.dataset.id); if (a && a.apply) await busy(b, () => applyAll([a])); }
       else if (act === 'all') {
         const list = adv.advice.filter((a) => a.apply && getPath(plan, planPath(a.apply.path)) !== a.apply.value);
-        const ok = await V2.ask({ title: t('Apply {0} change(s)?', list.length), body: list.map((a) => a.title).join(' · '), ok: t('Apply all') });
+        const ok = await V2.ask({ title: V2.plural(list.length, 'Apply {0} change?', 'Apply {0} changes?'), body: list.map((a) => a.title).join(' · '), ok: t('Apply all') });
         if (ok) await busy(b, () => applyAll(list));
       } else if (act === 'realistic') {
         const n = plan.goals.filter((g) => { const r = (adv.realistic || {})[g.area]; if (r && r.value != null && +g.target > r.value) { g.target = r.value; return true; } return false; }).length;
-        await busy(b, async () => { plan = await savePlan(plan); V2.toast(t('{0} goal target(s) lowered to what is realistic', n), 'ok'); await load(); });
+        await busy(b, async () => { plan = await savePlan(plan); V2.toast(V2.plural(n, '{0} goal target lowered to what is realistic', '{0} goal targets lowered to what is realistic'), 'ok'); await load(); });
       }
     });
   } });
