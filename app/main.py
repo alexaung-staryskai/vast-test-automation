@@ -15,7 +15,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import config, config_store, packages, results, sites
+from . import config, config_store, ipam, packages, results, sites
 from . import vperfcheck as vpc
 from .tenants import SecretVault, TenantStore, build_record
 from . import elbencho_s3 as es3
@@ -1063,11 +1063,16 @@ async def vms_test(body: VmsIn | None = None) -> dict:
     return {"ok": r["ok"], "status": r["status"], "url": r["url"], "summary": summary}
 
 
+class VipCheckIn(BaseModel):
+    prefix: str | None = None   # "a.b.c": also map this /24, even when it is outside the allowed ranges
+
+
 @app.post("/api/vip/check")
-async def vip_check() -> dict:
+async def vip_check(body: VipCheckIn | None = None) -> dict:
     try:
         pool = state.provisioner.outputs.get("vippool")
-        return await state.provisioner.vip_check(state.cfg, map_only=isinstance(pool, dict) and pool.get("id") is not None)
+        return await state.provisioner.vip_check(state.cfg, map_only=isinstance(pool, dict) and pool.get("id") is not None,
+                                                 prefix=body.prefix if body else None)
     except ValueError as e:
         raise HTTPException(400, str(e))
     except Exception as e:  # noqa: BLE001
@@ -1125,6 +1130,34 @@ def put_vip_settings(body: VipSettingsIn) -> dict:
         backup = res.get("backup")
     state.sync_tenant()  # keep tenants.yaml in step if a tenant is being onboarded
     return {**vals, "saved": body.save, "backup": backup}
+
+
+class VipAllowIn(BaseModel):
+    prefix: str   # "a.b.c"
+
+
+@app.post("/api/vip/allow")
+def vip_allow(body: VipAllowIn) -> dict:
+    """Add a.b.1 - a.b.c.254 to vip_pool.ranges ("Ranges the pool may use") in the site's config.yaml.
+    The old file is kept as a backup, like every other save."""
+    net = ipam.prefix_net(body.prefix)
+    if net is None:
+        raise HTTPException(400, "Type the first three parts of an address, for example 192.0.2")
+    pfx = ipam.int2ip(net << 8).rsplit(".", 1)[0]
+    rng = {"start": f"{pfx}.1", "end": f"{pfx}.254"}
+    data = config_store.read_raw(config_path())["data"]
+    vp = data.setdefault("vip_pool", {})
+    ranges = vp.get("ranges") if isinstance(vp.get("ranges"), list) else []
+    lo, hi = ipam.ip2int(rng["start"]), ipam.ip2int(rng["end"])
+    for r in ranges:
+        try:
+            if ipam.ip2int(str(r["start"])) <= hi and ipam.ip2int(str(r["end"])) >= lo:
+                return {"ok": True, "added": None, "ranges": ranges, "backup": None}   # already allowed (in part)
+        except Exception:  # noqa: BLE001 - a broken row is reported by the config check, not here
+            continue
+    vp["ranges"] = ranges + [rng]
+    out = _after_save(config_store.save_data(config_path(), data))
+    return {**out, "added": rng, "ranges": vp["ranges"]}
 
 
 class VipSelectIn(BaseModel):

@@ -144,14 +144,14 @@ class Provisioner:
 
     # ---------------------------------------------------------------- VIP check
 
-    async def vip_check(self, cfg: dict, map_only: bool = False) -> dict:
+    async def vip_check(self, cfg: dict, map_only: bool = False, prefix: str | None = None) -> dict:
         """map_only: just the IP map (the tenant's VIP pool already exists - its IPs are taken by that pool, so the
         range chosen before it was created must not be checked again)."""
         vp = cfg.get("vip_pool", {})
         auto = bool(vp.get("auto_select", True))
         if map_only:
-            return await ipam.check(VMSClient(cfg), vp, None, auto=False)
-        return await ipam.check(VMSClient(cfg), vp, None if auto else self.vip_choice, auto=auto)
+            return await ipam.check(VMSClient(cfg), vp, None, auto=False, extra_prefix=prefix)
+        return await ipam.check(VMSClient(cfg), vp, None if auto else self.vip_choice, auto=auto, extra_prefix=prefix)
 
     def vip_ips(self) -> list[str]:
         """IPs of the provisioned VIP pool (or the chosen range if the pool step has not run)."""

@@ -16,6 +16,8 @@ main{flex:1 1 640px;min-width:0;padding:24px 30px 40px;display:flex;flex-directi
 .nv:hover{background:var(--hover);color:#fff}
 .nv[aria-current=page]{background:var(--cur);color:#fff}
 .nv .tail{margin-left:auto;font-size:12px;color:var(--muted)}
+.nv .tail.badge{font-size:11px;font-weight:600;line-height:1.5;padding:1px 8px;border-radius:999px;background:#1E2633;color:var(--text2);white-space:nowrap}
+.badge{display:inline-block;vertical-align:middle}
 .ng{font-size:11px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--muted2);padding:14px 12px 4px}
 .sitebtn{font:inherit;text-align:left;margin:6px 0 10px;padding:10px 12px;border-radius:10px;border:1px solid #2F3B4F;background:var(--tile);color:var(--text);cursor:pointer;width:100%}
 .sitebtn b{display:block;font-size:15px}.sitebtn span{font-size:12px;color:var(--muted)}
@@ -65,7 +67,9 @@ td,th{padding:10px 12px 10px 0;border-top:1px solid var(--line2);font-size:14px;
 th{font-size:12px;color:var(--muted);font-weight:600;border-top:0}
 .tabs{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 .tabs .btn[aria-current=page],.tabs .btn[aria-pressed=true]{border-color:var(--cyan);background:var(--cur)}
-.adv-only{display:none!important}body.adv .adv-only{display:revert!important}
+/* hide Advanced-mode-only parts unless Advanced mode is on; when it is on, each part keeps its own display
+   (flex for nav rows and fields, inline-flex for buttons) - "revert" would drop it to the browser default */
+body:not(.adv) .adv-only{display:none!important}
 .why{border-left:3px solid var(--cyan);padding:8px 12px;background:#0F1720;border-radius:0 8px 8px 0;font-size:13px;color:var(--text2)}
 .empty{padding:28px;text-align:center;color:var(--muted);border:1px dashed var(--line);border-radius:12px}
 #toasts{position:fixed;right:18px;bottom:18px;display:flex;flex-direction:column;gap:8px;z-index:50}

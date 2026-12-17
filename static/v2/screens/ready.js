@@ -401,6 +401,8 @@
     let vipPrefix = store.get('vipPrefix') || '';
     let vipPick = { start: '', end: '' };
     let vipOut = '';                                   // a lasting message about the prefix (not a toast)
+    let vipAsked = false;                              // the map was asked for, so say when the network is not allowed
+    const mapCheck = (o) => V2.post('/api/vip/check', isPrefix(vipPrefix) ? { prefix: vipPrefix } : {}, o);
     function prefixAllowed(p) {
       const lo = ip2n(p + '.0'), hi = ip2n(p + '.255');
       return (vipSet.ranges || []).some((r) => { try { return ip2n(r.start) <= hi && ip2n(r.end) >= lo; } catch (e) { return false; } });
@@ -432,6 +434,11 @@
       }
       const shown = vipPick.start ? vipPick : cur || { start: '', end: '' };
       const count = shown.start && shown.end ? ip2n(shown.end) - ip2n(shown.start) + 1 : 0;
+      const allowed = !isPrefix(vipPrefix) || prefixAllowed(vipPrefix);
+      // the map still opens for a network outside the allowed ranges (its addresses show as Not allowed);
+      // this note says why nothing can be picked and offers to allow the network in one step
+      const notAllowed = vipAsked && !allowed ? h`<div class="why" id="vipNotAllowed" style="border-left-color:var(--amber);margin-top:8px">${t('{0}.0/24 is not in the ranges the address pool may use, so the cluster cannot give addresses from it.', vipPrefix)}
+            <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px"><button class="pri sm" id="vipAllow" type="button">${t('Allow this network')}</button><a class="btn sm" href="#/site/settings/test-area">${t('Add it in Site settings › Test area › Ranges the pool may use')}</a></div></div>` : '';
       V2.set($('#vipTile'), h`<h2>${t('Choose the address pool (VIP pool)')}</h2>
         <p class="lead">${pool ? t('The address pool exists on the cluster. You can move it to another free range below; machines must mount again afterwards.')
           : t('Type the network the test addresses come from, open its map, and pick the first and last address. Or let the app pick a free block.')}</p>
@@ -441,7 +448,7 @@
           <label class="fld">${t('Network (first three parts of the address)')}<input class="in mono" name="prefix" value="${vipPrefix}" placeholder="192.0.2" aria-describedby="vipPfxHint"><span class="hint" id="vipPfxHint">${t('For example 192.0.2 for 192.0.2.0 – 192.0.2.255')}</span></label>
           <div style="display:flex;align-items:flex-end;gap:8px"><button class="btn" type="submit">${d ? t('Show the map again') : t('Show the address map')}</button></div>
         </form>
-        <div id="vipOut" aria-live="polite">${vipOut}</div>
+        <div id="vipOut" aria-live="polite">${vipOut}${notAllowed}</div>
         <div id="vipMap">${map}</div>
         <div class="form" style="margin-top:12px">
           <label class="fld">${t('Start address')}<input class="in mono" id="vipStart" value="${shown.start || ''}" readonly aria-readonly="true"></label>
@@ -450,7 +457,7 @@
         </div>
         <div style="display:flex;gap:10px;margin-top:10px;flex-wrap:wrap;align-items:center">
           <button class="${pool ? 'danger' : 'pri'}" id="vipUse"${vipPick.start && vipPick.end ? '' : raw(' disabled')}>${pool ? t('Change range on the cluster') : t('Use this range')}</button>
-          <button class="btn" id="vipFree"${d && isPrefix(vipPrefix) ? '' : raw(' disabled')}>${t('Pick a free block')}</button>
+          <button class="btn" id="vipFree"${d && isPrefix(vipPrefix) && allowed ? '' : raw(' disabled')}>${t('Pick a free block')}</button>
           ${vipPick.start ? h`<button class="btn" id="vipClear">${t('Clear the selection')}</button>` : ''}</div>
         <details style="margin-top:12px"><summary class="small">${t('Pool size and network settings')}</summary>
         <div class="form" style="margin-top:8px">
@@ -466,7 +473,7 @@
         try { vipSet = Object.assign({}, vipSet, await V2.put('/api/vip/settings', Object.assign(vs(), { save })));
           if ($('#vipAuto').checked) await V2.post('/api/vip/select', { start: null }, { quiet: true }).catch(() => null);
           vipCur = await V2.get('/api/vip/current', { quiet: true }).catch(() => vipCur);
-          if (vipData) vipData = await V2.post('/api/vip/check', {}, { quiet: true }).catch(() => vipData);
+          if (vipData) vipData = await mapCheck({ quiet: true }).catch(() => vipData);
           drawVip(); drawObjects(); V2.set($('#vipMsg'), save ? t('Saved as this site\'s default.') : t('Used for this session.'));
         } catch (e) { /* toast shown */ }
       };
@@ -477,14 +484,10 @@
         const f = e.currentTarget, p = f.prefix.value.trim().replace(/\.$/, '').split('.').slice(0, 3).join('.');
         vipPrefix = p; store.set('vipPrefix', p);                // keep what was typed, also after a failure
         if (!isPrefix(p)) { vipOut = h`<p class="lead" style="color:var(--red)">${t('Type the first three parts of an address, for example 192.0.2.')}</p>`; drawVip(); return; }
-        if (!prefixAllowed(p)) {
-          vipOut = h`<div class="why" style="border-left-color:var(--amber)">${t('{0}.0/24 is not in the ranges the address pool may use, so the cluster cannot give addresses from it.', p)}
-            <div style="margin-top:8px"><a class="btn sm" href="#/site/settings/test-area">${t('Add it in Site settings › Test area › Ranges the pool may use')}</a></div></div>`;
-          drawVip(); return;
-        }
-        vipOut = '';
+        vipOut = ''; vipAsked = true;
         if (vipPick.start && vipPick.start.split('.').slice(0, 3).join('.') !== p) vipPick = { start: '', end: '' };
-        busy(V2.$('button[type=submit]', f), t('Reading the cluster…'), async () => { try { vipData = await V2.post('/api/vip/check'); } catch (err) { /* toast shown */ } drawVip(); });
+        // always open the map, also for a network outside the allowed ranges (then it shows what the cluster uses there)
+        busy(V2.$('button[type=submit]', f), t('Reading the cluster…'), async () => { try { vipData = await mapCheck(); } catch (err) { /* toast shown */ } drawVip(); });
       };
       V2.$$('.rd-ip.free, .rd-ip.proposed', $('#vipMap')).forEach((b) => { b.onclick = () => {
         const ip = b.dataset.ip;
@@ -513,6 +516,20 @@
         if (run.length < want) { vipOut = h`<p class="lead" style="color:var(--amber)">${t('{0}.0/24 has no {1} free addresses in a row.', vipPrefix, want)}</p>`; drawVip(); return; }
         vipPick = { start: run[0].ip, end: run[run.length - 1].ip }; vipOut = ''; drawVip();
       };
+      const al = $('#vipAllow');
+      if (al) al.onclick = async (e) => {
+        const p = vipPrefix;
+        if (!(await V2.ask({ title: t('Allow {0}.0/24 for the address pool?', p), ok: t('Allow this network'),
+          body: t('This adds {0}.1 – {0}.254 to Site settings › Test area › Ranges the pool may use. Use it only if these addresses are free for testing on this network. The old settings are kept as a backup.', p) }))) return;
+        await busy(e.currentTarget, t('Working…'), async () => {
+          try { await V2.post('/api/vip/allow', { prefix: p });
+            vipSet = Object.assign({}, vipSet, await V2.get('/api/vip/settings', { quiet: true }).catch(() => ({})));
+            vipData = await mapCheck().catch(() => vipData);
+            V2.toast(t('{0}.0/24 is now allowed for the address pool.', p), 'ok');
+          } catch (err) { /* toast shown */ }
+          drawVip();
+        });
+      };
       const cl = $('#vipClear'); if (cl) cl.onclick = () => { vipPick = { start: '', end: '' }; vipOut = ''; drawVip(); };
       $('#vipUse').onclick = async (e) => {
         const { start, end } = vipPick; if (!start || !end) return;
@@ -521,7 +538,7 @@
         await busy(e.currentTarget, t('Working…'), async () => {
           try { const r = await V2.post('/api/vip/range', { start, end });
             vipCur = { auto: r.auto, count: r.count, pool: r.pool, choice: r.choice };
-            vipData = r.check || await V2.post('/api/vip/check', {}, { quiet: true }).catch(() => vipData);
+            vipData = r.check || await mapCheck({ quiet: true }).catch(() => vipData);
             vipSet = Object.assign({}, vipSet, await V2.get('/api/vip/settings', { quiet: true }).catch(() => ({})));
             vipPick = { start: '', end: '' };
             V2.toast(r.changed_on_vms ? t('Address pool changed on the cluster: {0} – {1}.', start, end) : V2.plural(r.count, 'Setup will use {1} – {2} ({0} address).', 'Setup will use {1} – {2} ({0} addresses).', start, end), 'ok');

@@ -4,6 +4,18 @@ The app's version is in [`VERSION`](VERSION) and shows next to the title in the 
 Bump it with every change you push: **major** for changes that break existing sites or configs,
 **minor** for new features, **patch** for fixes and docs.
 
+## 2.1.1
+Two fixes reported on 2.1.0.
+- **Address pool card:** Show the address map now opens the map for any network you type. For a network outside
+  "Ranges the pool may use" every address shows as Not allowed (the ones the cluster already uses show who holds
+  them), and a new **Allow this network** button adds that network's .1 – .254 to the ranges after asking, with
+  the old settings kept as a backup. Before, the button only showed the warning. API: `POST /api/vip/check`
+  takes an optional `prefix`; new `POST /api/vip/allow`.
+- **Advanced mode:** the "advanced" label next to Consoles in the menu ran into the word ("Consolesadvanced").
+  Turning Advanced mode on reset every Advanced-only part to the browser's default layout; they now keep their
+  own layout (menu rows, buttons, form fields), and the label is a small badge.
+- Tests: 4 unit tests and 11 click-through checks. The manual and translations are not changed (held with 2.1.0's).
+
 ## 2.1.0
 Fixes and screen changes reported on 2.0.0, built to the mockups in row 8 of the design canvas. Minor version: new
 features, existing sites and settings keep working, and /classic is unchanged. The manual, deck, runbook and screen

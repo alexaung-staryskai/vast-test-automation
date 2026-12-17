@@ -120,9 +120,20 @@ def free_blocks(candidates: list[int], used: dict[int, str]) -> list[tuple[int, 
     return blocks
 
 
-async def check(client, vip_cfg: dict, choice_start: str | None = None, auto: bool = True) -> dict:
+def prefix_net(prefix: str | None) -> int | None:
+    """'a.b.c' (first three parts of an address) -> the /24 number (address >> 8), or None if not a valid prefix."""
+    parts = str(prefix or "").strip().rstrip(".").split(".")
+    if len(parts) != 3 or not all(p.isdigit() and int(p) <= 255 for p in parts):
+        return None
+    return ip2int(".".join(parts) + ".0") >> 8
+
+
+async def check(client, vip_cfg: dict, choice_start: str | None = None, auto: bool = True,
+                extra_prefix: str | None = None) -> dict:
     """auto=True proposes the first free block (or choice_start if it fits).
-    auto=False (manual) only ever proposes choice_start; no choice, or a choice that no longer fits, gives no proposal."""
+    auto=False (manual) only ever proposes choice_start; no choice, or a choice that no longer fits, gives no proposal.
+    extra_prefix ("a.b.c"): also map that /24, even when no candidate range touches it, so a typed network
+    always shows its map (its addresses then show as outside the allowed ranges)."""
     count = max(MIN_IPS, int(vip_cfg.get("ip_count", MIN_IPS)))
     cand_ranges = []
     candidates: list[int] = []
@@ -169,6 +180,9 @@ async def check(client, vip_cfg: dict, choice_start: str | None = None, auto: bo
     cand_set = set(candidates)
     subnets = sorted({n >> 8 for a, b in cand_ranges for n in (a, b)} |
                      {n >> 8 for a, b in cand_ranges for n in range(a, b + 1, 256)})
+    extra_net = prefix_net(extra_prefix)
+    if extra_net is not None and extra_net not in subnets:
+        subnets = [extra_net] + subnets   # the typed network first, so a size cap never cuts it off
     cells = []
     for net in subnets:
         for n in range(net << 8, (net << 8) + 256):

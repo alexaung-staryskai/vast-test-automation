@@ -267,7 +267,7 @@
       const [label, href, key, extra] = it;
       let tail = '';
       if (key === 'plans' && V2.plansCount != null) tail = `<span class="tail">${V2.plansCount}</span>`;
-      if (extra === 'adv') tail = `<span class="tail">${V2.esc(t('advanced'))}</span>`;
+      if (extra === 'adv') tail = `<span class="tail badge">${V2.esc(t('advanced'))}</span>`;
       const cur = route && route.nav === key ? ' aria-current="page"' : '';
       out.push(`<a class="nv${extra === 'adv' ? ' adv-only' : ''}" href="#${href}"${cur}>${V2.esc(t(label))}${tail}</a>`);
     }

@@ -162,6 +162,18 @@ const api = async (p) => (await fetch(new URL(p, base))).json();
   pfx().value = bad; $('#vipPfx').dispatchEvent(new w.Event('submit', { cancelable: true, bubbles: true })); await sleep(500);
   check('address pool: a prefix outside the allowed ranges gets a message that stays', /not in the ranges/.test(text($('#vipOut'))), text($('#vipOut')));
   check('address pool: the outside prefix is kept in the box', pfx().value === bad, pfx().value);
+  await waitFor(() => $$(`#vipMap button.rd-ip[data-ip^="${bad}."]`).length, 8000); await sleep(200);
+  const outCells = $$(`#vipMap button.rd-ip[data-ip^="${bad}."]`);
+  check('address pool: Show the address map opens the map of a network outside the allowed ranges', outCells.length === 256 && text($('#vipMap')).includes(bad + '.0/24'),
+    outCells.length + ' cells | ' + text($('#vipMap')).slice(0, 120));
+  check('address pool: nothing on that map can be picked', outCells.every((b) => b.disabled && /(^| )(outside|used)( |$)/.test(b.className)) && $('#vipFree').disabled && $('#vipUse').disabled);
+  check('address pool: offers Allow this network and the settings link', !!$('#vipAllow') && !!$('#vipOut a[href="#/site/settings/test-area"]'), text($('#vipOut')).slice(0, 160));
+  const rangesBefore = JSON.stringify((await api('/api/vip/settings')).ranges || []);
+  $('#vipAllow').click(); await sleep(300);
+  const allowDlg = openDialogs()[0];
+  check('address pool: Allow this network asks first and names the addresses', !!allowDlg && text(allowDlg).includes(bad + '.1') && text(allowDlg).includes(bad + '.254'), allowDlg ? text(allowDlg).slice(0, 200) : 'no dialog');
+  if (allowDlg) { $('[value=no]', allowDlg).click(); await sleep(300); }
+  check('address pool: Cancel adds no range', JSON.stringify((await api('/api/vip/settings')).ranges || []) === rangesBefore);
   await sleep(5000);
   check('address pool: the message is still there after 5 s', /not in the ranges/.test(text($('#vipOut'))));
   pfx().value = '10.20'; $('#vipPfx').dispatchEvent(new w.Event('submit', { cancelable: true, bubbles: true })); await sleep(300);
@@ -222,6 +234,24 @@ const api = async (p) => (await fetch(new URL(p, base))).json();
   const runBtn = $('main button[data-act=check]');
   check('preflight: Run is offered for the whole site', !!runBtn && (!runBtn.disabled || /test is running/.test(text($('main')))), runBtn ? runBtn.outerHTML.slice(0, 120) : 'no button');
   check('preflight: no script errors', !errsSince(e0).length, errsSince(e0).join(' | ').slice(0, 300));
+
+  /* ---- Advanced mode: the "advanced" label is a separate badge, and Advanced-only parts keep their layout */
+  e0 = errors.length;
+  const advWasOn = doc.body.classList.contains('adv');
+  if (!advWasOn) { $('#advsw').click(); await sleep(300); }
+  const cons = $('a.nv[href="#/site/consoles"]');
+  const badge = cons && $('.tail', cons);
+  const cs = (el) => (el ? w.getComputedStyle(el) : {});
+  check('advanced: Consoles in the menu has its "advanced" label as a badge', !!badge && badge.classList.contains('badge') && text(badge) === 'advanced',
+    cons ? cons.outerHTML.slice(0, 200) : 'no Consoles link');
+  check('advanced: the Consoles menu row is laid out as a row with a gap', cs(cons).display === 'flex' && parseFloat(cs(cons).gap || cs(cons).columnGap || '0') > 0 && cs(badge).marginLeft === 'auto',
+    'display=' + cs(cons).display + ' gap=' + cs(cons).gap + ' badge margin-left=' + cs(badge).marginLeft);
+  const advBad = [['.nv.adv-only', 'flex'], ['.btn.adv-only', 'inline-flex'], ['.fld.adv-only', 'flex']]
+    .flatMap(([sel, want]) => $$(sel).filter((el) => cs(el).display !== want).map((el) => sel + ' is ' + cs(el).display));
+  check('advanced: Advanced-only menu rows, buttons and fields keep their own layout', !advBad.length, advBad.join(', '));
+  if (!advWasOn) { $('#advsw').click(); await sleep(300); }
+  check('advanced: switched off again hides them', advWasOn || $$('.adv-only').every((el) => cs(el).display === 'none'));
+  check('advanced: no script errors', !errsSince(e0).length, errsSince(e0).join(' | ').slice(0, 300));
 
   console.log(fails ? fails + ' check(s) failed' : 'all flows ok');
   w.close(); process.exit(fails ? 1 : 0);

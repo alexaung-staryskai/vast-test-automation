@@ -134,3 +134,63 @@ def test_site_protocols_follow_the_view_then_the_setting(monkeypatch):
     monkeypatch.setattr(main.state, "provisioner", SimpleNamespace(outputs={}))
     monkeypatch.setattr(main.state, "vars", {"view_protocols": ["NFS"]})
     assert main._site_protocols() == ["nfs3"]
+
+
+# ---------------------------------------------------------------- address map for a typed network (2.1.1)
+
+def _no_holders(monkeypatch, used=()):
+    from app import ipam
+
+    async def fake(client):
+        return ([{"name": "demo-pool", "kind": "VIP pool", "ranges": [(a, a) for a in used]}], [])
+    monkeypatch.setattr(ipam, "list_holders", fake)
+    return ipam
+
+
+def test_map_opens_for_a_network_outside_the_allowed_ranges(monkeypatch):
+    import asyncio
+    ipam = _no_holders(monkeypatch, used=["203.0.113.9"])
+    vp = {"ranges": [{"start": "192.0.2.10", "end": "192.0.2.20"}], "ip_count": 5}
+    r = asyncio.run(ipam.check(None, vp, extra_prefix="203.0.113"))
+    typed = [c for c in r["cells"] if c["ip"].startswith("203.0.113.")]
+    assert len(typed) == 256 and r["cells"][0]["ip"] == "203.0.113.0"      # the typed network comes first
+    assert {c["state"] for c in typed} == {"outside", "used"}                # nothing there can be picked
+    assert next(c for c in typed if c["ip"] == "203.0.113.9")["holder"] == "VIP pool: demo-pool"
+    assert any(c["ip"] == "192.0.2.15" and c["state"] in ("free", "proposed") for c in r["cells"])   # allowed map still there
+    # without a typed network, or with a bad one, the map is as before
+    for extra in (None, "", "203.0.113.999", "a.b.c", "203.0.113.5"):
+        assert not any(c["ip"].startswith("203.0.113.") for c in asyncio.run(ipam.check(None, vp, extra_prefix=extra))["cells"])
+
+
+def test_typed_network_inside_the_ranges_is_not_mapped_twice(monkeypatch):
+    import asyncio
+    ipam = _no_holders(monkeypatch)
+    vp = {"ranges": [{"start": "192.0.2.10", "end": "192.0.2.20"}], "ip_count": 5}
+    cells = asyncio.run(ipam.check(None, vp, extra_prefix="192.0.2"))["cells"]
+    assert len(cells) == 256 and len({c["ip"] for c in cells}) == 256
+
+
+def test_allow_network_adds_one_range_and_keeps_a_backup(tmp_path, monkeypatch):
+    from app import main
+    p = _cfg(tmp_path, "vars: {}\nvip_pool: {ranges: [{start: 192.0.2.10, end: 192.0.2.20}], ip_count: 5}\n")
+    monkeypatch.setattr(main, "config_path", lambda: p)
+    monkeypatch.setattr(main.state, "load", lambda keep_vars=False: None)
+    r = main.vip_allow(main.VipAllowIn(prefix="198.51.100."))
+    assert r["ok"] and r["added"] == {"start": "198.51.100.1", "end": "198.51.100.254"}
+    assert yaml.safe_load(p.read_text())["vip_pool"]["ranges"][-1] == {"start": "198.51.100.1", "end": "198.51.100.254"}
+    assert len(config_store.list_backups(p)) == 1
+    again = main.vip_allow(main.VipAllowIn(prefix="198.51.100"))       # already allowed: nothing written
+    assert again["added"] is None and len(config_store.list_backups(p)) == 1
+    assert main.vip_allow(main.VipAllowIn(prefix="192.0.2"))["added"] is None   # touches an allowed range already
+
+
+def test_allow_network_refuses_a_bad_prefix(tmp_path, monkeypatch):
+    import pytest
+    from fastapi import HTTPException
+    from app import main
+    p = _cfg(tmp_path, "vip_pool: {ranges: [{start: 192.0.2.10, end: 192.0.2.20}]}\n")
+    monkeypatch.setattr(main, "config_path", lambda: p)
+    for bad in ("192.0.2.1", "192.0", "300.1.1", "x.y.z", ""):
+        with pytest.raises(HTTPException):
+            main.vip_allow(main.VipAllowIn(prefix=bad))
+    assert config_store.list_backups(p) == []
