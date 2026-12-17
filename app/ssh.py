@@ -376,6 +376,9 @@ class SessionManager:
                     run["clients"].append(await self._safe_client(run, group, s, ctxs[s.id]))
             if group.get("results"):
                 run["summary"] = elbencho.aggregate(run["clients"])
+            if group.get("parse") == "fio":
+                from . import fio
+                run["fio"] = fio.aggregate(run["clients"])
             if group.get("post"):   # e.g. vperfcheck: fetch its result files from the coordinator
                 await group["post"](run)
             run["status"] = "done" if all(c["status"] == "ok" for c in run["clients"]) else "failed"
@@ -464,6 +467,9 @@ class SessionManager:
             c = await self._exec(run, s, cmd, display, idx, len(cmds), item_sudo)
             if group.get("results"):
                 c["elbencho"] = elbencho.parse(c["output"])
+            if group.get("parse") == "fio":
+                from . import fio
+                c["fio"] = fio.parse(c["output"])
             rec["commands"].append(c)
             if c["exit_code"] != 0:
                 rec["status"] = "failed"

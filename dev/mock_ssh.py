@@ -132,6 +132,19 @@ def fake_elbencho(cmd: str) -> str:
     )
 
 
+def fake_fio(cmd: str) -> str:
+    """fio --output-format=json, made up: ~5.5 GB/s sequential, ~180k random IOPS per client."""
+    import json as _json
+    rw = re.search(r"--rw=(\w+)", cmd).group(1)
+    rand = rw.startswith("rand")
+    bw = random.uniform(150e3, 190e3) * 4096 if rand else random.uniform(5.2e9, 5.8e9)
+    iops = bw / (4096 if rand else 1048576)
+    side = {"bw_bytes": int(bw), "bw": int(bw / 1024), "iops": iops, "clat_ns": {"mean": 850000.0 if not rand else 180000.0}}
+    zero = {"bw_bytes": 0, "bw": 0, "iops": 0.0, "clat_ns": {"mean": 0.0}}
+    job = {"jobname": "vtb", "read": side if "read" in rw else zero, "write": side if "write" in rw else zero}
+    return "[mock] fio\n" + _json.dumps({"fio version": "fio-3.28", "jobs": [job]}, indent=1) + "\n"
+
+
 async def round_elbencho(process, cmd: str) -> None:
     """A workbench round: throughput that grows with threads x iodepth and levels off, live CSV lines each second."""
     import math
@@ -282,6 +295,9 @@ async def handle(process: asyncssh.SSHServerProcess):
     elif cmd.lstrip().startswith("elbencho") and "--version" not in cmd:
         await asyncio.sleep(1)
         process.stdout.write(fake_elbencho(cmd))
+    elif " fio --name=vtb" in cmd or cmd.lstrip().startswith("fio --name=vtb"):
+        await asyncio.sleep(2)
+        process.stdout.write(fake_fio(cmd))
     elif cmd.startswith("hostname; uname -sr"):   # 🔌 Test connection
         process.stdout.write(f"{user}-mock-client\nLinux 6.8.0-49-generic\nUbuntu 24.04.1 LTS\n")
     elif "fail" in cmd:

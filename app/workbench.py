@@ -30,6 +30,7 @@ from types import SimpleNamespace
 from typing import Any, Awaitable, Callable
 
 from .config import TemplateError, render_section
+from . import advisor
 from .ssh import BOLD, CYAN, DIM, GREEN, RED, RESET, YELLOW, crlf
 
 PROTOS = {"nfs3": "NFSv3", "nfs4": "NFSv4", "s3": "S3"}
@@ -58,10 +59,10 @@ DEFAULTS: dict[str, Any] = {
     "protocols": {
         # nconnect: None = as in the mount settings (Clients · Mount); spread: add VAST multipath over every VIP
         "nfs3": {"enabled": True, "path": "/mnt/vast-bench-nfs3", "read_ahead_kb": 16384, "budget_min": 15,
-                 "nconnect": None, "spread": False},
+                 "nconnect": None, "spread": False, "goals": {}},
         "nfs4": {"enabled": False, "path": "/mnt/vast-bench-nfs4", "read_ahead_kb": 16384, "budget_min": 15,
-                 "nconnect": None, "spread": False},
-        "s3": {"enabled": False, "bucket": "", "budget_min": 15},
+                 "nconnect": None, "spread": False, "goals": {}},
+        "s3": {"enabled": False, "bucket": "", "budget_min": 15, "goals": {}},
     },
     "targets": {"read_tp": {"on": True, "value": None}, "write_tp": {"on": True, "value": None},
                 "read_iops": {"on": False, "value": None}, "write_iops": {"on": False, "value": None}},
@@ -125,6 +126,20 @@ def validate(raw: dict) -> dict:
     paths = {}
     for p in on:
         c, name = s["protocols"][p], PROTOS[p]
+        goals = c.get("goals") if isinstance(c.get("goals"), dict) else {}
+        clean: dict[str, dict] = {}
+        for a, g in goals.items():
+            if a not in AREAS or not isinstance(g, dict):
+                errs.append(f"{name} goal '{a}': not a test area (read_tp, write_tp, read_iops, write_iops)")
+                continue
+            label, unit = AREAS[a]
+            tv = chk(lambda: _num(g.get("target"), f"{name} {label} goal ({unit})", 0.001, 1e9, unit == "IOPS"))
+            mv = chk(lambda: _num(g.get("minutes", 15), f"{name} {label} goal time (minutes)", 1, 1440, True))
+            if tv is not None and mv is not None:
+                clean[a] = {"target": tv, "minutes": mv}
+        c["goals"] = clean
+        if clean:
+            c["budget_min"] = sum(g["minutes"] for g in clean.values())
         c["budget_min"] = chk(lambda: _num(c["budget_min"], f"{name} time budget (minutes)", 1, 1440, True)) or 15
         if p == "s3":
             c["bucket"] = str(c.get("bucket") or "").strip()
@@ -142,8 +157,9 @@ def validate(raw: dict) -> dict:
         c["read_ahead_kb"] = chk(lambda: _num(c["read_ahead_kb"], f"{name} read-ahead (KB)", 0, 1048576, True))
         c["nconnect"] = None if c.get("nconnect") in (None, "") else chk(lambda: _num(c["nconnect"], f"{name} nconnect", 1, 64, True))
         c["spread"] = bool(c.get("spread"))
-    areas = [a for a in AREAS if s["targets"][a].get("on")]
-    if not areas:
+    need_global = [p for p in on if not s["protocols"][p].get("goals")]
+    areas = [a for a in AREAS if s["targets"][a].get("on")] if need_global else []
+    if need_global and not areas:
         errs.append("Tick at least one target area")
     for a in areas:
         t, (label, unit) = s["targets"][a], AREAS[a]
@@ -161,7 +177,30 @@ def enabled(s: dict) -> list[str]:
 
 
 def areas(s: dict) -> list[str]:
-    return [a for a in AREAS if s["targets"][a].get("on")]
+    """Every area that any enabled protocol tests (a protocol's own goals, or the global targets)."""
+    out = [a for a in AREAS if s["targets"][a].get("on")] if any(
+        not s["protocols"][p].get("goals") for p in enabled(s)) else []
+    for p in enabled(s):
+        out += [a for a in (s["protocols"][p].get("goals") or {}) if a not in out]
+    return [a for a in AREAS if a in out]
+
+
+def p_areas(s: dict, p: str) -> list[str]:
+    """The areas one protocol tests: its goals (a test plan) or, without goals, the global targets."""
+    g = s["protocols"][p].get("goals") or {}
+    return [a for a in AREAS if a in g] if g else [a for a in AREAS if s["targets"][a].get("on")]
+
+
+def target_for(s: dict, p: str, a: str) -> Any:
+    g = (s["protocols"].get(p, {}).get("goals") or {}).get(a)
+    if g:
+        return g.get("target")
+    return (s["targets"].get(a) or {}).get("value")
+
+
+def minutes_for(s: dict, p: str, a: str) -> float | None:
+    g = (s["protocols"].get(p, {}).get("goals") or {}).get(a)
+    return float(g["minutes"]) if g and g.get("minutes") else None
 
 
 def fmt_target(a: str, v: Any) -> str:
@@ -396,6 +435,7 @@ class Workbench:
                 "leftover": bool(self.ledger) and not self.active, "tuning_ready": TUNING_READY,
                 "coordinator": (self.settings.get("clients") or [None])[0],
                 "realistic": self.cluster.get("realistic") or {}, "suggest": self.cluster.get("suggest") or {},
+                "advice": self.cluster.get("advice") or [],
                 "rounds": self.rounds, "results": self.results, "proposal": self.proposal, "skip": self._skip}
 
     def series_since(self, since: int) -> dict:
@@ -492,11 +532,12 @@ class Workbench:
         view = outputs.get("view") if isinstance(outputs.get("view"), dict) else {}
         for p in enabled(s):
             c = s["protocols"][p]
-            per_area = c["budget_min"] / max(1, len(ar))
+            par = p_areas(s, p)
+            per_area = c["budget_min"] / max(1, len(par))
             pr: dict[str, Any] = {"proto": p, "name": PROTOS[p], "budget_min": c["budget_min"],
-                                  "areas": [{"area": a, "label": AREAS[a][0], "target": s["targets"][a]["value"],
-                                             "target_text": fmt_target(a, s["targets"][a]["value"]),
-                                             "minutes": round(per_area, 1)} for a in ar]}
+                                  "areas": [{"area": a, "label": AREAS[a][0], "target": target_for(s, p, a),
+                                             "target_text": fmt_target(a, target_for(s, p, a)),
+                                             "minutes": round(minutes_for(s, p, a) or per_area, 1)} for a in par]}
             if p == "s3":
                 pr["bucket"] = c.get("bucket") or view.get("bucket") or ""
                 steps.append({"proto": p, "what": f"S3: use bucket {pr['bucket'] or '(the view bucket)'}",
@@ -667,6 +708,7 @@ class Workbench:
         await self._check_vms(vip)
         self._estimate()
         self._suggest()
+        self._advise()
         failed = [r for r in self.checks if r["status"] == "fail"]
         self.log(f"Check: {len(failed)} problem(s) to fix" if failed else "Check passed", "err" if failed else "ok")
         return not failed
@@ -778,7 +820,7 @@ class Workbench:
         for a, qk, ek in (("read_tp", "max_reads_bw_mbps", "read_gbps"), ("write_tp", "max_writes_bw_mbps", "write_gbps")):
             if a not in areas(s):
                 continue
-            t = float(s["targets"][a]["value"])
+            t = max(float(target_for(s, p, a)) for p in enabled(s) if a in p_areas(s, p))
             label = AREAS[a][0]
             if exp.get(ek):
                 self._row(G, f"{label}: expected", "ok", f"{float(exp[ek]):g} GB/s (Performance report settings"
@@ -805,6 +847,21 @@ class Workbench:
             self._row(G, "Read dataset", "ok" if ok else "warn",
                       f"about {fmt_bytes(size)} per protocol (twice the clients' memory, at least 64 GB per client)"
                       + ("" if ok else f" - more than the quota's free {fmt_bytes(free)} for {len(enabled(s))} protocol(s)"))
+
+    def _advise(self) -> None:
+        """Best-practice advice for this plan and environment, each with a reason and its source (advisor.py)."""
+        s = self.settings
+        goals = [{"protocol": p, "area": a, "target": target_for(s, p, a), "minutes": minutes_for(s, p, a)}
+                 for p in enabled(s) for a in p_areas(s, p)]
+        ctx = {"tool": "elbencho", "goals": goals, "round_seconds": s["round_seconds"], "facts": self.facts,
+               "cluster": self.cluster, "mount_opts": self.cluster.get("mount_opts") or {},
+               "read_ahead_kb": {p: s["protocols"][p].get("read_ahead_kb") for p in ("nfs3", "nfs4")},
+               "vip_count": len(self.d.vip_ips() or []), "clients": len(s["clients"])}
+        try:
+            self.cluster["advice"] = advisor.advise(ctx)
+        except Exception as e:  # noqa: BLE001 - advice must never stop a test
+            self.cluster["advice"] = []
+            self.log(f"Advice: {type(e).__name__}: {e}", "warn")
 
     def _suggest(self) -> None:
         """nconnect, VAST multipath and read-ahead for each NFS protocol, from what the check found.
@@ -1277,7 +1334,7 @@ class Workbench:
         rd: dict[str, Any] = {"n": n, "proto": p, "area": area, "label": label, "cfg": dict(cfg), "command": display,
                               "start": time.time(), "end": None, "value": None, "gbs": None, "iops": None,
                               "status": "running", "limit": "", "run_id": None,
-                              "target": (self.settings["targets"].get(area) or {}).get("value")}
+                              "target": target_for(self.settings, p, area)}
         self.rounds.append(rd)
         self.stage = {**self.stage, "area": area, "round": n}
         await self.d.sh(coord, f'rm -f "{LIVE}"', timeout=15)
@@ -1390,7 +1447,7 @@ class Workbench:
         budget = s["protocols"][p]["budget_min"] * 60
         end = self._deadline(budget)
         self.stage = {"name": "tune", "proto": p, "ends_at": time.time() + budget}
-        todo = [a for a in AREA_ORDER if a in areas(s)]
+        todo = [a for a in AREA_ORDER if a in p_areas(s, p)]
         if p == "s3" and "write_iops" in todo:
             todo.remove("write_iops")
             self.log("S3: write IOPS is not tuned (small-object PUTs need their own dataset) - skipped", "warn")
@@ -1430,6 +1487,8 @@ class Workbench:
                     await self._cool(s["cooldown"]["rw" if switch else "round"],
                                      "between write and read" if switch else "between areas")
                 share = self._left(end) / max(1, len(todo) - k)
+                if minutes_for(s, p, a):        # a test plan's goal has its own time
+                    share = min(self._left(end), minutes_for(s, p, a) * 60)
                 await self._tune_area(p, a, sessions, ds, self._deadline(share), s3,
                                       seed=first if a == "write_tp" else None)
         finally:
@@ -1440,7 +1499,7 @@ class Workbench:
         self.log(f"{PROTOS[p]}: tuning finished", "ok")
 
     def _result(self, p: str, a: str, rd: dict) -> None:
-        r = self.results.setdefault(p, {}).setdefault(a, {"target": self.settings["targets"][a]["value"], "best": None,
+        r = self.results.setdefault(p, {}).setdefault(a, {"target": target_for(self.settings, p, a), "best": None,
                                                           "reached": False, "limit": "", "rounds": 0})
         r["rounds"] += 1
         if rd.get("value") is not None and (r["best"] is None or rd["value"] > r["best"]["value"]):
@@ -1459,7 +1518,7 @@ class Workbench:
         label = AREAS[a][0].lower()
         self.log(f"{PROTOS[p]} {AREAS[a][0]}: tuning until about {time.strftime('%H:%M', time.localtime(time.time() + self._left(end)))}"
                  + (" plus cool-downs" if self.settings['cooldown']['round'] else "")
-                 + (f", target {fmt_target(a, self.settings['targets'][a]['value'])}" if self.settings['targets'][a]['value'] else ""), "step")
+                 + (f", target {fmt_target(a, target_for(self.settings, p, a))}" if target_for(self.settings, p, a) else ""), "step")
         best: dict | None = seed
         best_cfg = dict(seed["cfg"]) if seed else self._start_cfg(p, a)
 
@@ -1479,6 +1538,15 @@ class Workbench:
                                    f"b={cfg['block']}{'' if cfg.get('direct') or p == 's3' else ' buffered'}", s3)
             if rd:
                 self._result(p, a, rd)
+                # the reason for each step, in the log: what changed, and why it was kept or dropped
+                diff = [f"{k} {best_cfg.get(k)} → {cfg.get(k)}" for k in ("threads", "iodepth", "block", "direct")
+                        if best is not None and cfg.get(k) != best_cfg.get(k)]
+                change = ", ".join(diff).replace("direct True → False", "buffered reads") or (
+                    "baseline" if best is None else "best settings again (steady state)")
+                prev = best["value"] if best else None
+                kept = bool(diff) and rd.get("value") is not None and prev is not None and rd["value"] >= prev * IMPROVE
+                if diff or best is None:
+                    self.log("Why · " + advisor.round_reason(prev, rd.get("value"), AREAS[a][1], change, kept), "why")
             return rd
 
         def better(rd: dict | None) -> bool:
@@ -1511,7 +1579,8 @@ class Workbench:
                 best, best_cfg = rd, c
         # 3. block size (throughput only)
         if a.endswith("_tp"):
-            for b in (["64m", "4m"] if p == "s3" else ["4m", "16m", "256k"]):
+            # large to small: small writes fragment the files that later rounds read (VAST fio guide)
+            for b in (["64m", "4m"] if p == "s3" else ["16m", "4m", "256k"]):
                 if not can() or b == best_cfg["block"]:
                     continue
                 c = {**best_cfg, "block": b}
@@ -1525,7 +1594,7 @@ class Workbench:
             if better(rd):
                 best, best_cfg = rd, c
         # 5. below target with room on the clients: propose a remount with more connections
-        tgt = self.settings["targets"][a]["value"]
+        tgt = target_for(self.settings, p, a)
         if p != "s3" and can() and best and tgt and best["value"] < float(tgt) and not best["limit"].startswith(("QoS", "cluster", "client CPU", "clients' network")):
             if await self._propose_remount(p, a, sessions, best):
                 rd = await trial(best_cfg)

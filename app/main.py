@@ -21,6 +21,8 @@ from .tenants import SecretVault, TenantStore, build_record
 from . import elbencho_s3 as es3
 from . import elbencho_settings
 from . import workbench as wbm
+from . import advisor
+from . import plans as plansm
 from .config import ROOT, NoSiteError, TemplateError, _expand_env, coerce_var, config_path, load_config, render
 from .ssh import Session, SessionManager
 from .vms import Provisioner, VMSClient, now_iso
@@ -37,6 +39,7 @@ class State:
         self.site: Path | None = None
         self.vip_overrides: dict = {}  # VIP count / CIDR / VLAN typed in Tab 1 for this session
         self.workbench: wbm.Workbench | None = None   # 🧪 Auto Performance Workbench of the open site
+        self.plan_runner: plansm.PlanRunner | None = None   # v2 test plans of the open site
         start = os.environ.get("VAST_TEST_SITE")
         if start:
             self.open_site(sites.resolve(start))
@@ -53,6 +56,7 @@ class State:
             config.CURRENT_CONFIG, self.site = prev
             raise
         self.workbench = None          # made on first use (_wb), for this site
+        self.plan_runner = None
         sites.remember(path)
 
     def close_site(self) -> None:
@@ -118,6 +122,9 @@ def _restart_blockers() -> list[str]:
     wb = getattr(state, "workbench", None)
     if wb is not None and wb.active:
         out.append("The Auto Performance Workbench is running")
+    pr = getattr(state, "plan_runner", None)
+    if pr is not None and pr.active:
+        out.append("A test plan is running")
     return out
 
 
@@ -250,6 +257,8 @@ class SiteCreateIn(BaseModel):
 def _no_workbench_running() -> None:
     if state.workbench is not None and state.workbench.active:
         raise HTTPException(409, "The Auto Performance Workbench is running - Stop & restore it first")
+    if state.plan_runner is not None and state.plan_runner.active:
+        raise HTTPException(409, "A test plan is running - stop it first")
 
 
 async def _switch(path: Path) -> dict:
@@ -3104,8 +3113,169 @@ def download_result(name: str) -> FileResponse:
     return FileResponse(p, filename=p.name)
 
 
+# ---------------------------------------------------------------- v2: test plans, advice, the new interface
+
+def _need_site() -> Path:
+    if not state.site:
+        raise HTTPException(409, "No test site is open")
+    return state.site
+
+
+def _plan_store() -> plansm.PlanStore:
+    return plansm.PlanStore(_need_site())
+
+
+async def _plan_vperfcheck(coord_sid: str, host_sids: list[str]) -> dict:
+    return await vperfcheck_run(VpcIn(coordinator=coord_sid, hosts=host_sids))
+
+
+def _runner() -> plansm.PlanRunner:
+    if state.plan_runner is None:
+        state.plan_runner = plansm.PlanRunner({
+            "wb": _wb, "store": _plan_store, "runs": lambda: state.sessions.runs,
+            "start_group": lambda g, sids: state.sessions.start_run(
+                state.cfg, g, sids, _ctx_for, _masked_vars(state.provisioner.effective_vars(state.cfg, state.vars))),
+            "vperfcheck": _plan_vperfcheck, "sessions_for": lambda names: _wb()._sessions_for(names),
+            "mount_point": lambda sec: (lambda v: v if v and "${" not in v else "")(
+                str((state.cfg.get(sec) or {}).get("mount_point") or ""))})
+    return state.plan_runner
+
+
+def _site_plan_counts(path: str) -> dict:
+    try:
+        ps = plansm.PlanStore(Path(path)).load()
+    except Exception:  # noqa: BLE001 - a broken plans.yaml must not hide the site
+        return {"plans": 0, "last_run": None}
+    runs = [r for p in ps for r in p.get("runs") or []]
+    last = max(runs, key=lambda r: r.get("started") or "", default=None)
+    return {"plans": len(ps), "last_run": {k: last.get(k) for k in ("plan_name", "status", "started", "finished")}
+            if last else None,
+            "goals_met": sum(1 for r in (last or {}).get("results") or [] if r.get("reached")),
+            "goals_total": len((last or {}).get("results") or [])}
+
+
+@app.get("/api/v2/sites")
+def v2_sites() -> dict:
+    """The home page: every site with its plan count and last plan run."""
+    out = list_sites()
+    for s in out["sites"]:
+        s.update(_site_plan_counts(s.get("path") or ""))
+    pr = state.plan_runner.view() if state.plan_runner else None
+    out["running"] = pr if pr and pr.get("status") == "running" else None
+    return out
+
+
+@app.get("/api/v2/plans")
+def v2_plans() -> dict:
+    return {"plans": _plan_store().load(), "starters": plansm.STARTERS, "running": _runner().view(),
+            "tools": list(plansm.TOOLS), "areas": {k: {"label": v[0], "unit": v[1]} for k, v in wbm.AREAS.items()},
+            "protocols": wbm.PROTOS, "clients": [c.get("name") for c in state.cfg.get("clients") or []],
+            "expected": get_expected()}
+
+
+class PlanIn(BaseModel):
+    plan: dict
+
+
+@app.post("/api/v2/plans")
+def v2_save_plan(b: PlanIn) -> dict:
+    store = _plan_store()
+    try:
+        clean = plansm.validate(b.plan, get_expected())
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    if b.plan.get("id"):
+        if not store.get(str(b.plan["id"])):
+            raise HTTPException(404, "No such plan")
+        clean["id"] = str(b.plan["id"])
+    return {"plan": store.upsert(clean)}
+
+
+@app.post("/api/v2/plans/{pid}/duplicate")
+def v2_duplicate_plan(pid: str) -> dict:
+    store = _plan_store()
+    p = store.get(pid)
+    if not p:
+        raise HTTPException(404, "No such plan")
+    copy_ = {k: v for k, v in p.items() if k not in ("id", "runs", "created", "updated")}
+    copy_["name"] = (p["name"] + " (copy)")[:80]
+    return {"plan": store.upsert(copy_)}
+
+
+@app.delete("/api/v2/plans/{pid}")
+def v2_delete_plan(pid: str) -> dict:
+    r = state.plan_runner
+    if r and r.active and (r.run or {}).get("plan_id") == pid:
+        raise HTTPException(409, "This plan is running - stop it first")
+    if not _plan_store().delete(pid):
+        raise HTTPException(404, "No such plan")
+    return {"ok": True}
+
+
+class PlanRunIn(BaseModel):
+    only: list[str] = []     # goal ids; empty = every goal
+
+
+@app.post("/api/v2/plans/{pid}/run")
+async def v2_run_plan(pid: str, b: PlanRunIn | None = None) -> dict:
+    p = _plan_store().get(pid)
+    if not p:
+        raise HTTPException(404, "No such plan")
+    try:
+        return {"run": _runner().start(p, (b.only if b else None) or None)}
+    except RuntimeError as e:
+        raise HTTPException(409, str(e))
+
+
+@app.post("/api/v2/plan-run/stop")
+async def v2_stop_plan() -> dict:
+    await _runner().stop()
+    return {"ok": True}
+
+
+@app.get("/api/v2/plan-run")
+def v2_plan_run() -> dict:
+    return {"run": _runner().view()}
+
+
+class AdviceIn(BaseModel):
+    plan: dict = {}
+
+
+@app.post("/api/v2/advice")
+def v2_advice(b: AdviceIn) -> dict:
+    """Best-practice suggestions for a plan on this site, each with a reason and its source. Uses what the last
+    environment check found (clients' NICs, CPUs, the VAST NFS driver, the cluster) when there is one."""
+    _need_site()
+    wb = _wb()
+    plan = b.plan or {}
+    s = plan.get("settings") or {}
+    mopts = {p: str((state.cfg.get(sec) or {}).get("options", "")) for p, sec in wbm.MOUNT_SECTION.items()}
+    try:
+        mopts = {p: render(v, state.provisioner.context(state.cfg, state.vars)) if "${" in v else v for p, v in mopts.items()}
+    except Exception:  # noqa: BLE001 - unrendered options still show nconnect
+        pass
+    ctx = {"tool": plan.get("tool") or "elbencho", "goals": plan.get("goals") or [],
+           "round_seconds": s.get("round_seconds"), "facts": wb.facts, "cluster": wb.cluster,
+           "mount_opts": wb.cluster.get("mount_opts") or mopts,
+           "read_ahead_kb": {p: (s.get(p) or {}).get("read_ahead_kb", 16384) for p in ("nfs3", "nfs4")},
+           "vip_count": len(state.provisioner.vip_ips() or []),
+           "s3_endpoint": (state.cfg.get("elbencho_s3") or {}).get("endpoint"),
+           "clients": len(s.get("clients") or state.cfg.get("clients") or [])}
+    return {"advice": advisor.advise(ctx), "checked": bool(wb.facts),
+            "suggest": wb.cluster.get("suggest") or {}, "realistic": wb.cluster.get("realistic") or {},
+            "sources": advisor.SOURCES}
+
+
 @app.get("/")
 def index() -> FileResponse:
+    v2 = STATIC / "v2" / "index.html"
+    return FileResponse(v2 if v2.is_file() else STATIC / "index.html")
+
+
+@app.get("/classic")
+def classic_index() -> FileResponse:
+    """The 1.x interface, kept for everything v2 hasn't redesigned and for testers used to it."""
     return FileResponse(STATIC / "index.html")
 
 
