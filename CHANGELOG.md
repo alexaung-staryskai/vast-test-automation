@@ -18,7 +18,7 @@ Fix for an S3 run that stopped before it started, reported on 2.1.3.
   settings; the Elbencho S3 Write preset warns, with the block size to use, when its object and block sizes need
   more than 10,000 parts.
 - The mock client now refuses S3 writes with too many parts, like elbencho does.
-- Tests: 9 unit tests. The manual and translations are not changed.
+- Tests: 8 unit tests. The manual and translations are not changed.
 
 ## 2.1.3
 Two change requests on 2.1.2.
