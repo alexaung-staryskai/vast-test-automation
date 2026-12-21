@@ -91,6 +91,9 @@ async function openTab(hash) {
     check('editor: Run plan opens Live run', w.location.hash === '#/site/run', w.location.hash);
     const stored = (await api('/api/v2/plans')).plans.find((p) => p.id === pid);
     check('editor: the unsaved change was saved before the run', stored && stored.note === 'saved by Run plan', stored && stored.note);
+    const keepEditor = await openTab('#/site/plan/' + pid), keepList = await openTab('#/site/plans');
+    check('editor kept open: says what the run is doing now', /This plan is running\./.test(keepEditor.text(keepEditor.$('#runwhy'))) && /Now:/.test(keepEditor.text(keepEditor.$('#runwhy'))),
+      keepEditor.text(keepEditor.$('#runwhy')));
     const run1 = (await api('/api/v2/plan-run')).run || {};
     check('the run started on the server', run1.status === 'running' && run1.plan_id === pid, run1.status);
     await sleep(6000);
@@ -126,6 +129,13 @@ async function openTab(hash) {
     let end = Date.now() + 420000, fin = {};
     while (Date.now() < end) { fin = (await api('/api/v2/plan-run')).run || {}; if (fin.status !== 'running') break; await sleep(2000); }
     check('the run finished on the server with every goal measured', fin.status === 'done' && (fin.results || []).every((g) => g.value != null), fin.status + ' ' + (fin.error || ''));
+    /* 2.1.7: screens opened during the run follow its end without a reload */
+    const back = await keepEditor.waitFor(() => { const b = keepEditor.$('#runBottom'); return b && b.tagName === 'BUTTON' && /Run plan/.test(keepEditor.text(b)); }, 12000);
+    check('editor kept open: Run plan comes back by itself when the run ends', !!back && !/running/i.test(keepEditor.text(keepEditor.$('#runwhy'))),
+      (keepEditor.$('#runBottom') || {}).outerHTML);
+    const listOk = await keepList.waitFor(() => !keepList.$('.pill.run') && /Persist check/.test(keepList.text(keepList.$('main'))), 12000);
+    check('plans list kept open: no plan shows running after the run ends', !!listOk && !keepList.$('.pill.run'), keepList.text(keepList.$('main')).slice(0, 120));
+    keepEditor.close(); keepList.close();
     tab = await openTab('#/site/machines'); ({ $ } = tab);
     check('after the run nothing is shown as running', !$('#activity') || $('#activity').hidden);
     tab.close();

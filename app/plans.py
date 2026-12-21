@@ -490,6 +490,13 @@ class PlanRunner:
         return bool(self.task and not self.task.done())
 
     def view(self) -> dict | None:
+        if self.run and self.run.get("status") == "running" and not self.active:
+            # the flow ended without setting an end state (it should never happen): show it as failed, so the
+            # screens don't show the plan as running for ever
+            self.run["status"] = "failed"
+            self.run["error"] = self.run.get("error") or "The run ended without a result. See Logs for what ran."
+            self.run["finished"] = self.run.get("finished") or now_iso()
+            self._end_marks()
         return copy.deepcopy(self.run) if self.run else None
 
     def start(self, plan: dict, only: list[str] | None = None) -> dict:

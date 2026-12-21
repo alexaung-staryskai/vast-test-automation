@@ -95,6 +95,26 @@
     try { return await fn(); } catch (e) { /* the API helper already showed a toast */ if (!e.status) V2.toast(e.message || String(e), 'bad'); return undefined; }
     finally { if (btn && btn.isConnected) { btn.disabled = false; btn.removeAttribute('aria-busy'); } }
   }
+  /* Follow the plan run while a screen is open. When it starts or ends (or another plan runs), onChange(now) is
+     called; it returns true to reload the screen. Without onChange the screen reloads. */
+  function followRun(running, onChange) {
+    let was = running ? running.plan_id : null;
+    V2.every(4000, async () => {
+      if (document.hidden) return;
+      const r = await V2.get('/api/v2/plan-run', { quiet: true });
+      const now = r && r.run && r.run.status === 'running' ? r.run : null;
+      if ((now ? now.plan_id : null) === was) return;
+      was = now ? now.plan_id : null;
+      if (!onChange || onChange(now)) { V2.reload(); return false; }
+    });
+  }
+  /* what a running plan is doing now: its running step, or its last log line (for example the clean-up) */
+  function nowLine(run) {
+    if (!run) return '';
+    const step = (run.steps || []).find((x) => x.status === 'running');
+    const last = (run.log || []).slice(-1)[0];
+    return last && last.msg ? t('Now: {0}', last.msg) : step ? t('Now: {0}', t(step.name)) : '';
+  }
   /* main is the same element on every screen: listeners must go when the screen changes */
   function on(el, type, fn) { el.addEventListener(type, fn); V2.onLeave(() => el.removeEventListener(type, fn)); }
   /* redraw without losing the keyboard focus */
@@ -178,6 +198,7 @@
     const data = await V2.get('/api/v2/plans');
     let filter = sessionStorage.getItem('vtb.v2.planFilter') || 'all';
     const running = data.running && data.running.status === 'running' ? data.running : null;
+    followRun(running);
     const needs = (p) => { const r = lastRun(p); return r && ((r.results || []).some((x) => !x.reached) || r.status === 'failed'); };
     const notRun = (p) => !lastRun(p);
     const draw = () => {
@@ -331,7 +352,7 @@
     const plan = clone(orig);
     const s = plan.settings;
     let dirty = false;
-    const running = data.running && data.running.status === 'running' ? data.running : null;
+    let running = data.running && data.running.status === 'running' ? data.running : null;
     const lr = lastRun(plan);
     const num = (v) => (v == null ? '' : v);
     /* Can this plan run now? The reasons the server refuses a run for, plus a failed environment check when the
@@ -357,14 +378,19 @@
     const runBtn = (id) => { const r = runState();
       return r.mine ? h`<a class="pri" id="${id}" href="#/site/run" aria-busy="true" title="${t('Open Live run')}">${t('Running…')}</a>`
         : h`<button class="pri" id="${id}" data-act="run" ${r.why ? V2.raw('disabled aria-describedby="runwhy"') : ''}>${t('Run plan')}</button>`; };
-    const runWhy = () => { const r = runState(); const msg = r.mine ? t('This plan is running.') : (r.why || r.note);
+    const runWhy = () => { const r = runState(); const msg = r.mine ? t('This plan is running.') + (nowLine(running) ? ' ' + nowLine(running) : '') : (r.why || r.note);
       if (!msg) return '';
       return h`<span class="${r.why ? 'pill warn' : 'muted'}">${msg}</span>${r.mine ? h` <a href="#/site/run">${t('Watch it on Live run')}</a>` : r.href ? h` <a href="${r.href}">${r.link}</a>` : ''}`; };
     /* the Run buttons and their reason follow every edit, not only full redraws */
     const drawRun = () => {
       ['runTop', 'runBottom'].forEach((id) => { const el = $('#' + id, main); if (el) el.outerHTML = runBtn(id).s; });
       const why = $('#runwhy', main); if (why) V2.set(why, runWhy());
+      const tile = $('#runTile', main); if (tile) V2.set(tile, runTile());
     };
+    const runTile = () => running ? h`<div class="tile"><span class="dot run"></span> ${running.plan_id === plan.id ? t('This plan is running.') : t('{0} is running; this plan can run when it ends.', running.plan_name)} <a href="#/site/run">${t('Watch the run')}</a></div>` : '';
+    /* the run can end while this screen is open: then Run plan comes back. Without unsaved changes the screen
+       reloads, so the last run's results show too; with them, only the run state changes and the edits stay */
+    followRun(running, (now) => { if (!dirty) return true; running = now; drawRun(); return false; });
     const draw = () => {
       const probs = plan.goals.map((g) => goalProblem(plan.tool, g, plan.goals)).filter(Boolean);
       V2.set(main, h`${V2.header({ crumb: V2.crumb(h`<a href="#/site/plans">${t('Test plans')}</a>`, plan.name), title: plan.name,
@@ -373,7 +399,7 @@
           <button class="btn" data-act="suggest">${t('Suggest settings')}</button>
           <button class="btn" data-act="save">${t('Save')}</button>
           ${runBtn('runTop')}` })}
-        ${running ? h`<div class="tile" role="status"><span class="dot run"></span> ${running.plan_id === plan.id ? t('This plan is running.') : t('{0} is running; this plan can run when it ends.', running.plan_name)} <a href="#/site/run">${t('Watch the run')}</a></div>` : ''}
+        <div id="runTile" role="status">${runTile()}</div>
         <section class="tile"><h2 class="h">${t('Name')}</h2><div class="form">
           <label class="fld">${t('Plan name')}<input class="in" data-f="name" maxlength="80" value="${plan.name}"></label>
           <label class="fld">${t('Note (optional)')}<input class="in" data-f="note" maxlength="300" value="${plan.note || ''}"></label></div></section>

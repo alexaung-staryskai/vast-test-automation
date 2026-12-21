@@ -4,6 +4,18 @@ The app's version is in [`VERSION`](VERSION) and shows next to the title in the 
 Bump it with every change you push: **major** for changes that break existing sites or configs,
 **minor** for new features, **patch** for fixes and docs.
 
+## 2.1.7
+Fix for a plan that showed "Running…" with no test running, reported on 2.1.6.
+- **Cause:** the plan screen and the Test plans list read the run state once, when they open, and never again. A
+  screen opened while a plan ran (its clean-up included, which can take minutes after the last goal) kept showing
+  "Running…" after the run ended, until the page was reloaded.
+- **Fix:** both screens now follow the run every 4 seconds. When the run ends, the plan screen reloads by itself,
+  or, with unsaved changes, only its Run buttons change, so the edits stay. While the plan runs, the line under
+  the button says what it is doing now (for example the clean-up). The server also never reports a run as
+  running once its flow has ended; such a run shows as failed, with a note to see Logs.
+- Translations for the new "Now: {0}" label in 7 languages.
+- Tests: 2 unit tests and 3 page checks (a plan screen and the list kept open through the end of a run).
+
 ## 2.1.6
 A fix and a change request reported on 2.1.5.
 - **Speed limit 0 = no limit.** On Test area › Edit names, a Read or Write speed limit of 0 made the setup step
