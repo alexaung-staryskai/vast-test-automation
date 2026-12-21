@@ -4,6 +4,38 @@ The app's version is in [`VERSION`](VERSION) and shows next to the title in the 
 Bump it with every change you push: **major** for changes that break existing sites or configs,
 **minor** for new features, **patch** for fixes and docs.
 
+## 2.1.10
+Three changes Alex asked for on 2.1.9: Check all and Install all on the Missing packages card, and "Show all goals"
+on the Compare runs chart.
+
+**Missing packages: Check all and Install all**
+- **Check all** connects the machines that are not connected yet and checks every machine at once.
+- **Install all** checks first where needed, then asks before installing, listing what goes on which machine (with
+  the note that the VAST NFS driver is built for the kernel and needs a restart the app never does), then installs
+  on every machine at once.
+- While a check or an install runs, each machine's progress shows (waiting, running, done or failed) with a bar,
+  and the line says which machines wait for an answer in their console.
+- The card now says "Not checked yet" until a check has run (it said "Nothing missing" before any check), then how
+  much is missing on how many machines, or "Nothing missing".
+- Fix: the "Install all missing" button put its two numbers the wrong way round in English
+  ("1 on 4 machine" for four packages on one machine).
+- Server: a run reports each machine's state while it goes (`progress` in `GET /api/runs/<id>`).
+
+**Compare runs: Show all goals**
+- "Show all goals" is the first choice of the Goal list, and the one shown first. Every goal shows in one view: one
+  group per goal, one bar per run (oldest first), each group with its own dashed goal line, met and below-goal
+  colours as before. Throughput goals share one scale and IOPS goals have their own panel, so equal figures line up.
+  The run tick boxes still show or hide a run in every group.
+
+**Tests**
+- `tests/ui_packages.js`: "Not checked yet" before a check, Check all connects and checks both machines, Install all
+  asks first, the run shows each machine, the installer's question is answered in each console, and both
+  machines end with nothing missing.
+- `tests/ui_persist.js`: Compare runs opens on "Show all goals" with one group and goal line per goal, and equal
+  goals at the same height.
+- `tests/ui_smoke.js` waits for each screen to appear instead of a fixed time, so a site with many result files no
+  longer fails it by being slow.
+
 ## 2.1.9
 Fix for Connect all failing on the first click, reported on 2.1.8.
 - **Cause:** on the Machines screen, Connect all (and a machine's own Connect button) opened a new console for each

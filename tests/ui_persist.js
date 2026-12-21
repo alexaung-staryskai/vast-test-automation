@@ -158,6 +158,21 @@ async function openTab(hash) {
     $('#pvNext').click(); await sleep(200);
     check('presenter: a goal page uses the same scale', pctOf($('.vp-slide .vp-m'), 'left') === marks[0], String(pctOf($('.vp-slide .vp-m'), 'left')));
     tab.close();
+    /* 2.1.10: Compare runs opens on "Show all goals": one group per goal, each with its own goal line, on one scale */
+    tab = await openTab('#/site/results'); ({ $, text, waitFor, w } = tab);
+    const planSel = await waitFor(() => $('#rsPlan'));
+    if (planSel) { planSel.value = pid; planSel.dispatchEvent(new w.Event('change')); await sleep(400); }
+    const gsel = await waitFor(() => $('#rsGoal'));
+    check('compare runs: "Show all goals" is the first choice and is picked', !!gsel && gsel.options[0].value === 'all' && gsel.value === 'all',
+      gsel ? [...gsel.options].map((o) => o.textContent).join(' | ') : 'no select');
+    const grps = [...tab.doc.querySelectorAll('.rs-panel[data-kind="tp"] .rs-grp')];
+    const goalY = grps.map((g) => { const l = g.querySelector('.rs-goal'); return l ? l.getAttribute('y1') : null; });
+    check('compare runs: every goal shows as its own group with its own goal line', grps.length === 2 && grps.every((g) => g.querySelectorAll('rect').length >= 1) && goalY.every((v) => v),
+      grps.length + ' groups, lines ' + goalY.join(','));
+    check('compare runs: equal goals sit at the same height (one shared scale)', goalY.length === 2 && goalY[0] === goalY[1], goalY.join(','));
+    if (gsel) { gsel.value = gsel.options[1].value; gsel.dispatchEvent(new w.Event('change')); await sleep(300); }
+    check('compare runs: picking one goal still shows that goal alone', !$('.rs-panel') && !!$('#rsCompare .rs-chart svg'));
+    tab.close();
   } finally {
     if (pid) await fetch(new URL('/api/v2/plans/' + pid, base), { method: 'DELETE' }).catch(() => {});
   }

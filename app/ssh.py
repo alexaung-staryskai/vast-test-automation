@@ -356,6 +356,8 @@ class SessionManager:
             "waiting": {},
             "protocol": group.get("proto") or ("s3" if group.get("type") == "elbencho_s3" else "nfs3" if group.get("results") else None),
             "clients": [],
+            # per machine while the run goes: waiting, running, ok or failed (2.1.10: shown on the Machines screen)
+            "progress": {s.client["name"]: "waiting" for s in sessions},
         }
         self.runs[run_id] = run
         for s in sessions:
@@ -398,9 +400,14 @@ class SessionManager:
 
     async def _safe_client(self, run: dict, group: dict, s: Session, ctx: dict) -> dict:
         """One client's failure must not abort the run for the others."""
+        prog = run.setdefault("progress", {})
+        prog[s.client["name"]] = "running"
         try:
-            return await self._run_client(run, group, s, ctx)
+            rec = await self._run_client(run, group, s, ctx)
+            prog[s.client["name"]] = rec.get("status", "ok")
+            return rec
         except Exception as e:  # noqa: BLE001
+            prog[s.client["name"]] = "failed"
             import traceback
             where = traceback.extract_tb(e.__traceback__)[-1]
             msg = f"{type(e).__name__}: {e} (at {where.name}:{where.lineno})"

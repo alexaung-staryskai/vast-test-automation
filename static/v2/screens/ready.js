@@ -49,6 +49,7 @@
     }
   }
   const pill = (cls, text) => h`<span class="pill ${cls}">${text}</span>`;
+  const PROG_TEXT = { waiting: 'waiting', running: 'running', ok: 'done', failed: 'failed' };
   const dot = (cls) => h`<span class="dot ${cls}" aria-hidden="true"></span>`;
   async function copy(text, btn) {
     try { await navigator.clipboard.writeText(text); if (btn) { const o = btn.textContent; btn.textContent = t('Copied'); setTimeout(() => { btn.textContent = o; }, 1200); } }
@@ -867,8 +868,17 @@
       const cell = (r, k) => { const p = pkgOf(r.c.name); if (!p) return h`<td class="small muted">–</td>`; const x = p.packages[k] || {};
         return x.installed ? h`<td>${dot('ok')} <span class="small">${(x.version || t('installed')).split(' ').slice(-1)[0]}</span></td>` : h`<td>${dot('bad')} <span class="small">${t('missing')}</span></td>`; };
       const rdma = /proto=rdma/.test(String(((S.cfg || {}).mount || {}).options || '') + String(((S.cfg || {}).mount_nfs4 || {}).options || ''));
+      /* 2.1.10: say what is known: not checked yet, some not checked, all there, or how much is missing */
+      const unchecked = rows.filter((r) => !r.m);
+      const state = unchecked.length === rows.length ? h`<span class="small muted" id="pkgState">${t('Not checked yet')}</span>`
+        : total ? h`<span class="small" id="pkgState">${dot('bad')} ${t(need.length === 1 ? '{0} missing on {1} machine' : '{0} missing on {1} machines', total, need.length)}</span>`
+        : unchecked.length ? h`<span class="small muted" id="pkgState">${V2.plural(unchecked.length, '{0} machine not checked yet', '{0} machines not checked yet')}</span>`
+        : h`<span id="pkgState">${pill('ok', t('Nothing missing'))}</span>`;
+      const allDone = !unchecked.length && !total;
       V2.set(box, h`<div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center"><h2 style="flex:1">${t('Missing packages')}</h2>
-          <button class="${total ? 'pri' : 'btn'} sm" id="installAll"${!total ? raw(' disabled') : ''}>${total ? V2.plural(need.length, 'Install all missing ({0} on {1} machine)', 'Install all missing ({0} on {1} machines)', total) : t('Nothing missing')}</button></div>
+          ${state}
+          <button class="btn sm" id="checkAll">${t('Check all')}</button>
+          <button class="${total ? 'pri' : 'btn'} sm" id="installAll"${allDone ? raw(' disabled') : ''}>${total ? t(need.length === 1 ? 'Install all missing ({0} on {1} machine)' : 'Install all missing ({0} on {1} machines)', total, need.length) : t('Install all')}</button></div>
         <div style="overflow-x:auto"><table style="margin-top:10px"><thead><tr><th scope="col">${t('Machine')}</th>${cols.map(([, l]) => h`<th scope="col">${t(l)}</th>`)}
           ${others.length ? h`<th scope="col">${t('Others')}</th>` : ''}<th scope="col"><span class="skip">${t('Actions')}</span></th></tr></thead>
         <tbody>${rows.map((r) => h`<tr><td><b>${r.c.name}</b></td>
@@ -883,13 +893,22 @@
       V2.$$('[data-pinst]', box).forEach((b) => { b.onclick = () => busy(b, t('Installing…'), async () => {
         const n = b.dataset.pinst, sid = name2sid(n);
         await runMsg(t('Installing missing software on {0}', n), '/api/packages/install', { session_ids: [sid], mode: 'missing' }); await check([sid]); await refresh(); }); });
+      /* Check all: connect the machines that are not connected yet, then check every one at once */
+      const checkAll = async () => { const ids = await connect(S.clients.map((c) => c.name)); await check(ids); return ids; };
+      $('#checkAll').onclick = (e) => busy(e.currentTarget, t('Checking…'), async () => { await checkAll(); await refresh(); });
+      /* Install all: check first where needed, then confirm what will be installed where, then install on all at once */
       const ia = $('#installAll');
-      if (ia) ia.onclick = async () => {
+      if (ia) ia.onclick = () => busy(ia, t('Installing…'), async () => {
+        if (rows.some((r) => !r.m || !r.up)) await checkAll();
+        const todo = S.clients.map((c) => ({ c, m: missingOf(c.name) })).filter((r) => r.m && r.m.length && isUp(r.c.name));
+        if (!todo.length) { V2.toast(t('Nothing is missing on the connected machines.'), 'ok'); await refresh(); return; }
+        const driver = todo.some((r) => r.m.includes('vastnfs'));
         if (!(await V2.ask({ title: t('Install the missing packages?'), ok: t('Install'),
-          body: need.map((r) => r.c.name + ': ' + r.m.map((k) => (k === 'vastnfs' ? t('VAST NFS driver') : k)).join(', ')).join(' · ') }))) return;
-        busy(ia, t('Installing…'), async () => { const ids = need.map((r) => name2sid(r.c.name));
-          await runMsg(t('Installing missing software'), '/api/packages/install', { session_ids: ids, mode: 'missing' }); await check(ids); await refresh(); });
-      };
+          body: todo.map((r) => r.c.name + ': ' + r.m.map((k) => (k === 'vastnfs' ? t('VAST NFS driver') : k)).join(', ')).join(' · ')
+            + (driver ? ' ' + t("Installing the VAST NFS driver builds it for the machine's kernel. It takes a few minutes. Restart the machine afterwards to load it; the app never restarts a machine for you.") : '') }))) { await refresh(); return; }
+        const ids = todo.map((r) => name2sid(r.c.name));
+        await runMsg(t('Installing missing software'), '/api/packages/install', { session_ids: ids, mode: 'missing' }); await check(ids); await refresh();
+      });
     }
     /* Open (or reconnect) a console for each named machine; returns the session ids that are connected. */
     async function connect(names) {
@@ -925,7 +944,10 @@
       V2.set(box, h`<p class="lead">${pill('run', t('running'))} ${label}…</p>`);
       try {
         const run = await runAndWait(url, body, (r) => { const w = Object.entries(r.waiting || {});
-          V2.set(box, h`<p class="lead">${pill('run', t('running'))} ${label}…${w.length ? h` <span style="color:var(--amber)">${t('Waiting for an answer on {0}: open its console.', w.map((x) => x[0]).join(', '))}</span>` : ''}</p>`); });
+          const pr = Object.entries(r.progress || {}), fin = pr.filter((x) => x[1] === 'ok' || x[1] === 'failed').length;
+          V2.set(box, h`<p class="lead">${pill('run', t('running'))} ${label}…${w.length ? h` <span style="color:var(--amber)">${t('Waiting for an answer on {0}: open its console.', w.map((x) => x[0]).join(', '))}</span>` : ''}</p>
+            ${pr.length > 1 ? h`<div class="bar" style="margin:8px 0" role="progressbar" aria-valuemin="0" aria-valuemax="${pr.length}" aria-valuenow="${fin}"><i style="width:${Math.round(fin / pr.length * 100)}%"></i></div>
+            <p class="small" id="runProg">${pr.map(([n, st]) => h`<span style="margin-right:14px">${dot(st === 'ok' ? 'ok' : st === 'failed' ? 'bad' : st === 'running' ? 'run' : '')} ${n}: ${t(PROG_TEXT[st] || st)}</span>`)}</p>` : ''}`); });
         const bad = run.clients.filter((c) => c.status !== 'ok');
         V2.set(box, h`<p class="lead">${pill(bad.length ? 'bad' : 'ok', bad.length ? t('problems') : t('done'))} ${bad.length ? t('{0}: {1} failed. See Logs for the output.', label, bad.map((c) => c.client).join(', ')) : label}</p>`);
         return run;

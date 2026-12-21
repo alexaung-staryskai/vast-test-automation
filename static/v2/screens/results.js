@@ -222,6 +222,46 @@ tr.rs-steady td:first-child{box-shadow:inset 3px 0 0 var(--cyan)}
     }
     return V2.raw(s + '</svg>');
   }
+  /* 2.1.10 "Show all goals": groups = [{ label, target, bars: [{ label, value, cls, title }] }], all on one scale
+     (the caller passes goals of one unit only), each group with its own dashed goal line */
+  function groupChart(groups, fmt, opts) {
+    opts = opts || {};
+    const nb = groups.reduce((a, g) => a + Math.max(1, g.bars.length), 0);
+    const gap = 26, bwMax = 40, left = 56, H = 250, top = 24, bottom = 50;
+    const W = Math.max(420, left + 10 + nb * 50 + groups.length * gap);
+    const raw = Math.max(...groups.flatMap((g) => [g.target || 0, ...g.bars.map((b) => +b.value || 0)])) * 1.08 || 1;
+    const p10 = Math.pow(10, Math.floor(Math.log10(raw)));
+    const max = [1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10].map((m) => m * p10).find((m) => m >= raw);
+    const y = (v) => top + (H - top - bottom) * (1 - v / max);
+    const unitW = (W - left - 10 - groups.length * gap) / nb, bw = Math.min(bwMax, unitW - 8);
+    const col = { ok: 'var(--green)', warn: 'var(--amber)', run: 'var(--cyan)', muted: '#3B4A62', bad: 'var(--red)' };
+    let s2 = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(opts.label || t('Bar chart'))}">`;
+    for (let i = 0; i <= 4; i++) {
+      const v = max * i / 4, yy = y(v);
+      s2 += `<line x1="${left}" x2="${W - 6}" y1="${yy}" y2="${yy}" stroke="#222B39"/><text x="${left - 6}" y="${yy + 4}" text-anchor="end">${esc(fmt(v, true))}</text>`;
+    }
+    let x = left + 10;
+    groups.forEach((g) => {
+      const x0 = x, n = Math.max(1, g.bars.length);
+      s2 += `<g class="rs-grp" data-goal="${esc(g.key || '')}">`;
+      g.bars.forEach((b, i) => {
+        const bx = x0 + i * unitW + (unitW - bw) / 2, v = +b.value || 0, yy = y(v);
+        s2 += `<g><title>${esc(b.title || (b.label + ': ' + fmt(b.value)))}</title>
+          <rect x="${bx}" y="${yy}" width="${bw}" height="${Math.max(0, H - bottom - yy)}" rx="3" fill="${col[b.cls] || col.run}"/>
+          <text x="${bx + bw / 2}" y="${yy - 5}" text-anchor="middle" class="lbl">${esc(b.value == null ? '–' : fmt(b.value, true))}</text>
+          <text x="${bx + bw / 2}" y="${H - bottom + 14}" text-anchor="middle">${esc(b.label)}</text></g>`;
+      });
+      const x1 = x0 + n * unitW;
+      if (g.target) {
+        const yy = y(g.target);
+        s2 += `<line class="rs-goal" x1="${x0 - 4}" x2="${x1 + 4}" y1="${yy}" y2="${yy}" stroke="var(--pri)" stroke-width="2" stroke-dasharray="6 4"/>
+          <text x="${x1 + 4}" y="${yy - 6}" text-anchor="end" style="fill:var(--pri)">${esc(t('goal {0}', fmt(g.target, true)))}</text>`;
+      }
+      s2 += `<text x="${(x0 + x1) / 2}" y="${H - bottom + 34}" text-anchor="middle" class="lbl">${esc(g.label)}</text></g>`;
+      x = x1 + gap;
+    });
+    return V2.raw(s2 + '</svg>');
+  }
   const shortV = (area, u) => (v, short) => {
     if (/iops/.test(area)) return short ? (v >= 1e6 ? (v / 1e6).toFixed(2) + 'M' : v >= 1e3 ? Math.round(v / 1e3) + 'k' : String(Math.round(v))) : V2.fmt.iops(v);
     return short ? V2.fmt.num(v * UNITS[u || 'GB'], v * UNITS[u || 'GB'] >= 100 ? 0 : 1) : fmtV(area, v, u);
@@ -281,16 +321,48 @@ tr.rs-steady td:first-child{box-shadow:inset 3px 0 0 var(--cyan)}
         V2.set(box, h`<h2 id="rsCmpH">${t('Compare runs')}</h2><p class="muted">${t('When a goal has been measured, its runs show here side by side, so you can see if the figure holds from run to run.')}</p>`);
         return;
       }
-      if (!keys.has(st.goal)) st.goal = keys.keys().next().value;
+      if (st.goal !== 'all' && !keys.has(st.goal)) st.goal = 'all';
+      const goalSel = h`<label class="fld acts" style="flex-direction:row;align-items:center">${t('Goal')}
+            <select class="in" id="rsGoal"><option value="all" ${st.goal === 'all' ? 'selected' : ''}>${t('Show all goals')}</option>
+            ${[...keys.entries()].map(([k, n]) => h`<option value="${k}" ${k === st.goal ? 'selected' : ''}>${n}</option>`)}</select></label>`;
+      const wire = () => {
+        const sel = V2.$('#rsGoal', box); if (sel) sel.onchange = (e) => { st.goal = e.target.value; drawCompare(); };
+        V2.$$('[data-hide]', box).forEach((c) => { c.onchange = () => { c.checked ? st.hide.delete(c.dataset.hide) : st.hide.add(c.dataset.hide); drawCompare(); }; });
+      };
+      if (st.goal === 'all') {
+        /* every goal in one view: one group per goal, one bar per run (oldest first); throughput goals share one
+           scale and IOPS goals another, so equal figures line up and each group keeps its own goal line */
+        const runs = data.all.filter((x) => !st.plan || x.run.plan_id === st.plan).slice().reverse()
+          .filter((x) => (x.run.results || []).some((r) => r.status === 'done'));
+        const kinds = [['tp', t('Throughput')], ['iops', t('IOPS')]];
+        const panels = kinds.map(([kind, title]) => {
+          const groups = [...keys.entries()].filter(([k]) => /iops/.test(k) === (kind === 'iops')).map(([k, n]) => {
+            const [pr, ar] = k.split('/');
+            const pts = runs.map((x) => ({ x, r: (x.run.results || []).find((r) => r.protocol === pr && r.area === ar && r.status === 'done') })).filter((q) => q.r);
+            const shown = pts.filter((q) => !st.hide.has(q.x.run.run_id));
+            return { key: k, label: n, area: ar, target: pts.length ? pts[pts.length - 1].r.target : null,
+              bars: shown.map((q) => ({ label: day(q.x.run.started), value: q.r.value, cls: q.r.reached ? 'ok' : 'warn',
+                title: `${n} · ${planName(q.x)} · ${when(q.x.run.started)} · ${fmtV(ar, q.r.value, st.unit)}` })) };
+          }).filter((g) => g.bars.length);
+          return groups.length ? h`<div class="rs-panel" data-kind="${kind}"><h3 class="small muted" style="margin:8px 0 2px">${title}</h3>
+            <div class="rs-chart">${groupChart(groups, shortV(groups[0].area, st.unit), { label: t('Steady figure of every goal in each run') })}</div></div>` : '';
+        });
+        V2.set(box, h`<div class="head" style="margin-bottom:10px"><h2 id="rsCmpH">${t('Compare runs')}</h2>${goalSel}</div>
+          ${panels.some((x) => x) ? panels : h`<p class="muted">${t('Every run is hidden. Tick a run below to show it.')}</p>`}
+          <div class="rs-legend" role="group" aria-label="${t('Show or hide runs')}">
+            <span><span class="rs-sw" style="background:var(--green)"></span> ${t('met')}</span><span><span class="rs-sw" style="background:var(--amber)"></span> ${t('below goal')}</span>
+            ${runs.map((x) => h`<label><input type="checkbox" data-hide="${x.run.run_id}" ${st.hide.has(x.run.run_id) ? '' : 'checked'}> ${day(x.run.started)} ${planName(x)}</label>`)}
+          </div>`);
+        wire();
+        return;
+      }
       const [proto, area] = st.goal.split('/');
       const pts = data.all.filter((x) => !st.plan || x.run.plan_id === st.plan).slice().reverse()
         .map((x) => ({ x, r: (x.run.results || []).find((r) => r.protocol === proto && r.area === area && r.status === 'done') })).filter((p) => p.r);
       const shown = pts.filter((p) => !st.hide.has(p.x.run.run_id));
       const tgt = pts.length ? pts[pts.length - 1].r.target : null;
       const f = shortV(area, st.unit);
-      V2.set(box, h`<div class="head" style="margin-bottom:10px"><h2 id="rsCmpH">${t('Compare runs')}</h2>
-          <label class="fld acts" style="flex-direction:row;align-items:center">${t('Goal')}
-            <select class="in" id="rsGoal">${[...keys.entries()].map(([k, n]) => h`<option value="${k}" ${k === st.goal ? 'selected' : ''}>${n}</option>`)}</select></label></div>
+      V2.set(box, h`<div class="head" style="margin-bottom:10px"><h2 id="rsCmpH">${t('Compare runs')}</h2>${goalSel}</div>
         ${pts.length ? h`<div class="rs-chart">${barChart(shown.map((p) => ({ label: day(p.x.run.started), sub: planName(p.x).slice(0, 14), value: p.r.value,
             cls: p.r.reached ? 'ok' : 'warn', title: `${planName(p.x)} · ${when(p.x.run.started)} · ${fmtV(area, p.r.value, st.unit)}` })), tgt, f,
             { label: t('Steady figure of {0} in each run', keys.get(st.goal)) })}</div>
@@ -298,8 +370,7 @@ tr.rs-steady td:first-child{box-shadow:inset 3px 0 0 var(--cyan)}
             <span><span class="rs-sw" style="background:var(--green)"></span> ${t('met')}</span><span><span class="rs-sw" style="background:var(--amber)"></span> ${t('below goal')}</span>
             ${pts.map((p) => h`<label><input type="checkbox" data-hide="${p.x.run.run_id}" ${st.hide.has(p.x.run.run_id) ? '' : 'checked'}> ${day(p.x.run.started)} ${planName(p.x)}</label>`)}
           </div>` : h`<p class="muted">${t('This plan has not measured that goal yet.')}</p>`}`);
-      const sel = V2.$('#rsGoal', box); if (sel) sel.onchange = (e) => { st.goal = e.target.value; drawCompare(); };
-      V2.$$('[data-hide]', box).forEach((c) => { c.onchange = () => { c.checked ? st.hide.delete(c.dataset.hide) : st.hide.add(c.dataset.hide); drawCompare(); }; });
+      wire();
     }
 
     /* ----- plan runs ----- */

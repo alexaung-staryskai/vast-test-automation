@@ -31,7 +31,10 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   let fails = 0;
   for (const r of ROUTES) {
     const before = errors.length;
-    w.location.hash = '#' + r; await sleep(1500);
+    w.location.hash = '#' + r; await sleep(1200);
+    /* wait for the screen, not a fixed time: a site with many result files loads its screens more slowly */
+    for (let i = 0; i < 30; i++) { const m = w.document.querySelector('main'); if (m && m.querySelector('h1') && (m.textContent || '').trim().length > 40) break; await sleep(250); }
+    await sleep(500);
     const main = w.document.querySelector('main');
     const text = (main.textContent || '').replace(/\s+/g, ' ').trim();
     const h1 = main.querySelector('h1');
