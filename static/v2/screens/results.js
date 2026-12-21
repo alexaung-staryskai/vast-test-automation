@@ -21,7 +21,8 @@
 .rs-run .top{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
 .rs-run .top h2{font-size:16px}
 .rs-num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
-.rs-chart svg{display:block;width:100%;height:auto;max-height:280px}
+.rs-chart{overflow-x:auto}
+.rs-chart svg{display:block;width:100%;height:auto;max-height:300px}
 .rs-chart text{fill:var(--muted);font-size:11px;font-family:var(--sans)}
 .rs-chart .lbl{fill:var(--text2);font-size:12px}
 .rs-legend{display:flex;flex-wrap:wrap;gap:12px;font-size:13px;color:var(--muted)}
@@ -194,10 +195,14 @@ tr.rs-steady td:first-child{box-shadow:inset 3px 0 0 var(--cyan)}
   }
 
   /* ---------- simple SVG bar chart ---------- */
+  /* 2.1.14: room for labels. textW guesses a label's width in the chart's 12 px font; fit cuts a label to a width
+     with "…" (the bar's tooltip keeps the full text) */
+  const textW = (s) => String(s || '').length * 6.6;
+  const fit = (s, w) => { s = String(s || ''); const n = Math.max(3, Math.floor(w / 6.6)); return s.length <= n ? s : s.slice(0, n - 1) + '…'; };
   /* bars: [{label, sub, value, cls: 'ok'|'warn'|'run'|'muted', title}], target: line, fmt: value -> text */
   function barChart(bars, target, fmt, opts) {
     opts = opts || {};
-    const W = Math.max(360, bars.length * 64 + 70), H = 230, top = 22, bottom = 44, left = 56;
+    const W = Math.max(360, bars.length * 64 + 70), H = 236, top = 30, bottom = 44, left = 56;
     const max = Math.max(target || 0, ...bars.map((b) => +b.value || 0)) * 1.12 || 1;
     const y = (v) => top + (H - top - bottom) * (1 - v / max);
     const bw = Math.min(46, (W - left - 10) / Math.max(1, bars.length) - 14);
@@ -212,13 +217,14 @@ tr.rs-steady td:first-child{box-shadow:inset 3px 0 0 var(--cyan)}
       s += `<g><title>${esc(b.title || (b.label + ': ' + fmt(b.value)))}</title>
         <rect x="${x}" y="${yy}" width="${bw}" height="${Math.max(0, H - bottom - yy)}" rx="3" fill="${col[b.cls] || col.run}"/>
         <text x="${x + bw / 2}" y="${yy - 5}" text-anchor="middle" class="lbl">${esc(b.value == null ? '–' : fmt(b.value, true))}</text>
-        <text x="${x + bw / 2}" y="${H - bottom + 16}" text-anchor="middle">${esc(b.label)}</text>
-        ${b.sub ? `<text x="${x + bw / 2}" y="${H - bottom + 31}" text-anchor="middle">${esc(b.sub)}</text>` : ''}</g>`;
+        <text x="${x + bw / 2}" y="${H - bottom + 16}" text-anchor="middle">${esc(fit(b.label, (W - left - 10) / bars.length - 4))}</text>
+        ${b.sub ? `<text x="${x + bw / 2}" y="${H - bottom + 31}" text-anchor="middle">${esc(fit(b.sub, (W - left - 10) / bars.length - 4))}</text>` : ''}</g>`;
     });
     if (target) {
       const yy = y(target);
-      s += `<line x1="${left}" x2="${W - 6}" y1="${yy}" y2="${yy}" stroke="var(--pri)" stroke-width="2" stroke-dasharray="6 4"/>
-        <text x="${W - 8}" y="${yy - 6}" text-anchor="end" style="fill:var(--pri)">${esc(t('goal {0}', fmt(target, true)))}</text>`;
+      s += `<line class="rs-goal" x1="${left}" x2="${W - 6}" y1="${yy}" y2="${yy}" stroke="var(--pri)" stroke-width="2" stroke-dasharray="6 4"/>
+        <g class="rs-glegend"><line x1="${W - 150}" x2="${W - 128}" y1="12" y2="12" stroke="var(--pri)" stroke-width="2" stroke-dasharray="6 4"/>
+        <text x="${W - 122}" y="16" style="fill:var(--pri)">${esc(t('goal {0}', fmt(target, true)))}</text></g>`;
     }
     return V2.raw(s + '</svg>');
   }
@@ -226,38 +232,43 @@ tr.rs-steady td:first-child{box-shadow:inset 3px 0 0 var(--cyan)}
      (the caller passes goals of one unit only), each group with its own dashed goal line */
   function groupChart(groups, fmt, opts) {
     opts = opts || {};
-    const nb = groups.reduce((a, g) => a + Math.max(1, g.bars.length), 0);
-    const gap = 26, bwMax = 40, left = 56, H = 250, top = 24, bottom = 50;
-    const W = Math.max(420, left + 10 + nb * 50 + groups.length * gap);
+    const gap = 30, bwMax = 40, left = 56, H = 270, top = 24, bottom = 70, slot = 50;
+    const label = (g) => fit(g.label, 260);
+    const goalText = (g) => (g.target ? t('goal {0}', fmt(g.target, true)) : '');
+    const widths = groups.map((g) => Math.max(Math.max(1, g.bars.length) * slot, textW(label(g)) + 8, textW(goalText(g)) + 8));
+    const W = Math.max(420, left + 10 + widths.reduce((a, w) => a + w, 0) + (groups.length - 1) * gap + 10);
     const raw = Math.max(...groups.flatMap((g) => [g.target || 0, ...g.bars.map((b) => +b.value || 0)])) * 1.08 || 1;
     const p10 = Math.pow(10, Math.floor(Math.log10(raw)));
     const max = [1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10].map((m) => m * p10).find((m) => m >= raw);
     const y = (v) => top + (H - top - bottom) * (1 - v / max);
-    const unitW = (W - left - 10 - groups.length * gap) / nb, bw = Math.min(bwMax, unitW - 8);
+    const bw = Math.min(bwMax, slot - 10);
     const col = { ok: 'var(--green)', warn: 'var(--amber)', run: 'var(--cyan)', muted: '#3B4A62', bad: 'var(--red)' };
-    let s2 = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(opts.label || t('Bar chart'))}">`;
+    // wide charts keep their text readable: the chart scrolls sideways instead of shrinking below 80 %
+    let s2 = `<svg viewBox="0 0 ${W} ${H}" style="min-width:${Math.round(W * 0.8)}px" role="img" aria-label="${esc(opts.label || t('Bar chart'))}">`;
     for (let i = 0; i <= 4; i++) {
       const v = max * i / 4, yy = y(v);
       s2 += `<line x1="${left}" x2="${W - 6}" y1="${yy}" y2="${yy}" stroke="#222B39"/><text x="${left - 6}" y="${yy + 4}" text-anchor="end">${esc(fmt(v, true))}</text>`;
     }
     let x = left + 10;
-    groups.forEach((g) => {
-      const x0 = x, n = Math.max(1, g.bars.length);
+    groups.forEach((g, gi) => {
+      const x0 = x, n = Math.max(1, g.bars.length), gw = widths[gi], unitW = gw / n;
       s2 += `<g class="rs-grp" data-goal="${esc(g.key || '')}">`;
       g.bars.forEach((b, i) => {
         const bx = x0 + i * unitW + (unitW - bw) / 2, v = +b.value || 0, yy = y(v);
         s2 += `<g><title>${esc(b.title || (b.label + ': ' + fmt(b.value)))}</title>
           <rect x="${bx}" y="${yy}" width="${bw}" height="${Math.max(0, H - bottom - yy)}" rx="3" fill="${col[b.cls] || col.run}"/>
           <text x="${bx + bw / 2}" y="${yy - 5}" text-anchor="middle" class="lbl">${esc(b.value == null ? '–' : fmt(b.value, true))}</text>
-          <text x="${bx + bw / 2}" y="${H - bottom + 14}" text-anchor="middle">${esc(b.label)}</text></g>`;
+          <text x="${bx + bw / 2}" y="${H - bottom + 14}" text-anchor="middle">${esc(fit(b.label, unitW - 4))}</text></g>`;
       });
-      const x1 = x0 + n * unitW;
+      const x1 = x0 + gw;
       if (g.target) {
         const yy = y(g.target);
-        s2 += `<line class="rs-goal" x1="${x0 - 4}" x2="${x1 + 4}" y1="${yy}" y2="${yy}" stroke="var(--pri)" stroke-width="2" stroke-dasharray="6 4"/>
-          <text x="${x1 + 4}" y="${yy - 6}" text-anchor="end" style="fill:var(--pri)">${esc(t('goal {0}', fmt(g.target, true)))}</text>`;
+        s2 += `<line class="rs-goal" x1="${x0 - 4}" x2="${x1 + 4}" y1="${yy}" y2="${yy}" stroke="var(--pri)" stroke-width="2" stroke-dasharray="6 4"/>`;
       }
-      s2 += `<text x="${(x0 + x1) / 2}" y="${H - bottom + 34}" text-anchor="middle" class="lbl">${esc(g.label)}</text></g>`;
+      // the group's name, then its goal on a line of its own under it: nothing is written on the dashed line
+      s2 += `<text x="${(x0 + x1) / 2}" y="${H - bottom + 34}" text-anchor="middle" class="lbl rs-glbl"><title>${esc(g.label)}</title>${esc(label(g))}</text>`;
+      if (g.target) s2 += `<text x="${(x0 + x1) / 2}" y="${H - bottom + 52}" text-anchor="middle" class="rs-gtgt" style="fill:var(--pri)">${esc(goalText(g))}</text>`;
+      s2 += '</g>';
       x = x1 + gap;
     });
     return V2.raw(s2 + '</svg>');

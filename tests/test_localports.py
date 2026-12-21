@@ -144,8 +144,11 @@ def test_found_ports_reach_the_mount_and_saved_ones_win(monkeypatch):
     async def sh(_s, _cmd, timeout=30):
         return 0, AUTO_OUT
     d = asyncio.run(lp.detect_for(s, sh, "10.30.207.135", rdma=True))
-    assert d["spec"] == "10.30.5.105~10.30.6.105" and lp.AUTO["client-01"] == d["spec"]
-    assert "$ ip -br addr" in lp.detect_log(d) and "$ ibdev2netdev" in lp.detect_log(d) and "localports=10.30.5.105~10.30.6.105" in lp.detect_log(d)
+    # 2.1.14: RDMA lists the interface names, as VAST's RDMA examples do
+    assert d["spec"] == "ens3f0np0~ens3f1np1" and lp.AUTO["client-01"] == d["spec"]
+    assert "$ ip -br addr" in lp.detect_log(d) and "$ ibdev2netdev" in lp.detect_log(d) and "localports=ens3f0np0~ens3f1np1" in lp.detect_log(d)
+    d = asyncio.run(lp.detect_for(s, sh, "10.30.207.135", rdma=False))
+    assert d["spec"] == "10.30.5.105~10.30.6.105"          # TCP: the addresses
     from app import main
     sess = SimpleNamespace(client={"name": "client-01", "host": "192.0.2.11"}, origin="client-01")
     monkeypatch.setattr(main.state, "cfg", {**main.state.cfg, "clients": [{"name": "client-01", "host": "192.0.2.11"}]}, raising=False)
@@ -178,8 +181,24 @@ def test_workbench_finds_ports_before_mounting():
           SimpleNamespace(client={"name": "client-02", "host": "192.0.2.12"}, origin="client-02")]
     lp.AUTO.clear()
     asyncio.run(wb._auto_localports("nfs3", xs))
-    assert lp.AUTO == {"client-01": "10.30.5.105~10.30.6.105"}                  # client-02 has ports saved: not looked up
+    assert lp.AUTO == {"client-01": "ens3f0np0~ens3f1np1"}                  # client-02 has ports saved: not looked up
     text = "\n".join(m for _, m in logs)
-    assert "client-01: $ ip -br addr" in text and "client-01: localports=10.30.5.105~10.30.6.105" in text
+    assert "client-01: $ ip -br addr" in text and "client-01: localports=ens3f0np0~ens3f1np1" in text
     assert "client-02: localports=ens1f0~ens1f1 (saved on Data ports)" in text
     lp.AUTO.clear()
+
+
+def test_mount_line_like_vasts_rdma_example():
+    """2.1.14: localports before remoteports, nconnect at least 16 per port, the first VIP of the range as target."""
+    from app.config import render_section
+    sec = {"localports": "on", "options": "vers=3,proto=rdma,port=20049,nconnect=16,spread_reads,spread_writes,"
+                                          "remoteports=10.30.207.7-10.30.207.11",
+           "command": "mount -t nfs -o ${mount.options} ${client.vip}:/demo-view /mnt/demo-mp"}
+    out = render_section(sec, {"client": {"name": "c2", "vip": "10.30.207.9", "localports": "ens3f0np0~ens3f1np1"}}, "mount")
+    assert out["command"] == ("mount -t nfs -o vers=3,proto=rdma,port=20049,nconnect=32,spread_reads,spread_writes,"
+                              "localports=ens3f0np0~ens3f1np1,remoteports=10.30.207.7-10.30.207.11 "
+                              "10.30.207.7:/demo-view /mnt/demo-mp")
+    three = lp.apply({"localports": "on", "options": "vers=3,nconnect=64"}, {"localports": "a~b~c"})
+    assert "nconnect=64" in three["options"]                  # never lowered; 64 is the most
+    one = render_section(sec, {"client": {"name": "c1", "vip": "10.30.207.9", "localports": ""}}, "mount")
+    assert "localports" not in one["command"] and "nconnect=16" in one["command"]

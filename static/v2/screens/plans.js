@@ -441,7 +441,7 @@
             <span class="hint">${t('Read or write at random places in each file (lined up to the block size) instead of from start to end.')}</span></label></div>
         ${man ? h`<div id="elbLive" class="small" style="margin-top:10px;display:grid;gap:4px">${elbLive()}</div>` : ''}
         ${man && plan.goals.some((g) => /iops$/.test(g.area)) && !/k$/.test(e.block) ? h`<div class="small" style="color:var(--amber);margin-top:6px">${t('IOPS goals usually use small blocks such as 4k; these settings apply to every goal.')}</div>` : ''}
-        <h3 class="h" style="margin-top:14px">${t('Command')}</h3><div id="elbCmd">${elbCmds()}</div>
+        <h3 class="h" style="margin-top:14px;display:flex;gap:10px;flex-wrap:wrap;align-items:center">${t('Command')} ${V2.cmdAllButtons()}</h3><div id="elbCmd">${elbCmds()}</div>
         ${hasNfs3 ? h`<div data-opt="settings.nfs3.spread_ab"><h3 class="h" style="margin-top:18px">${t('NFSv3: spread_reads and spread_writes')}</h3>
           <label class="row" style="border:0"><input type="checkbox" data-f="settings.nfs3.spread_ab" ${s.nfs3.spread_ab ? V2.raw('checked') : ''}> <b>${t('Compare with and without spread_reads and spread_writes')}</b>
             <span class="small muted">${t('After the NFSv3 goals, the app mounts again with the other setting and runs each goal\'s best settings {0} more times. The faster setting (at least 3 % faster on average) is used from the next run. Needs the VAST NFS driver; adds about {1}.', AB_ROUNDS, V2.fmt.mins(abMinutes({ ...plan, settings: { ...s, nfs3: { ...s.nfs3, spread_ab: true } } })))}</span></label>
@@ -538,6 +538,7 @@
           <span style="margin-left:auto;display:flex;gap:10px;align-items:center"><a class="btn" href="#/site/plan/${encodeURIComponent(plan.id)}/suggest">${t('Suggested settings')}</a><button class="btn" data-act="save">${t('Save')}</button>${runBtn('runBottom')}</span>
           <div id="runwhy" class="small" role="status" aria-live="polite" style="flex-basis:100%;text-align:right">${runWhy()}</div></div>
         ${lr ? h`<details class="tile adv-only"><summary class="h" style="cursor:pointer">${t('Commands of the last run')}</summary>
+          <div style="margin-top:8px">${V2.cmdAllButtons()}</div>
           ${(lr.results || []).filter((r) => r.command).map((r) => h`<div style="margin-top:10px">${V2.cmdCard(r.command, { title: r.name })}</div>`)}</details>` : ''}`);
       const more = $('#more', main); if (more) more.addEventListener('toggle', () => sessionStorage.setItem('vtb.v2.more', more.open ? '1' : '0'));
       hideForFio();

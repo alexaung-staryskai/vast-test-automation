@@ -10,6 +10,8 @@ import uuid
 from typing import Any, Callable
 
 import asyncssh
+
+from . import journal
 from fastapi import WebSocket
 
 from . import elbencho, packages
@@ -159,6 +161,30 @@ class Session:
     def replay(self) -> str:
         return "".join(self.buffer)
 
+    def typed(self, data: str) -> None:
+        """Lines a person types in this console go to the command log (2.1.14). A line typed while the console asks
+        for a password, or as an answer to a running command, is logged without its text."""
+        buf = getattr(self, "_typed", "")
+        for ch in ANSI_RE.sub("", data):
+            if ch in ("\r", "\n"):
+                line, buf = buf.strip(), ""
+                if not line:
+                    continue
+                tail = ANSI_RE.sub("", self.replay()[-300:]).rstrip()
+                if re.search(r"(pass(word|phrase)|token|secret)[^\n]*:\s*$", tail, re.I):
+                    journal.note(self, "(typed at a password prompt - not shown)", "Typed in the console")
+                elif self.active_proc is not None:
+                    journal.note(self, "(typed as an answer to a running command - not shown)", "Typed in the console")
+                else:
+                    journal.note(self, line, "Typed in the console")
+            elif ch in ("\x7f", "\b"):
+                buf = buf[:-1]
+            elif ch == "\x03":
+                buf = ""
+            elif ch >= " " or ch == "\t":
+                buf += ch
+        self._typed = buf[-2000:]
+
     async def emit(self, text: str) -> None:
         self._remember(text)
         await self.send({"type": "output", "data": text})
@@ -286,6 +312,7 @@ class SessionManager:
                 msg = await ws.receive_json()
                 if msg.get("type") == "input":
                     data = msg.get("data", "")
+                    s.typed(data)
                     # while a preset command runs, keystrokes answer that command
                     target = s.active_proc or s.shell
                     if target:
@@ -428,11 +455,14 @@ class SessionManager:
                 mount_err = (mount_err + "; " if mount_err else "") + f"{section}: {e}"
         use_sudo = s.use_sudo and group.get("sudo", True)
         if use_sudo and s.sudo_nopasswd is None:
+            jr = journal.start(s, "sudo -n true", source=f"Run: {run['label']}", run_id=run.get("run_id"))
             try:
                 r = await s.conn.run("sudo -n true", check=False, timeout=15)
                 s.sudo_nopasswd = r.exit_status == 0
-            except Exception:
+                journal.end(jr, r.exit_status, str(r.stdout or "") + str(r.stderr or ""), mask=s.mask)
+            except Exception as e:  # noqa: BLE001
                 s.sudo_nopasswd = False
+                journal.end(jr, 255, "", error=f"{type(e).__name__}: {e}")
         await s.emit(f"\r\n{CYAN}━━ {run['label']} ({len(cmds)} command{'s' if len(cmds) != 1 else ''}) ━━{RESET}\r\n")
         after_wait = False
         for idx, item in enumerate(cmds, 1):
@@ -525,6 +555,8 @@ class SessionManager:
             remote = f"sudo -S -p '[sudo] password: ' bash -c {shlex.quote(cmd)}"
         started = time.monotonic()
         rec: dict[str, Any] = {"command": display, "started_at": now_iso()}
+        jr = journal.start(s, ("sudo " if use_sudo else "") + display, source=f"Run: {run['label']}",
+                           run_id=run.get("run_id"), step=f"{idx}/{total}")
         chunks: list[str] = []
         proc = None
         try:
@@ -602,6 +634,7 @@ class SessionManager:
                 await s.set_waiting(None)
         rec["duration_s"] = round(time.monotonic() - started, 2)
         rec["output"] = ANSI_RE.sub("", "".join(chunks)).replace("\r\n", "\n")
+        journal.end(jr, rec["exit_code"], rec["output"], error=rec.get("error"))
         color = GREEN if rec["exit_code"] == 0 else RED
         await s.emit(f"{color}  exit={rec['exit_code']}  ({rec['duration_s']}s){RESET}\r\n")
         return rec

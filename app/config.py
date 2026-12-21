@@ -169,11 +169,22 @@ def render_section(section: Any, ctx: dict, name: str, passes: int = 5) -> Any:
     if name in ("mount", "mount_nfs4") and isinstance(section, dict):
         from .localports import apply      # each machine's own data ports (localports=), when the switch is on
         cur = apply(section, ctx.get("client"))
-    for _ in range(passes):
-        nxt = render(cur, {**ctx, name: cur})
-        if nxt == cur:
-            break
-        cur = nxt
+    start = cur
+
+    def run(c, cx):
+        for _ in range(passes):
+            nxt = render(c, {**cx, name: c})
+            if nxt == c:
+                break
+            c = nxt
+        return c
+    cur = run(start, ctx)
+    # 2.1.14: a mount spread over a VIP range (remoteports=A-B) mounts from the range's first address, as VAST's
+    # examples do, so every machine's line is the same apart from its own data ports
+    if name in ("mount", "mount_nfs4") and isinstance(cur, dict) and isinstance(ctx.get("client"), dict):
+        m = re.search(r"(?:^|,)remoteports=(\d+\.\d+\.\d+\.\d+)", str(cur.get("options") or ""))
+        if m and ctx["client"].get("vip") != m.group(1):
+            cur = run(start, {**ctx, "client": {**ctx["client"], "vip": m.group(1)}})
     return cur
 
 

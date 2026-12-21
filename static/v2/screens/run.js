@@ -130,7 +130,7 @@
     V2.set(main, h`<div id="rhead"></div><div id="rleft" class="stack"></div><div id="rbody" class="stack"></div>
       <details class="tile" id="rwhy-box" open><summary class="h" style="cursor:pointer">${t('Why the tuner did what it did')}</summary>
         <p class="small muted" style="margin:6px 0 10px">${t('Each tuning step comes with its reason, so you can explain the result to the customer.')}</p><div id="rwhy" style="display:flex;flex-direction:column;gap:6px"></div></details>
-      <details class="tile" id="rrounds-box"><summary class="h" style="cursor:pointer">${t('Rounds')} <span id="rnrounds" class="muted"></span></summary><div id="rrounds" style="overflow:auto"></div></details>
+      <details class="tile" id="rrounds-box"><summary class="h" style="cursor:pointer">${t('Rounds')} <span id="rnrounds" class="muted"></span></summary><div class="adv-only" style="margin:8px 0">${V2.cmdAllButtons()}</div><div id="rrounds" style="overflow:auto"></div></details>
       <details class="tile" id="rlog-box"><summary class="h" style="cursor:pointer">${t('Full log')}</summary><pre id="rlog" aria-live="off"></pre></details>
       <details class="tile" id="rcon-box"><summary class="h" style="cursor:pointer">${t('Watch a machine')}</summary>
         <label class="fld" style="max-width:320px;margin:10px 0">${t('Machine')}<select class="in" id="rcon"></select></label>

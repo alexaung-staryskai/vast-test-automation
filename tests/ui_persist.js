@@ -170,6 +170,15 @@ async function openTab(hash) {
     check('compare runs: every goal shows as its own group with its own goal line', grps.length === 2 && grps.every((g) => g.querySelectorAll('rect').length >= 1) && goalY.every((v) => v),
       grps.length + ' groups, lines ' + goalY.join(','));
     check('compare runs: equal goals sit at the same height (one shared scale)', goalY.length === 2 && goalY[0] === goalY[1], goalY.join(','));
+    /* 2.1.14: no label collisions: group names don't overlap, each group is as wide as its name, and the goal is
+       written under the group's name, never on the dashed line next to a bar's value */
+    const svg = tab.doc.querySelector('.rs-panel[data-kind="tp"] svg');
+    const H = svg ? +svg.getAttribute('viewBox').split(' ')[3] : 0;
+    const spans = grps.map((g) => { const tx = g.querySelector('.rs-glbl'); const cx = +tx.getAttribute('x'); const wdt = [...tx.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join('').length * 6.6; return [cx - wdt / 2, cx + wdt / 2]; });
+    check('compare runs: group names do not overlap', spans.every((sp, i) => i === 0 || sp[0] > spans[i - 1][1]), JSON.stringify(spans));
+    const gt = grps.map((g) => g.querySelector('.rs-gtgt'));
+    check('compare runs: each goal is written under its group name, below the bars', gt.every((x) => x && +x.getAttribute('y') > H - 70 && /^goal /.test(x.textContent))
+      && grps.every((g) => ![...g.querySelectorAll('text')].some((x) => /^goal /.test(x.textContent) && +x.getAttribute('y') < H - 70)), gt.map((x) => x && x.getAttribute('y')).join(','));
     if (gsel) { gsel.value = gsel.options[1].value; gsel.dispatchEvent(new w.Event('change')); await sleep(300); }
     check('compare runs: picking one goal still shows that goal alone', !$('.rs-panel') && !!$('#rsCompare .rs-chart svg'));
     tab.close();

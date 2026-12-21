@@ -274,7 +274,7 @@ The mount settings in plain words:
 | S3 | Object access over HTTP. Nothing to mount. | |
 | **Paths per machine (nconnect)** | How many TCP connections one mount uses. One connection carries about 2.5 GB/s, so a fast network card needs several. | 8 per 100 Gb card. The Linux client allows at most 16; the VAST NFS driver allows up to 64. |
 | Multipath (**remoteports**, **Use all VIPs**) | With the VAST NFS driver, one mount uses every address of the pool, so every CNode does work. Without it, one mount talks to one CNode. | On, when every machine has the VAST NFS driver |
-| Every data port (**localports**) | With the VAST NFS driver, a mount sends its connections out of each listed data port of the machine. Without it, a machine uses one port, so a machine with two 200 Gb ports stops at about one port's speed (about 22 GB/s). Each machine's data ports are found right before it mounts (ip -br addr, ibdev2netdev, ip route get) and shown in its console; to set them by hand, use Network and mounts › Data ports, where a saved value wins. The machine also needs ARP set for several ports (over TCP and RDMA), and over TCP source-based routing as well. | On, when every machine has two or more data ports and the VAST NFS driver |
+| Every data port (**localports**) | With the VAST NFS driver, a mount sends its connections out of each listed data port of the machine. Without it, a machine uses one port, so a machine with two 200 Gb ports stops at about one port's speed (about 22 GB/s). Each machine's data ports are found right before it mounts (ip -br addr, ibdev2netdev, ip route get) and shown in its console; the run log shows each machine's final mount command; to set them by hand, use Network and mounts › Data ports, where a saved value wins. The machine also needs ARP set for several ports (over TCP and RDMA), and over TCP source-based routing as well. On RDMA it lists each machine's interface names (e.g. ens3f0np0~ens3f1np1, the cards whose RDMA port is Up); nconnect is at least 16 per port. | On, when every machine has two or more data ports and the VAST NFS driver |
 | **spread_reads, spread_writes** | Lets the reads and writes of one file use all connections. NFSv3 only. | On for NFSv3 with the driver; a plan can measure both (section 4.4) |
 | **Read-ahead (KB)** | How much the machine reads ahead for big files. Only buffered reads use it. | 4096 or more; the app uses 16384 |
 
@@ -378,6 +378,8 @@ file), **-b** (block size), **--threads** (per machine: 256 on 2 machines is 512
 the number of files and their name (file1, file2 …), and **--blockvarpct** (100 = new random data in every block, so
 compression and deduplication can't make the writes smaller). The card shows the total data (100 files × 40 GiB =
 3.91 TiB), checks it against the space limit, and shows the final write and read commands.
+
+In Auto mode too, every write carries `--blockvarpct 100`, and the run log shows each machine's mount command (with `localports=` when it is on).
 
 **Compare with and without spread_reads and spread_writes** (NFSv3, needs the VAST NFS driver): after the NFSv3
 goals, the app mounts again with the other setting and runs each goal's best settings 3 more times. The goal result
@@ -700,6 +702,8 @@ The full list of rules, with their sources, is in
 **Logs.** **Logs** (`#/site/logs`) lists everything the app did on this site. Pick a log on the left to read its
 commands and output on the right. Failed logs are marked and open at the error. Use **Find in this log**, **Wrap
 long lines**, **Copy** and **Download**. The up and down arrow keys move through the list.
+
+**Every command on the machines** (bottom of Logs) lists each command the app or a person ran on a machine: test rounds, mounts, port detection, elbencho services, checks, buttons and lines typed in a console. Each line shows the time, the machine, who or what started it (with the protocol, goal and round), the exit code, the time taken and, when opened, the output. Filter by machine, search, or tick **Failed only**. A line typed at a password prompt is logged without its text. Command cards have **Show all as one line** and **Show all as multiline**; the choice is kept.
 
 ---
 

@@ -80,7 +80,21 @@ def apply(section: dict, client: Any) -> dict:
     opts = str(section.get("options") or "")
     if not spec or re.search(r"(?:^|,)localports=", opts):
         return section
-    return {**section, "options": opts + ("," if opts else "") + f"localports={spec}"}
+    parts = [x for x in opts.split(",") if x]
+    n = count(spec) or len(spec.split("~"))
+    if n >= 2:          # 2.1.14: at least 16 connections per data port (VAST's two-port examples use nconnect=32)
+        want = min(64, NCONNECT_PER_PORT * n)
+        i = next((k for k, x in enumerate(parts) if x.startswith("nconnect=")), None)
+        if i is None:
+            parts.append(f"nconnect={want}")
+        elif (_int(parts[i].split("=", 1)[1]) or 0) < want:
+            parts[i] = f"nconnect={want}"
+    at = next((k for k, x in enumerate(parts) if x.startswith("remoteports=")), len(parts))
+    parts.insert(at, f"localports={spec}")
+    return {**section, "options": ",".join(parts)}
+
+
+NCONNECT_PER_PORT = 16
 
 
 # ---- 2.1.12: found by themselves right before mounting (read-only), unless the machine has ports saved
@@ -129,7 +143,8 @@ def parse_auto(out: str) -> dict:
     return {"sections": {k: "\n".join(v).strip() for k, v in sections.items()}, "addr": addr, "ib": ib, "route": route}
 
 
-def pick(parsed: dict, vip: str | None, rdma: bool, host: str | None = None) -> tuple[list[str], list[str]]:
+def pick(parsed: dict, vip: str | None, rdma: bool, host: str | None = None,
+         names: bool = False) -> tuple[list[str], list[str]]:
     """The data ports to list: interfaces that are UP with an IPv4 address on the same network as the VIPs (when no
     card is on that network, as with a routed data network: the route's card and the cards on its network); for RDMA
     only cards whose RDMA port is Up (ibdev2netdev); never the app's SSH address.
@@ -171,7 +186,7 @@ def pick(parsed: dict, vip: str | None, rdma: bool, host: str | None = None) -> 
     for d, ip in cand:
         if d not in seen:
             seen.add(d)
-            out.append(ip)
+            out.append(d if names else ip)
     return out, notes
 
 
@@ -179,7 +194,8 @@ async def detect_for(s, sh, vip: str | None, rdma: bool) -> dict:
     """Run auto_script on one console (read-only) and pick its data ports. sh = vperfcheck._sh-like (s, cmd) -> (rc, out)."""
     rc, out = await sh(s, auto_script(vip), timeout=30)
     parsed = parse_auto(out)
-    ips, notes = pick(parsed, vip, rdma, s.client.get("host"))
+    # RDMA: the interface names (ens3f0np0~ens3f1np1), as in VAST's RDMA examples; TCP: the addresses
+    ips, notes = pick(parsed, vip, rdma, s.client.get("host"), names=rdma)
     name = s.client.get("name")
     spec = "~".join(ips) if len(ips) >= 2 else ""
     AUTO[name] = spec
@@ -191,7 +207,8 @@ def detect_log(d: dict) -> str:
     """The three commands and their output, then what was picked, for the console and the run log."""
     lines = [f"$ {k}\n{v}" for k, v in d["sections"].items()]
     lines += [f"note: {n}" for n in d["notes"]]
-    lines.append(f"localports={d['spec']}" if d["spec"] else
+    lines.append(f"localports={d['spec']} (nconnect at least {NCONNECT_PER_PORT * len(d['ports'])}: "
+                 f"{NCONNECT_PER_PORT} per port)" if d["spec"] else
                  f"fewer than two data ports found ({', '.join(d['ports']) or 'none'}): mounting without localports")
     return "\n".join(lines)
 

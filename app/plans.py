@@ -655,6 +655,8 @@ class PlanRunner:
                 r["status"] = "skipped"
 
     async def _flow(self, plan: dict, goals: list[dict]) -> None:
+        from . import journal
+        journal.SOURCE.set(f"Test plan: {plan['name']}")
         wb = self.d["wb"]()
         try:
             sub = {**plan, "goals": goals}

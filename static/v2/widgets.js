@@ -155,21 +155,40 @@
     return h`${ls.map((l, i) => h`${i ? raw('\n  ') : ''}${lineHtml(l)}${i < ls.length - 1 ? raw(' <span class="cmd-cont">\\</span>') : ''}`)}`;
   };
   /* o = {title, keys:false, id} */
+  /* 2.1.14: every command card follows one choice, kept through a refresh: one line, or one option per line */
+  const ALL_KEY = 'vtb.v2.cmdOneLine';
+  V2.cmdAllOne = () => localStorage.getItem(ALL_KEY) === '1';
+  V2.cmdAllButtons = function () {
+    return h`<span class="cmd-all" role="group" aria-label="${t('All commands')}"><button type="button" class="btn sm" data-cmd-all="one" aria-pressed="${V2.cmdAllOne()}">${t('Show all as one line')}</button>
+      <button type="button" class="btn sm" data-cmd-all="multi" aria-pressed="${!V2.cmdAllOne()}">${t('Show all as multiline')}</button></span>`;
+  };
   V2.cmdCard = function (cmd, o) {
     o = o || {};
     if (!cmd) return '';
-    const lines = V2.cmdLines(cmd); const long = lines.length > 1;
+    const lines = V2.cmdLines(cmd); const long = lines.length > 1 && !V2.cmdAllOne();
     const keys = o.keys === false ? [] : V2.cmdKeys(cmd);
     const tool = toolOf(cmd);
     return h`<div class="cmd"${o.id ? raw(` id="${V2.esc(o.id)}"`) : ''} data-cmd="${cmd}">
       <div class="cmd-bar"><span class="cmd-tool">${o.title || tool || t('Command')}</span><span style="flex:1"></span>
-        ${long ? h`<button type="button" class="btn sm" data-cmd-one aria-pressed="false">${t('Show as one line')}</button>` : ''}
+        ${lines.length > 1 ? h`<button type="button" class="btn sm" data-cmd-one aria-pressed="${!long}">${long ? t('Show as one line') : t('Show one option per line')}</button>` : ''}
         <button type="button" class="btn sm" data-cmd-copy aria-label="${t('Copy the command')}">${t('Copy')}</button></div>
       <pre class="cmd-body" tabindex="0">${bodyHtml(cmd, !long)}</pre>
       ${keys.length ? h`<div class="cmd-keys" aria-label="${t('What the main settings mean')}">${keys.map((k) => h`<span>${k}</span>`)}</div>` : ''}
     </div>`;
   };
   document.addEventListener('click', (e) => {
+    const all = e.target.closest && e.target.closest('[data-cmd-all]');
+    if (all) {
+      const one = all.dataset.cmdAll === 'one';
+      localStorage.setItem(ALL_KEY, one ? '1' : '0');
+      document.querySelectorAll('[data-cmd-all]').forEach((x) => x.setAttribute('aria-pressed', String((x.dataset.cmdAll === 'one') === one)));
+      document.querySelectorAll('.cmd').forEach((card) => {
+        const b = card.querySelector('[data-cmd-one]'); if (!b) return;
+        b.setAttribute('aria-pressed', String(one)); b.textContent = one ? t('Show one option per line') : t('Show as one line');
+        V2.set(card.querySelector('.cmd-body'), bodyHtml(card.dataset.cmd || '', one));
+      });
+      return;
+    }
     const c = e.target.closest && e.target.closest('[data-cmd-copy]');
     if (c) { const card = c.closest('.cmd'); if (card) V2.copyText(card.dataset.cmd || '', c); return; }
     const b = e.target.closest && e.target.closest('[data-cmd-one]');

@@ -242,6 +242,7 @@
 
   V2.refreshSite = async function () {
     try { const s = await V2.get('/api/sites', { quiet: true }); V2.sites = s; V2.site = s.current || null; } catch (e) { V2.site = null; }
+    try { V2.version = await V2.get('/api/version', { quiet: true }); } catch (e) { /* the nav shows no version */ }
     try { const p = V2.site ? await V2.get('/api/v2/plans', { quiet: true }) : null; V2.plansCount = p ? p.plans.length : null; V2.planRunning = p ? p.running : null; } catch (e) { V2.plansCount = null; }
     return V2.site;
   };
@@ -257,6 +258,8 @@
     const t = V2.t, siteMode = route && route.site && V2.site;
     const items = siteMode ? SITE_NAV : APP_NAV;
     const out = [];
+    const ver = V2.version || {};
+    if (ver.running) out.push(`<div class="navver" id="navver" title="${V2.esc(t('The version of the app that is running'))}">${V2.esc(t('Version {0}', ver.running))}${ver.on_disk && ver.on_disk !== ver.running ? `<span class="pill warn">${V2.esc(t('{0} is downloaded: restart the app to use it', ver.on_disk))}</span>` : ''}</div>`);
     if (siteMode) {
       out.push(V2.html`<a class="nv" href="#/" style="color:var(--muted);font-size:13px">‹ ${t('All sites')}</a>
         <button class="sitebtn" id="sitebtn" title="${t('Switch to another site')}"><b>${V2.site.name} ▾</b><span>${V2.site.description || V2.site.vms || ''}</span></button>`.s);

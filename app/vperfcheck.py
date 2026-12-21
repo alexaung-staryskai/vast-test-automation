@@ -292,12 +292,17 @@ async def _sh(s, cmd: str, input: str | None = None, timeout: float = 60) -> tup
     """Run a short command on a session's SSH connection (no PTY, no sudo). Returns (exit code, output)."""
     if not s.conn:
         return 255, "not connected"
+    from . import journal                 # every command run on a machine goes to the command log (2.1.14)
+    rec = journal.start(s, cmd)
     try:
         r = await s.conn.run(cmd, input=input, check=False, timeout=timeout)
     except Exception as e:  # noqa: BLE001
+        journal.end(rec, 255, "", error=f"{type(e).__name__}: {e}")
         return 255, f"{type(e).__name__}: {e}"
     out = ((r.stdout or "") + (r.stderr or "")).strip()
-    return (r.exit_status if r.exit_status is not None else 255), s.mask(out)
+    rc = r.exit_status if r.exit_status is not None else 255
+    journal.end(rec, rc, s.mask(out))
+    return rc, s.mask(out)
 
 
 def config_block(coord_user: str, targets: list[dict]) -> str:

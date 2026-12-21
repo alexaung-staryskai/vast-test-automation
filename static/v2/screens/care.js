@@ -82,6 +82,13 @@
       <section class="tile logs2" id="logpanes" aria-label="${t('Logs')}">
         <div class="lg-list" id="loglist" role="listbox" tabindex="0" aria-label="${t('Log list: use the up and down arrow keys to move')}"></div>
         <div class="lg-read" id="logread"></div></section>
+      <section class="tile" id="cmdlog" aria-labelledby="clH"><h2 class="h" id="clH">${t('Every command on the machines')}</h2>
+        <p class="small muted">${t('Each command the app or a person ran on a machine: when, on which machine, who or what started it, the exit code, how long it took and its output. Lines typed at a password prompt are not shown.')}</p>
+        <div class="tabs"><label class="fld">${t('Machine')}<select class="in" id="clm"><option value="">${t('All machines')}</option></select></label>
+          <label class="fld" style="flex:1 1 220px">${t('Search')}<input class="in" id="clq" type="search" placeholder="${t('Command or who started it')}"></label>
+          <label class="fld"><span><input type="checkbox" id="clbad"> ${t('Failed only')}</span></label>
+          <button class="btn sm" id="clref" style="align-self:flex-end">${t('Refresh')}</button></div>
+        <div id="clrows" style="margin-top:10px"></div></section>
       <section class="tile" aria-labelledby="arH"><h2 class="h" id="arH">${t('Archives')}</h2><div id="archives"></div>
         <p class="small muted" style="margin-bottom:0">${t('Archive logs zips the logs into the archive folder and takes them out of this list. Delete logs keeps test results unless you tick them.')}</p></section>`);
 
@@ -216,6 +223,32 @@
       drawBody(failed(r));
     }
     draw();
+    /* every command on the machines (2.1.14), newest first, grouped by who started it */
+    const cl = { m: '', q: '', bad: false, rows: [], clients: [] };
+    const stageText = (sg) => [sg.protocol, sg.goal, sg.round ? t('round {0}', sg.round) : ''].filter(Boolean).join(' · ');
+    async function loadCmds() {
+      const r = await V2.get('/api/v2/commands?limit=2000' + (cl.m ? '&client=' + encodeURIComponent(cl.m) : '') + (cl.q ? '&q=' + encodeURIComponent(cl.q) : ''), { quiet: true }).catch(() => ({ entries: [], clients: [] }));
+      cl.rows = r.entries || []; cl.clients = r.clients || [];
+    }
+    function drawCmds() {
+      const sel = V2.$('#clm', main);
+      if (sel && sel.options.length - 1 !== cl.clients.length) V2.set(sel, h`<option value="">${t('All machines')}</option>${cl.clients.map((c) => h`<option value="${c}" ${c === cl.m ? V2.raw('selected') : ''}>${c}</option>`)}`);
+      const rows = cl.rows.filter((r) => !cl.bad || (r.exit != null && r.exit !== 0) || r.error).slice().reverse().slice(0, 500);
+      V2.set(V2.$('#clrows', main), rows.length ? h`<table class="cl-tab"><thead><tr><th>${t('When')}</th><th>${t('Machine')}</th><th>${t('Started by')}</th><th>${t('Command')}</th><th>${t('Exit')}</th><th>${t('Time')}</th></tr></thead><tbody>
+        ${rows.map((r) => h`<tr class="${(r.exit != null && r.exit !== 0) || r.error ? 'bad' : ''}"><td class="small mono">${new Date(r.t * 1000).toLocaleString(V2.locale(), { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' })}</td>
+          <td>${r.client}</td><td class="small">${r.source}${r.stage && stageText(r.stage) ? h`<div class="muted">${stageText(r.stage)}</div>` : ''}</td>
+          <td><details><summary class="mono small" style="cursor:pointer;white-space:pre-wrap;word-break:break-all">${r.command}</summary>
+            <pre class="lg-pre" style="max-height:260px">${r.error ? r.error + '\n' : ''}${r.output || t('(no output)')}</pre></details></td>
+          <td>${r.exit == null ? '–' : h`<span class="pill ${r.exit === 0 ? 'ok' : 'bad'}">${r.exit}</span>`}</td><td class="small">${r.secs == null ? '–' : r.secs + ' s'}</td></tr>`)}</tbody></table>
+        ${cl.rows.length > 500 ? h`<p class="small muted">${t('Showing the newest 500. Pick a machine or search to find older ones.')}</p>` : ''}`
+        : h`<div class="empty">${t('No commands logged yet.')}</div>`);
+    }
+    await loadCmds(); drawCmds();
+    let clTimer = null;
+    V2.$('#clm', main).onchange = async (e) => { cl.m = e.target.value; await loadCmds(); drawCmds(); };
+    V2.$('#clq', main).oninput = (e) => { cl.q = e.target.value; clearTimeout(clTimer); clTimer = setTimeout(async () => { await loadCmds(); drawCmds(); }, 300); };
+    V2.$('#clbad', main).onchange = (e) => { cl.bad = e.target.checked; drawCmds(); };
+    V2.$('#clref', main).onclick = (e) => busy(e.target, t('Refreshing…'), async () => { await loadCmds(); drawCmds(); });
     V2.$('#fk', main).onchange = (e) => { f.kind = e.target.value; draw(); };
     V2.$('#fs', main).onchange = (e) => { f.status = e.target.value; draw(); };
     V2.$('#fp', main).onchange = (e) => { f.period = e.target.value; draw(); };

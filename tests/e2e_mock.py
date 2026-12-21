@@ -177,6 +177,9 @@ for tool, plan, limit in plans:
     for g in run.get("results") or []:
         ok(g.get("value") is not None, f"{tool} goal '{g['name']}': {g.get('value')} {g['unit']} "
                                        f"(target {g['target']}, reached {g.get('reached')})")
+    if tool == "elbencho":      # 2.1.14: auto mode writes carry --blockvarpct 100 too
+        wcmd = next((g.get("command") or "" for g in run.get("results") or [] if g["area"].startswith("write")), "")
+        ok("--blockvarpct 100" in wcmd, f"{tool}: the write command has --blockvarpct 100: {wcmd[-160:]}")
     if tool == "elbencho manual":
         cmds = [g.get("command") or "" for g in run.get("results") or []]
         ok(all("-t 16 " in x and "--iodepth 2" in x and "file{1..8}" in x for x in cmds) and cmds

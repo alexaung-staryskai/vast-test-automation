@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+from types import SimpleNamespace
 import copy
 import json
 import os
@@ -17,6 +18,7 @@ from pydantic import BaseModel
 
 from . import config, config_store, ipam, packages, results, sites, units
 from . import vperfcheck as vpc
+from . import journal
 from .tenants import SecretVault, TenantStore, build_record
 from . import elbencho_s3 as es3
 from . import elbencho_settings
@@ -176,6 +178,16 @@ async def restart_app() -> dict:
 
     asyncio.get_running_loop().call_later(0.6, _go)   # let this response reach the browser first
     return {"ok": True, "site": state.site.name if state.site else None}
+
+
+journal.set_dir(lambda: results.RESULTS_DIR if state.site else None)
+
+
+@app.get("/api/v2/commands")
+def v2_commands(since: float = 0, client: str = "", limit: int = 500, q: str = "") -> dict:
+    """Every command the app ran on a machine, by a person or by a test (2.1.14): newest last."""
+    rows = journal.read(since=since, client=client, limit=max(1, min(int(limit), 5000)), q=q)
+    return {"entries": rows, "clients": sorted({r.get("client") for r in journal.read(limit=5000) if r.get("client")})}
 
 
 @app.get("/api/version")
@@ -1794,8 +1806,10 @@ async def test_client(body: ClientTestIn):
             # 4. a harmless command
             yield line({"t": "step", "id": "cmd", "s": "running"}); t0 = time.monotonic()
             try:
-                res = await asyncio.wait_for(conn.run(
-                    'hostname; uname -sr; (. /etc/os-release 2>/dev/null && echo "$PRETTY_NAME") || echo', check=False), 20)
+                jcmd = 'hostname; uname -sr; (. /etc/os-release 2>/dev/null && echo "$PRETTY_NAME") || echo'
+                jr = journal.start(SimpleNamespace(client=cl), jcmd, source="Test connection")
+                res = await asyncio.wait_for(conn.run(jcmd, check=False), 20)
+                journal.end(jr, res.exit_status, str(res.stdout or "") + str(res.stderr or ""))
                 out = [x.strip() for x in str(res.stdout or "").splitlines()]
                 detail = " · ".join(x for x in out if x) or "(no output)"
                 yield line({"t": "step", "id": "cmd", "s": "ok" if res.exit_status == 0 else "failed", "ms": ms(t0),
@@ -1805,7 +1819,9 @@ async def test_client(body: ClientTestIn):
             # 5. sudo (presets such as mount and package install need it) - a warning only
             yield line({"t": "step", "id": "sudo", "s": "running"}); t0 = time.monotonic()
             try:
+                jr = journal.start(SimpleNamespace(client=cl), "sudo -n true", source="Test connection")
                 r1 = await asyncio.wait_for(conn.run("sudo -n true", check=False), 15)
+                journal.end(jr, r1.exit_status, str(r1.stdout or "") + str(r1.stderr or ""))
                 if r1.exit_status == 0:
                     yield line({"t": "step", "id": "sudo", "s": "ok", "ms": ms(t0), "detail": "sudo works without a password prompt"})
                 else:
@@ -3545,6 +3561,7 @@ class LocalPortsDetectIn(BaseModel):
 @app.post("/api/v2/localports/detect")
 async def v2_detect_localports(b: LocalPortsDetectIn) -> dict:
     """Read each connected machine's network cards (read-only) and suggest its data ports for localports="""
+    journal.SOURCE.set("Find data ports (button)")
     ips = state.provisioner.vip_ips() if state.provisioner else []
     script = lpm.detect_script(ips[0] if ips else None)
     out = []

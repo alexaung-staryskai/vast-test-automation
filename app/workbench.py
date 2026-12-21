@@ -32,6 +32,7 @@ from typing import Any, Awaitable, Callable
 
 from .config import TemplateError, render_section
 from . import advisor
+from . import journal
 from . import localports as lpm
 from . import elbencho_s3 as s3parts
 from .ssh import BOLD, CYAN, DIM, GREEN, RED, RESET, YELLOW, crlf
@@ -606,6 +607,19 @@ class Workbench:
                                                        "at": self.checked_at, "path": {**self.path, "running": False}}, indent=1))
         except OSError:
             pass
+
+    def _src(self, phase: str, coro):
+        """Run coro with the command log saying who started its commands: the plan (when a plan started this) or the
+        workbench, the phase, and the protocol, goal and round at that moment."""
+        base = journal._source("")[0] or "Automatic test"
+
+        async def go():
+            journal.SOURCE.set(lambda: {"source": f"{base} · {phase}", "stage": {
+                k: v for k, v in (("protocol", PROTOS.get(self.stage.get("proto"), "")),
+                                  ("goal", AREAS.get(self.stage.get("area"), ("",))[0] if self.stage.get("area") else ""),
+                                  ("round", self.stage.get("round"))) if v}})
+            return await coro
+        return go()
 
     def save_settings(self, s: dict) -> None:
         self.settings = s
@@ -1343,7 +1357,7 @@ class Workbench:
             raise RuntimeError("A check or a test is running - wait for it to finish")
         self.path = {"rows": [], "at": "", "running": True, "clients": list(names)}
         self._prog_start("path", list(names), max(1, 2 * len(names) - 1), "Starting")
-        self._path_task = asyncio.create_task(self._path_wrap(names))
+        self._path_task = asyncio.create_task(self._src("site checks", self._path_wrap(names)))
 
     async def _path_wrap(self, names: list[str]) -> None:
         try:
@@ -1443,7 +1457,7 @@ class Workbench:
             raise RuntimeError("Make the plan first")
         self.error = ""
         self.phase = "checking"
-        self.task = asyncio.create_task(self._check_task())
+        self.task = asyncio.create_task(self._src("environment check", self._check_task()))
 
     async def _check_task(self) -> None:
         try:
@@ -1473,7 +1487,7 @@ class Workbench:
         self.series, self.sseq, self.rounds, self.results, self.proposal, self._opts = [], 0, [], {}, None, {}
         self.spread_ab = None
         self.phase = "checking"
-        self.task = asyncio.create_task(self._flow())
+        self.task = asyncio.create_task(self._src("test run", self._flow()))
 
     def next(self, what: str = "protocol") -> None:
         """Move on after the current round: to the next target area, or to the next protocol."""
@@ -1617,6 +1631,12 @@ class Workbench:
         the three commands and what was picked. Ports saved on Data ports win."""
         sec = self.d.cfg().get(MOUNT_SECTION[p]) or {}
         if not lpm.enabled(sec):
+            many = [n for n, f in self.facts.items()
+                    if len(lpm.data_ports(f.get("nics") or [], (f.get("route") or {}).get("dev"))) >= 2]
+            if many:
+                self.log(f"{PROTOS[p]}: localports is off, so each machine sends from one data port although "
+                         f"{', '.join(many)} {'has' if len(many) == 1 else 'have'} two or more - turn it on under "
+                         f"Network and mounts › {PROTOS[p]} mount (Use every data port of each machine)", "warn")
             return
         ips = self.d.vip_ips() or []
         rdma = "proto=rdma" in self._options(p)
@@ -1645,6 +1665,7 @@ class Workbench:
                 self._add(kind="mkdir", proto=p, client=n, host=x.client["host"], path=mp)
                 await self._must(x, f"mkdir -p {shlex.quote(mp)}", f"creating {mp}", sudo=True)
             self._add(kind="mount", proto=p, client=n, host=x.client["host"], path=mp)
+            self.log(f"{n} · mount: {m['command']}", "step")
             await self._must(x, str(m["command"]), f"mounting {name}", sudo=True, timeout=120)
             out = await self._must(x, f"findmnt -n -o SOURCE,FSTYPE,OPTIONS -M {shlex.quote(mp)}", "checking the mount")
             fstype = (out.split() + ["", ""])[1]
@@ -1754,8 +1775,13 @@ class Workbench:
         if cfg.get("rand"):
             parts.append("--rand")
         m = manual(s)
-        if m and write and "blockvarpct" in flags:
-            parts.append(f"--blockvarpct {m['blockvarpct']}")
+        if write and "blockvarpct" in flags:
+            # new random data in every block, so compression and deduplication can't make the writes smaller
+            parts.append(f"--blockvarpct {m['blockvarpct'] if m else 100}")
+        elif write and self.facts and not getattr(self, "_bvp_said", False):
+            self._bvp_said = True
+            self.log("elbencho on these machines does not list --blockvarpct, so the writes run without it "
+                     "(elbencho's own default applies); a newer elbencho adds it", "warn")
         if timelimit:
             parts.append(f"--timelimit {int(timelimit)}")
             if "infloop" in flags:
@@ -1764,6 +1790,7 @@ class Workbench:
             # its own dataset: 4 KiB objects, S3_SMALL_PER_THREAD per thread, under their own prefix
             small = ["elbencho"] + parts[1:parts.index("-w")] + [
                 "-w", f"-t {cfg['threads']}", "-n 1", f"-N {S3_SMALL_PER_THREAD}", "-s 4k", "-b 4k",
+                *([f"--blockvarpct {m['blockvarpct'] if m else 100}"] if "blockvarpct" in flags else []),
                 f"--s3objprefix {S3_SMALL}", f"--s3endpoints {shlex.quote(s3['endpoint'])}"]
             if timelimit:
                 small.append(f"--timelimit {int(timelimit)}")
@@ -2298,7 +2325,9 @@ class Workbench:
 
         async def one(i: int, x):
             await self._must(x, unmount_cmd(mp), f"unmounting {mp}", sudo=True, timeout=120)
-            await self._must(x, str(self._mount(p, x, i)["command"]), "mounting again", sudo=True, timeout=120)
+            cmd = str(self._mount(p, x, i)["command"])
+            self.log(f"{x.client['name']} · mount again: {cmd}", "step")
+            await self._must(x, cmd, "mounting again", sudo=True, timeout=120)
             await self._must(x, f"findmnt -n -o SOURCE,FSTYPE,OPTIONS -M {shlex.quote(mp)}", "checking the mount")
             await self._must(x, read_ahead_set(mp, c["read_ahead_kb"]), "setting read-ahead", sudo=True)
         await asyncio.gather(*(one(i, x) for i, x in enumerate(sessions)))
@@ -2398,7 +2427,7 @@ class Workbench:
         if not self.ledger:
             return
         self.phase, self.stage, self.error = "restoring", {"name": "restore"}, ""
-        self.task = asyncio.create_task(self._restore_task())
+        self.task = asyncio.create_task(self._src("putting things back", self._restore_task()))
 
     async def _restore_task(self) -> None:
         try:

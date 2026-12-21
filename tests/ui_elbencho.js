@@ -43,6 +43,9 @@ async function open(hash) {
     const text = (el) => (el ? el.textContent.replace(/\s+/g, ' ').trim() : '');
     const waitFor = async (fn, ms = 10000) => { const end = Date.now() + ms; let v; while (Date.now() < end) { try { v = fn(); } catch (e) { v = null; } if (v) return v; await sleep(150); } return null; };
     let card = await waitFor(() => $('#elbCard'));
+    const ver = (await api('/api/version')).running;
+    check('the version is at the top of the left navigation (2.1.14)', /^Version \d+\.\d+\.\d+/.test(text($('nav.side #navver')))
+      && text($('nav.side #navver')).includes(ver) && $('nav.side').firstElementChild.id === 'navver', text($('#navver')));
     check('the plan editor has an elbencho settings card', !!card && /elbencho settings/.test(text(card)));
     const sections = [...doc.querySelectorAll('main section.tile h2')].map((x) => text(x));
     check('the card comes right after Goals', sections.indexOf('elbencho settings') === sections.indexOf('Goals') + 1, sections.join(' / '));

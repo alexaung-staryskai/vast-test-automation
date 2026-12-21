@@ -4,6 +4,59 @@ The app's version is in [`VERSION`](VERSION) and shows next to the title in the 
 Bump it with every change you push: **major** for changes that break existing sites or configs,
 **minor** for new features, **patch** for fixes and docs.
 
+## 2.1.14
+Fixes and requests from a live run: the writes always carry `--blockvarpct 100`, localports follows VAST's RDMA
+example, every command on the machines is logged, the goal chart labels no longer collide, and the version is at
+the top of the left menu.
+
+- **Bug: `--blockvarpct` only in Manual mode.** 2.1.13 added it only when a plan's elbencho settings were Manual.
+  Every write now carries it (100 in Auto, the plan's value in Manual): the dataset write, the write rounds and the
+  small S3 objects. When the machines' elbencho does not list the option, the log says so once.
+- **Bug: the mount command was not in the run log.** It went to each machine's console only, so a run gave no way to
+  see whether localports was used. Each machine's final mount command (and the one after a remount) is now a line in
+  the run log.
+- **localports off on machines with two or more data ports:** the run log now warns and says where to turn it on
+  (Network and mounts › NFSv3 mount › Use every data port of each machine). localports only applies when that box is
+  ticked.
+- **Version at the top of the left menu**, read from the app's VERSION file. After a `git pull`, it also says when a
+  newer version is downloaded and the app needs a restart.
+
+**localports like VAST's RDMA example**
+- RDMA mounts now list each machine's **interface names** (for example `localports=ens3f0np0~ens3f1np1`), found on
+  that machine right before it mounts: the cards whose RDMA port is Up (`ibdev2netdev`) and that have an address on
+  the data network (`ip -br addr`). Each machine gets its own names; one usable port means no localports and a
+  warning. TCP mounts keep the addresses. Ports saved by hand still win.
+- `nconnect` is at least 16 per data port when localports is used (32 for two ports, 64 at most); a higher value is
+  kept.
+- `localports=` goes before `remoteports=`, and a mount spread over a VIP range mounts from the range's first
+  address, so the line reads like VAST's example:
+  `mount -t nfs -o vers=3,proto=rdma,port=20049,nconnect=32,spread_reads,spread_writes,localports=<if1>~<if2>,remoteports=<first VIP>-<last VIP> <first VIP>:/<view> <mount point>`.
+
+**Every command on the machines in the log**
+- Logs has a new section, **Every command on the machines**: each command the app or a person ran on a machine
+  (test rounds, mounts and unmounts, port detection, elbencho services, checks, buttons such as Install packages and
+  Find data ports, the connection test, and lines typed in a console), with the time, the machine, who or what
+  started it (the plan, the phase, and the protocol, goal and round), the exit code, the time taken and the output.
+  Filter by machine, search, or show failed commands only. A line typed at a password prompt, or as an answer to a
+  running command, is logged without its text; known passwords and keys are masked.
+- A run's elbencho rounds run from the coordinator; the other machines run the elbencho service, which is now in the
+  log too.
+
+**Bug: goal chart labels ran into each other** (Compare runs › Show all goals)
+- Each goal's group is now at least as wide as its name, with a gap between groups, so short groups (one run) no
+  longer let names such as "S3 write throughput" and "S3 read throughput" overlap. Very long names are cut with "…"
+  and shown whole on hover. Run labels under the bars are cut to their slot the same way.
+- The goal is written on its own line under the group's name ("goal 30"), never on the dashed line, so it can't hit
+  a bar's value. The single-goal chart names its goal in a small legend above the bars.
+- A chart with many groups scrolls sideways instead of shrinking its text.
+
+**Languages:** from 2.1.14 on, new and changed text is in English only until all bugs are fixed (Alex,
+2026-12-21). The other seven languages show those strings in English for now.
+
+**Command cards: all at once**
+- **Show all as one line** and **Show all as multiline** switch every command card on the page (Live run › Rounds,
+  the plan's commands). The choice is kept through a refresh; each card's own button still works.
+
 ## 2.1.13
 A plan can now set elbencho's options by hand, and it can measure an NFSv3 mount with and without spread_reads and
 spread_writes.
