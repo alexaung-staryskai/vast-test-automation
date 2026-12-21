@@ -131,7 +131,9 @@
       <details class="tile" id="rwhy-box" open><summary class="h" style="cursor:pointer">${t('Why the tuner did what it did')}</summary>
         <p class="small muted" style="margin:6px 0 10px">${t('Each tuning step comes with its reason, so you can explain the result to the customer.')}</p><div id="rwhy" style="display:flex;flex-direction:column;gap:6px"></div></details>
       <details class="tile" id="rrounds-box"><summary class="h" style="cursor:pointer">${t('Rounds')} <span id="rnrounds" class="muted"></span></summary><div class="adv-only" style="margin:8px 0">${V2.cmdAllButtons()}</div><div id="rrounds" style="overflow:auto"></div></details>
-      <details class="tile" id="rlog-box"><summary class="h" style="cursor:pointer">${t('Full log')}</summary><pre id="rlog" aria-live="off"></pre></details>
+      <details class="tile" id="rlog-box"><summary class="h" style="cursor:pointer">${t('Full log')}
+        <span style="float:right;text-transform:none;letter-spacing:0"><button class="btn sm" type="button" id="rlogCopy">${t('Copy')}</button>
+          <button class="btn sm" type="button" id="rlogTxt">${t('Export to .txt')}</button></span></summary><pre id="rlog" aria-live="off"></pre></details>
       <details class="tile" id="rcon-box"><summary class="h" style="cursor:pointer">${t('Watch a machine')}</summary>
         <label class="fld" style="max-width:320px;margin:10px 0">${t('Machine')}<select class="in" id="rcon"></select></label>
         <p class="small muted" style="margin:0 0 8px">${t('A read-only view of the machine\'s console. To type commands, use Consoles in Advanced mode.')}</p><div class="term"></div></details>`);
@@ -214,8 +216,9 @@
             <span class="small muted">${t('left for {0}', V2.protoLabel(curRes.protocol))}${stage.round ? ' · ' + t('round {0}', stage.round) : ''}${coolSec > 0 ? ' · ' + t('cooling down {0} s', Math.round(coolSec)) : ''}</span></div></section>` : ''}
         ${run.tool === 'elbencho' && (rounds.length || pts.length) ? h`<section class="tile"><h2 class="h">${t('Speed over time')}</h2>${chartSvg(pts, rounds, metric, curRes ? curRes.target : null, $('#rbody', main).clientWidth - 40)}</section>` : ''}
         ${!active ? h`<section class="tile"><h2 class="h">${t('Outcome per goal')}</h2>
-          <table><thead><tr><th>${t('Goal')}</th><th>${t('Target')}</th><th>${t('Steady result')}</th><th>${t('Best round')}</th><th>${t('Outcome')}</th><th>${t('Limited by')}</th><th></th></tr></thead><tbody>
+          <table><thead><tr><th>${t('Goal')}</th><th>${t('Target')}</th><th>${t('Steady result')}</th><th>${t('Latency')}</th><th>${t('Best round')}</th><th>${t('Outcome')}</th><th>${t('Limited by')}</th><th></th></tr></thead><tbody>
           ${run.results.map((r) => h`<tr><td>${goalLabel(r)}</td><td>${V2.value(r.area, r.target)}</td><td><b>${V2.value(r.area, r.value)}</b>${r.steady_rounds >= 2 ? h` <span class="small muted">${V2.plural(r.steady_rounds, 'middle of {0} round', 'middle of {0} rounds')}${r.spread_pct != null ? ' · ' + t('spread {0} %', r.spread_pct) : ''}</span>` : r.steady_rounds === 1 ? h` <span class="small muted">${t('one round only')}</span>` : ''}${r.steady_rounds != null && r.repeat === false ? h` <span class="pill warn">${t('not confirmed yet')}</span>` : ''}</td>
+            <td class="small">${r.lat && r.lat.avg != null ? h`${V2.fmt.lat(r.lat.avg)} <span class="muted">${t('average')}</span><br>${V2.fmt.lat(r.lat.p99)} <span class="muted">p99</span>` : '–'}</td>
             <td>${r.best != null ? V2.value(r.area, r.best) : '–'}</td><td>${goalPill(r)}${r.error ? h`<div class="small" style="color:var(--red)">${V2.errorHtml(r.error)}</div>` : ''}</td><td class="small">${r.limit || ''}</td>
             <td>${r.status === 'done' ? h`<a href="${goalLink(run, r)}">${t('Result')}</a>` : ''}</td></tr>`)}</tbody></table>
           <p class="small muted">${run.tool === 'fio' ? t('fio result: the timed fio run of each machine, added up over the machines.') : t('Steady result: the middle (median) of the rounds that used the best settings, so one lucky round does not decide the outcome.')}</p></section>` : ''}
@@ -226,12 +229,40 @@
       V2.set($('#rwhy', main), why.length ? h`${why.map((e) => h`<div class="why"><span class="small muted mono">${timeOf(e.t)}</span> ${e.msg.replace(/^Why · /, '')}</div>`)}`
         : h`<div class="small muted">${run.tool === 'fio' ? t('fio goals run with fixed settings, so there are no tuning steps to explain.') : t('The reasons appear here as the tuner changes threads, queue depth and block size.')}</div>`);
       $('#rnrounds', main).textContent = rounds.length ? '· ' + rounds.length : '';
-      V2.set($('#rrounds', main), rounds.length ? h`<table><thead><tr><th>#</th><th>${t('Protocol')}</th><th>${t('Area')}</th><th>${t('Threads')}</th><th>${t('Queue depth')}</th><th>${t('Block')}</th><th>${t('Result')}</th><th>${t('vs goal')}</th><th>${t('Limited by')}</th></tr></thead><tbody>
+      V2.set($('#rrounds', main), rounds.length ? h`<table><thead><tr><th>#</th><th>${t('Protocol')}</th><th>${t('Area')}</th><th>${t('Threads')}</th><th>${t('Queue depth')}</th><th>${t('Block')}</th><th>${t('Result')}</th><th>${t('Latency average')}</th><th>p99</th><th>${t('vs goal')}</th><th>${t('Limited by')}</th></tr></thead><tbody>
         ${rounds.map((r) => { const pct = r.value != null && r.target ? Math.round(r.value / r.target * 100) : null; const c = r.cfg || {}; return h`<tr><td class="muted">${r.n}</td><td>${V2.protoLabel(r.proto)}</td><td>${r.area === 'dataset' ? t('dataset (write)') : t(V2.areaLabel(r.area))}</td>
           <td>${c.threads}</td><td>${c.iodepth}</td><td>${c.block}${c.direct === false ? ' ' + t('buffered') : ''}</td><td><b>${r.status === 'running' ? t('running…') : r.value != null ? fmtMetric(metricOf(r.area), r.value) : t(r.status)}</b></td>
+          <td>${r.lat ? V2.fmt.lat(r.lat.avg) : '–'}</td><td>${r.lat ? V2.fmt.lat(r.lat.p99) : '–'}</td>
           <td>${pct != null ? h`<span style="color:${pct >= 100 ? 'var(--green)' : 'var(--amber)'}">${pct} %</span>` : ''}</td><td class="small">${r.limit || ''}</td></tr>
-          ${r.command ? h`<tr class="adv-only"><td></td><td colspan="8" style="border-top:0;padding-top:0">${V2.cmdCard(r.command, { keys: false })}</td></tr>` : ''}`; })}</tbody></table>` : h`<div class="small muted">${t('No rounds yet.')}</div>`);
+          ${r.command ? h`<tr class="adv-only"><td></td><td colspan="10" style="border-top:0;padding-top:0">${V2.cmdCard(r.command, { keys: false })}</td></tr>` : ''}`; })}</tbody></table>` : h`<div class="small muted">${t('No rounds yet.')}</div>`);
     };
+    /* 2.1.15: the full log as text (with its times), to copy or save */
+    const logText = () => {
+      const r = st.run || {}, body = ($('#rlog', main) || {}).textContent || '';
+      return [`VAST Test Bench ${t('Full log')}`, `${t('Site')}: ${(V2.site && V2.site.name) || '–'}`, `${t('Plan')}: ${r.plan_name || '–'}`,
+        `${t('Run')}: ${r.run_id || '–'}${r.started ? ' · ' + t('started {0}', V2.fmt.when(r.started)) : ''}`, '', body].join('\n');
+    };
+    const wireLog = () => {
+      const stop = (e) => { e.preventDefault(); e.stopPropagation(); };
+      const cp = $('#rlogCopy', main), tx = $('#rlogTxt', main);
+      if (cp) cp.onclick = async (e) => {
+        stop(e);
+        try { await navigator.clipboard.writeText(logText()); V2.toast(t('Log copied.'), 'ok'); }
+        catch (err) { V2.toast(t('Open the log, select the text and copy it.')); }
+      };
+      if (tx) tx.onclick = (e) => {
+        stop(e);
+        const r = st.run || {};
+        const name = ['vast-test-bench-log', (V2.site && V2.site.name) || 'site', r.plan_name || 'plan', r.run_id || 'run']
+          .join('-').replace(/[^\w.-]+/g, '-').replace(/-+/g, '-') + '.txt';
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(new Blob([logText()], { type: 'text/plain' }));
+        a.download = name; document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+        V2.toast(t('Saved {0}.', name), 'ok');
+      };
+    };
+    wireLog();
     const appendLog = () => {
       const box = $('#rlog', main); if (!box) return;
       const started = st.run ? isoMs(st.run.started) / 1000 - 5 : 0;

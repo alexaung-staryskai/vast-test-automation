@@ -274,7 +274,7 @@ The mount settings in plain words:
 | S3 | Object access over HTTP. Nothing to mount. | |
 | **Paths per machine (nconnect)** | How many TCP connections one mount uses. One connection carries about 2.5 GB/s, so a fast network card needs several. | 8 per 100 Gb card. The Linux client allows at most 16; the VAST NFS driver allows up to 64. |
 | Multipath (**remoteports**, **Use all VIPs**) | With the VAST NFS driver, one mount uses every address of the pool, so every CNode does work. Without it, one mount talks to one CNode. | On, when every machine has the VAST NFS driver |
-| Every data port (**localports**) | With the VAST NFS driver, a mount sends its connections out of each listed data port of the machine. Without it, a machine uses one port, so a machine with two 200 Gb ports stops at about one port's speed (about 22 GB/s). Each machine's data ports are found right before it mounts (ip -br addr, ibdev2netdev, ip route get) and shown in its console; the run log shows each machine's final mount command; to set them by hand, use Network and mounts › Data ports, where a saved value wins. The machine also needs ARP set for several ports (over TCP and RDMA), and over TCP source-based routing as well. On RDMA it lists each machine's interface names (e.g. ens3f0np0~ens3f1np1, the cards whose RDMA port is Up); nconnect is at least 16 per port. | On, when every machine has two or more data ports and the VAST NFS driver |
+| Every data port (**localports**) | With the VAST NFS driver, a mount sends its connections out of each listed data port of the machine. Without it, a machine uses one port, so a machine with two 200 Gb ports stops at about one port's speed (about 22 GB/s). Each machine's data ports are found right before it mounts (ip -br addr, ibdev2netdev, ip route get) and shown in its console; the run log shows each machine's final mount command; to keep them fixed, use Network and mounts › Data ports: **Find data ports** fills each machine's box and **Save data ports** keeps them, and a saved value wins (empty a box and save to go back to finding them at every mount). The machine also needs ARP set for several ports (over TCP and RDMA): **Set ARP** on Data ports shows the exact sysctl commands and runs them after you confirm, and **Remove ARP** puts the old values back. Over TCP it needs source-based routing as well. On RDMA it lists each machine's interface names (e.g. ens3f0np0~ens3f1np1, the cards whose RDMA port is Up); nconnect is at least 16 per port. | On, when every machine has two or more data ports and the VAST NFS driver |
 | **spread_reads, spread_writes** | Lets the reads and writes of one file use all connections. NFSv3 only. | On for NFSv3 with the driver; a plan can measure both (section 4.4) |
 | **Read-ahead (KB)** | How much the machine reads ahead for big files. Only buffered reads use it. | 4096 or more; the app uses 16384 |
 
@@ -346,7 +346,7 @@ While the plan runs, the button says **Running…** and opens the live run.
 | Steady figure and spread | Yes | Yes: 3 timed rounds |
 | NFSv3, NFSv4 | Yes | Yes |
 | S3 | Yes | No |
-| Latency | Not in tuning rounds | Yes |
+| Latency | Yes: average and p50 to p99.9 per round and per goal (from 2.1.15) | Yes: average |
 | In the report | Yes | Yes (the figure of the timed run) |
 
 Pick elbencho unless the customer asks for fio. S3 goals always need elbencho.
@@ -595,8 +595,14 @@ steady figures, not the settings.
 
 ### 6.5 Latency
 
-fio goals report the average latency. elbencho tuning rounds do not record latency in 2.1.5. For latency, use a fio
-plan or the vperfcheck **lat** profiles.
+From 2.1.15 every elbencho read and write runs with `--lat --latpercent --latpercent9s 1`. Each round keeps its
+average latency and its percentiles (p1, p50, p75, p99, p99.9). A goal's latency is the middle of the rounds with the
+best settings, the same rounds as its steady figure. Live run shows the average and p99 per goal and per round; a
+goal's result page shows average, p50, p99, p99.9 and the highest. p99 means 99 of 100 reads or writes finished at
+least this fast. fio goals report the average latency. An older elbencho without `--latpercent9s` runs without latency
+figures, and the run log says so.
+
+The Live run's **Full log** card has **Copy** and **Export to .txt** for the whole log with its times.
 
 ### 6.6 Download the figures
 
@@ -777,7 +783,6 @@ Fill in one sheet per site and plan. Keep it with the report.
 These limits are still open. Each one is tracked in the project's Notion. Check the CHANGELOG for what a later
 version fixed.
 
-- **elbencho rounds report no latency.** Use a fio goal when you need latency figures.
 - **One test plan runs at a time.** The classic screens also refuse to start a test while a plan runs.
 - **iperf3 measures the speed between the machines only.** The network path check runs iperf3 (4 streams, 5
   seconds) between the machines. It does not yet measure the data network from each machine to a CNode address.

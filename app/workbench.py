@@ -31,6 +31,7 @@ from types import SimpleNamespace
 from typing import Any, Awaitable, Callable
 
 from .config import TemplateError, render_section
+from . import elbencho as elbm
 from . import advisor
 from . import journal
 from . import localports as lpm
@@ -303,6 +304,17 @@ def fmt_bytes(n: float | None) -> str:
     return str(n)
 
 
+def lat_text(us: float | None) -> str:
+    """Microseconds as people read them: 850 µs, 1.48 ms, 1.2 s."""
+    if us is None:
+        return "-"
+    if us < 1000:
+        return f"{us:.0f} µs"
+    if us < 1e6:
+        return f"{us / 1000:.2f} ms"
+    return f"{us / 1e6:.2f} s"
+
+
 # ---------------------------------------------------------------- client commands
 
 def facts_script(port: int, mount_points: list[str], vip: str | None, s3_port: int | None) -> str:
@@ -314,7 +326,7 @@ def facts_script(port: int, mount_points: list[str], vip: str | None, s3_port: i
         "echo \"@@WB|cpu|$(awk -F: '/model name/{sub(/^ +/,\"\",$2); print $2; exit}' /proc/cpuinfo 2>/dev/null)\"",
         'echo "@@WB|kernel|$(uname -r)"',
         'if command -v elbencho >/dev/null 2>&1; then echo "@@WB|elbencho|$(elbencho --version 2>&1 | head -1)"; '
-        'H=$(elbencho --help-all 2>&1); for f in timelimit livecsv liveint hostsfile infloop blockvarpct; do '
+        'H=$(elbencho --help-all 2>&1); for f in timelimit livecsv liveint hostsfile infloop blockvarpct latpercent9s; do '
         'echo "$H" | grep -q -- "--$f" && echo "@@WB|flag|$f"; done; else echo "@@WB|elbencho|"; fi',
         f'echo "@@WB|port|$( (ss -ltnH 2>/dev/null || netstat -ltn 2>/dev/null) | awk \'{{print $4}}\' | grep -c ":{int(port)}$")"',
         "V=$(dpkg-query -W -f='${Version}\\n' 'vastnfs*' 2>/dev/null | grep -v '^$' | head -1); "
@@ -1782,6 +1794,15 @@ class Workbench:
             self._bvp_said = True
             self.log("elbencho on these machines does not list --blockvarpct, so the writes run without it "
                      "(elbencho's own default applies); a newer elbencho adds it", "warn")
+        lat = []
+        if "latpercent9s" in flags:
+            # 2.1.15: latency of every read and write: min / average / max and the percentiles up to p99.9
+            lat = [elbm.LAT_FLAGS]
+            parts += lat
+        elif self.facts and not getattr(self, "_lat_said", False):
+            self._lat_said = True
+            self.log("elbencho on these machines does not list --latpercent9s, so the rounds run without latency "
+                     "figures; a newer elbencho adds it", "warn")
         if timelimit:
             parts.append(f"--timelimit {int(timelimit)}")
             if "infloop" in flags:
@@ -1790,7 +1811,7 @@ class Workbench:
             # its own dataset: 4 KiB objects, S3_SMALL_PER_THREAD per thread, under their own prefix
             small = ["elbencho"] + parts[1:parts.index("-w")] + [
                 "-w", f"-t {cfg['threads']}", "-n 1", f"-N {S3_SMALL_PER_THREAD}", "-s 4k", "-b 4k",
-                *([f"--blockvarpct {m['blockvarpct'] if m else 100}"] if "blockvarpct" in flags else []),
+                *([f"--blockvarpct {m['blockvarpct'] if m else 100}"] if "blockvarpct" in flags else []), *lat,
                 f"--s3objprefix {S3_SMALL}", f"--s3endpoints {shlex.quote(s3['endpoint'])}"]
             if timelimit:
                 small.append(f"--timelimit {int(timelimit)}")
@@ -1878,7 +1899,7 @@ class Workbench:
         n = len(self.rounds) + 1
         rd: dict[str, Any] = {"n": n, "proto": p, "area": area, "label": label, "cfg": dict(cfg), "command": display,
                               "start": time.time(), "end": None, "value": None, "gbs": None, "iops": None,
-                              "status": "running", "limit": "", "run_id": None,
+                              "status": "running", "limit": "", "run_id": None, "lat": None,
                               "target": target_for(self.settings, p, area)}
         self.rounds.append(rd)
         self.stage = {**self.stage, "area": area, "round": n}
@@ -1949,12 +1970,15 @@ class Workbench:
         mib, iops = tot.get("Throughput MiB/s") or 0, tot.get("IOPS") or 0
         rd.update(status="done", gbs=round(mib * 1048576 / 1e9, 3), iops=round(iops))
         rd["value"] = rd["iops"] if area.endswith("iops") else rd["gbs"]
+        rd["lat"] = row.get("latency")
         rd["limit"] = self._diagnose(p, area, rd, len(sessions))
         if not live["n"]:          # no live CSV: draw the round as a plateau at its average
             for tt in (rd["start"], rd["end"]):
                 self._point("client", tt, rd["gbs"], rd["iops"])
         shown = fmt_target(area, rd["value"]) if area in AREAS else f"{rd['gbs']:g} GB/s"
+        lt = rd.get("lat") or {}
         self.log(f"Round {n}: {shown}"
+                 + (f" · latency average {lat_text(lt.get('avg'))}, p99 {lat_text(lt.get('p99'))}" if lt.get("avg") is not None else "")
                  + (f" · CPU {max(rd['cpu'].values())} %" if rd.get("cpu") else "") + f" · {rd['limit']}", "ok")
         return rd
 
@@ -2079,14 +2103,15 @@ class Workbench:
             r["dataset"] = {"bytes": ds.get("bytes"), "target": ds.get("target"), "capped_by": ds.get("capped_by")}
         r["rounds"] += 1
         if rd.get("value") is not None and (r["best"] is None or rd["value"] > r["best"]["value"]):
-            r["best"] = {k: rd[k] for k in ("n", "value", "gbs", "iops", "cfg", "command", "limit", "run_id")}
+            r["best"] = {k: rd.get(k) for k in ("n", "value", "gbs", "iops", "cfg", "command", "limit", "run_id", "lat")}
         return r
 
     def _keep(self, p: str, a: str, rd: dict, cfg: dict | None = None) -> None:
         """The tuner's kept settings for an area (what the steady figure is made from)."""
         r = self._result_entry(p, a)
         r["kept"] = {"n": rd.get("n"), "value": rd.get("value"), "cfg": dict(cfg or rd["cfg"]),
-                     "command": rd.get("command"), "limit": rd.get("limit") or "", "run_id": rd.get("run_id")}
+                     "command": rd.get("command"), "limit": rd.get("limit") or "", "run_id": rd.get("run_id"),
+                     "lat": rd.get("lat")}
         r["limit"] = r["kept"]["limit"] or r["limit"]
 
     def _result_entry(self, p: str, a: str) -> dict:

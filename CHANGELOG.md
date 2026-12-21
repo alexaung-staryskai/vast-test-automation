@@ -4,6 +4,49 @@ The app's version is in [`VERSION`](VERSION) and shows next to the title in the 
 Bump it with every change you push: **major** for changes that break existing sites or configs,
 **minor** for new features, **patch** for fixes and docs.
 
+## 2.1.15
+Find data ports fills the boxes again, Data ports can set and remove ARP, every elbencho round measures latency, and
+the run's full log can be copied or saved.
+
+**Bug: Find data ports did not fill the Data ports boxes.** Since 2.1.12 it only showed what each machine has, while
+a "2 unsaved" badge suggested otherwise.
+- **Find data ports** now fills each machine's box with the ports it found (interface names on RDMA, addresses on
+  TCP). **Save data ports** keeps them; a saved value is used as it is from then on.
+- A box that already holds other ports (typed or saved) is left alone, with a **Use …** button to take the found
+  ones.
+- The unsaved badge counts only the boxes on screen whose text differs from what is saved.
+- The help text says what an empty box means: the ports are found right before every mount and shown in the run
+  log.
+
+**Set ARP and Remove ARP (Network and mounts › Data ports)**
+- Several data ports on one machine need ARP set: each port answers only for its own address
+  (`arp_ignore=1`, `arp_announce=2` for `all` and for each data port). **Set ARP** (per machine, or **Set ARP on
+  all**) shows the exact `sysctl` commands for each machine first and runs them with sudo only after you confirm.
+  **Keep after a reboot** (off by default) also writes `/etc/sysctl.d/90-vast-test-bench-arp.conf`.
+- Set ARP records each machine's values first (once), so **Remove ARP** puts exactly those back (0 where none were
+  recorded) and deletes the app's file in `/etc/sysctl.d`.
+- The commands show in each machine's console and in Logs › Every command on the machines; afterwards the app looks
+  at the machines again, so the ARP warning goes away. The ARP column shows set or not set per machine.
+- This is the one place the app changes a machine's network settings, and only on your click: tests never do it.
+
+**Latency of every read and write (elbencho)**
+- Every elbencho read and write (Auto and Manual, the dataset write too) now runs with
+  `--lat --latpercent --latpercent9s 1`, when the machines' elbencho lists `--latpercent9s` (otherwise the run log
+  says so once and the rounds run without latency).
+- Each round keeps its latency: lowest, average, highest and the percentiles p1, p50, p75, p99 and p99.9.
+- A goal's latency is the middle (median) of the rounds with the best settings, the same rounds as its steady figure.
+- Shown on Live run (Outcome per goal: average and p99; Rounds: average and p99 columns), on each goal's result page
+  (average, p50, p99, p99.9, highest, plus elbencho's own lines) and in the results CSV (`latency_avg_ms`,
+  `latency_p99_ms`, `latency_p99_9_ms`). The PowerPoint and Word reports read the same lines from the result files.
+- The run log adds "latency average …, p99 …" to each round.
+
+**Full log: Copy and Export to .txt**
+- The Live run's **Full log** card has **Copy** (the whole log with its times, to the clipboard) and
+  **Export to .txt** (saved as `vast-test-bench-log-<site>-<plan>-<run id>.txt`, with the site, plan, run and start
+  time at the top).
+
+- English only (other languages held until all bugs are fixed).
+
 ## 2.1.14
 Fixes and requests from a live run: the writes always carry `--blockvarpct 100`, localports follows VAST's RDMA
 example, every command on the machines is logged, the goal chart labels no longer collide, and the version is at

@@ -340,6 +340,18 @@ def steady(rounds: list[dict], proto: str, area: str, best_cfg: dict | None) -> 
             "spread_pct": spread, "repeat": n >= 3}
 
 
+def steady_lat(rounds: list[dict], proto: str, area: str, best_cfg: dict | None) -> dict | None:
+    """The goal's latency, from the same rounds as its steady figure: the median of each latency figure
+    (microseconds) over the finished rounds with the kept settings."""
+    if not best_cfg:
+        return None
+    lats = [r["lat"] for r in rounds if r.get("proto") == proto and r.get("area") == area and r.get("lat")
+            and r.get("status", "done") == "done" and r.get("cfg") == best_cfg]
+    if not lats:
+        return None
+    return {k: round(statistics.median([x[k] for x in lats if k in x]), 1) for k in {k for x in lats for k in x}}
+
+
 def fio_steady(vals: list[float], area: str) -> dict:
     """A fio goal's figure: the median of its timed runs; the spread (lowest to highest, as % of the highest) only
     with 3 or more runs, like the elbencho steady figure."""
@@ -810,6 +822,7 @@ class PlanRunner:
                      repeat=st["repeat"], rounds=res.get("rounds"), settings=kept.get("cfg"),
                      command=kept.get("command"), limit=kept.get("limit") or res.get("limit") or "",
                      run_id=kept.get("run_id"), buffered=res.get("buffered"), dataset=res.get("dataset"))
+            r["lat"] = steady_lat(wb.rounds, r["protocol"], r["area"], kept.get("cfg")) or kept.get("lat") or best.get("lat")
             if res.get("spread_ab"):
                 r["spread_ab"] = res["spread_ab"]
             r["reached"] = bool(r["value"] is not None and r["target"] and r["value"] >= float(r["target"]))

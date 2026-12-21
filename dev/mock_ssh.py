@@ -16,6 +16,7 @@ import asyncssh
 KEY = Path(__file__).with_name(".mock_host_key")
 INSTALLED = {"nano", "nfs-utils"}  # fio and elbencho start "missing"
 UPGRADED: set[str] = set()
+SYSCTL: dict[str, int] = {}     # 2.1.15: ARP values set with sysctl -w (default 0)
 SPREAD: dict[str, bool] = {}     # mount point -> mounted with spread_reads (2.1.13: reads a bit faster)
 MOUNTS: dict[str, str] = {}      # mount point -> fstype (🧪 workbench)
 READ_AHEAD: dict[str, int] = {}
@@ -28,6 +29,10 @@ CPU = [0, 0]                  # busy, total jiffies
 
 
 MY_PORT = 2222
+
+
+def _sc(k: str) -> int:
+    return SYSCTL.get(k, 0)
 
 
 def _nics() -> list[tuple[str, int, str]]:
@@ -58,7 +63,7 @@ def workbench(cmd: str) -> str | None:
     if "@@WB|nproc" in cmd:
         out = ["@@WB|nproc|32", f"@@WB|mem|{64 * 1024 ** 3}", "@@WB|numa|2", "@@WB|cpu|Mock Xeon Gold 6338 @ 2.00GHz",
                "@@WB|kernel|6.8.0-49-generic", "@@WB|elbencho|elbencho 3.0.19", "@@WB|flag|timelimit",
-               "@@WB|flag|livecsv", "@@WB|flag|liveint", "@@WB|flag|hostsfile", "@@WB|flag|blockvarpct", "@@WB|port|0", "@@WB|vastnfs|4.0.32"]
+               "@@WB|flag|livecsv", "@@WB|flag|liveint", "@@WB|flag|hostsfile", "@@WB|flag|blockvarpct", "@@WB|flag|latpercent9s", "@@WB|port|0", "@@WB|vastnfs|4.0.32"]
         for mp in re.findall(r"M=(\S+); S=", cmd):
             mp = mp.strip("'")
             out.append(f"@@WB|mp|{mp}|{'10.20.0.11:/view nfs' if mp in MOUNTS else ''}|{1 if mp in DIRS else 0}|1")
@@ -66,7 +71,7 @@ def workbench(cmd: str) -> str | None:
             out.append("@@WB|route|ens1f0|100000")
         for port in re.findall(r"/dev/tcp/'[^']*'/(\d+)", cmd):
             out.append(f"@@WB|tcp|{port}|ok")
-        out += [f"@@WB|nic|{d}|{'up' if a else 'down'}|{sp}|{a}" for d, sp, a in _nics()] + ["@@WB|rdma|0|missing", "@@WB|arp|0|0|2"]
+        out += [f"@@WB|nic|{d}|{'up' if a else 'down'}|{sp}|{a}" for d, sp, a in _nics()] + ["@@WB|rdma|0|missing", f"@@WB|arp|{_sc('net.ipv4.conf.all.arp_ignore')}|{_sc('net.ipv4.conf.all.arp_announce')}|2"]
         return "\n".join(out) + "\n"
     if "@@LPC|ip -br addr" in cmd:                   # localports found right before mounting (2.1.12)
         out = ["@@LPC|ip -br addr", "lo               UNKNOWN        127.0.0.1/8 ::1/128"]
@@ -76,9 +81,18 @@ def workbench(cmd: str) -> str | None:
         if m:
             out += [f"@@LPC|ip route get {m.group(1)}", f"{m.group(1)} dev ens1f0 src {_nics()[1][2].split('/')[0]} uid 1000", "    cache"]
         return "\n".join(out) + "\n"
+    if "@@ARP|" in cmd:                              # 2.1.15: the ARP values (read-only)
+        keys = re.search(r"for k in (.*?); do", cmd)
+        return "".join(f"@@ARP|{k}|{_sc(k)}\n" for k in shlex.split(keys.group(1))) if keys else ""
+    if "sysctl -w " in cmd:
+        for k, v in re.findall(r"(net\.ipv4\.conf\.[\w/.:@-]+\.arp_(?:ignore|announce))=(\d+)", cmd):
+            SYSCTL[k] = int(v)
+        return "".join(f"{k} = {v}\n" for k, v in re.findall(r"(net\.ipv4\.conf\.[\w/.:@-]+\.arp_\w+)=(\d+)", cmd))
+    if re.search(r"(^|['\s])sysctl net\.ipv4", cmd):
+        return "".join(f"{k} = {_sc(k)}\n" for k in re.findall(r"net\.ipv4\.conf\.[\w/.:@-]+\.arp_\w+", cmd))
     if "@@LP|nic" in cmd:                            # localports: the data ports (2.1.11)
         out = (["@@LP|route|ens1f0"] if "route get" in cmd else []) + [f"@@LP|nic|{d}|{'up' if a else 'down'}|{sp}|{a}" for d, sp, a in _nics()]
-        out += ["@@LP|sysctl|0|0|2", "@@LP|vastnfs|4.0.32"]
+        out += [f"@@LP|sysctl|{_sc('net.ipv4.conf.all.arp_ignore')}|{_sc('net.ipv4.conf.all.arp_announce')}|2", "@@LP|vastnfs|4.0.32"]
         return "\n".join(out) + "\n"
     if "@@NP|iperf3" in cmd:                         # network path check: tools, MTU, path MTU
         out = ["@@NP|iperf3|1", "@@NP|tracepath|1"]
@@ -269,7 +283,17 @@ async def round_elbencho(process, cmd: str) -> None:
         f"{op:<11} Elapsed time     :     {secs}.000s     {secs}.100s\n"
         f"            IOPS             :      {iops:.0f}       {iops * 0.99:.0f}\n"
         f"            Throughput MiB/s :      {mib:.0f}       {mib * 0.99:.0f}\n"
-        f"            Total MiB        :      {mib * secs:.0f}      {mib * secs:.0f}\n---\n")
+        f"            Total MiB        :      {mib * secs:.0f}      {mib * secs:.0f}\n"
+        + (lat_lines(t * qd, b) if "--lat " in cmd + " " else "") + "---\n")
+
+
+def lat_lines(par: int, b: str) -> str:
+    """elbencho --lat --latpercent --latpercent9s 1: latency grows with what is in flight."""
+    avg = (200 if b == "4k" else 900) * (1 + par / 400) * random.uniform(0.95, 1.05)
+    fm = lambda us: f"{us:.0f}us" if us < 1000 else f"{us / 1000:.2f}ms"  # noqa: E731
+    return (f"            IO latency       : [ min={fm(avg * 0.3)} avg={fm(avg)} max={fm(avg * 9)} ]\n"
+            f"            IO lat % us      : [ 1%<={avg * 0.4:.0f} 50%<={avg * 0.9:.0f} 75%<={avg * 1.2:.0f} "
+            f"99%<={avg * 3:.0f} 99.9%<={avg * 5:.0f} ]\n")
 
 
 async def readline(process) -> str:

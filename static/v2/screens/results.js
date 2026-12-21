@@ -508,10 +508,10 @@ tr.rs-steady td:first-child{box-shadow:inset 3px 0 0 var(--cyan)}
       if (!rows.length) { V2.toast(t('No plan results to download yet.')); return; }
       download(`results-${(V2.site && V2.site.name) || 'site'}.csv`.replace(/[^\w.-]+/g, '-'), csv([
         ['plan', 'run_id', 'started', 'finished', 'tool', 'run_status', 'protocol', 'goal', 'unit', 'target', 'steady_value', 'best_single_round',
-          'steady_rounds', 'spread_pct', 'met', 'goal_status', 'minutes', 'limited_by', 'settings', 'command'],
+          'steady_rounds', 'spread_pct', 'latency_avg_ms', 'latency_p99_ms', 'latency_p99_9_ms', 'met', 'goal_status', 'minutes', 'limited_by', 'settings', 'command'],
         ...rows.map(({ x, r }) => { const iops = /iops/.test(r.area), k = iops ? 1 : UNITS[u], cv = (v) => v == null ? '' : +(v * k).toFixed(iops ? 0 : 4);
           return [planName(x), x.run.run_id, x.run.started, x.run.finished, x.run.tool, x.run.status, V2.protoLabel(r.protocol), r.name, iops ? 'IOPS' : u + '/s',
-            cv(r.target), cv(r.value), cv(r.best), r.steady_rounds == null ? '' : r.steady_rounds, r.spread_pct == null ? '' : r.spread_pct, r.reached ? 'yes' : 'no',
+            cv(r.target), cv(r.value), cv(r.best), r.steady_rounds == null ? '' : r.steady_rounds, r.spread_pct == null ? '' : r.spread_pct, ...['avg', 'p99', 'p99.9'].map((k) => (r.lat && r.lat[k] != null ? +(r.lat[k] / 1000).toFixed(3) : '')), r.reached ? 'yes' : 'no',
             r.status, r.minutes, r.limit || '', r.settings ? cfgText(r.settings) : '', r.command || '']; })]), 'text/csv');
     };
     V2.$('#rsJson', main).onclick = () => {
@@ -557,9 +557,9 @@ tr.rs-steady td:first-child{box-shadow:inset 3px 0 0 var(--cyan)}
         const j = await V2.get('/api/results/' + encodeURIComponent(l.id + '.json'), { quiet: true });
         const w = j.workbench || {};
         if (w.proto !== r.protocol || w.area !== r.area) return;
-        const s = (j.summary || [])[0], tot = s && s.totals_last_done;
+        const s = (j.summary || []).find((x) => x.operation === (/^write/.test(r.area) ? 'WRITE' : 'READ')) || (j.summary || [])[0], tot = s && s.totals_last_done;
         const gbs = tot && tot['Throughput MiB/s'] != null ? tot['Throughput MiB/s'] * 1048576 / 1e9 : null, iops = tot ? tot.IOPS : null;
-        rounds.push({ n: w.round, cfg: w.cfg, label: w.label, value: /iops/.test(r.area) ? iops : gbs, status: j.status === 'done' ? 'done' : j.status, run_id: j.run_id, cpu: null });
+        rounds.push({ n: w.round, cfg: w.cfg, label: w.label, value: /iops/.test(r.area) ? iops : gbs, status: j.status === 'done' ? 'done' : j.status, run_id: j.run_id, cpu: null, lat: (s && s.latency) || null });
       } catch (e) { /* skip */ }
     }));
     rounds.sort((p, q) => (p.n || 0) - (q.n || 0));
@@ -675,8 +675,9 @@ tr.rs-steady td:first-child{box-shadow:inset 3px 0 0 var(--cyan)}
         <div class="rs-legend"><span><span class="rs-sw" style="background:var(--cyan)"></span> ${t('rounds with the best settings (the steady figure is their middle)')}</span>
           <span><span class="rs-sw" style="background:#3B4A62"></span> ${t('rounds that tried other settings')}</span></div>
         <details style="margin-top:10px"><summary>${t('Table of rounds')}</summary><div style="overflow-x:auto"><table><thead><tr><th>${t('Round')}</th><th>${t('Settings')}</th>
-          <th class="rs-num">${/iops/.test(r.area) ? 'IOPS' : u + '/s'}</th><th class="rs-num">${t('Machine CPU')}</th><th>${t('Status')}</th></tr></thead><tbody>
+          <th class="rs-num">${/iops/.test(r.area) ? 'IOPS' : u + '/s'}</th><th class="rs-num">${t('Latency average')}</th><th class="rs-num">p99</th><th class="rs-num">${t('Machine CPU')}</th><th>${t('Status')}</th></tr></thead><tbody>
           ${rd.rounds.map((q) => h`<tr class="${steady(q) ? 'rs-steady' : ''}"><td>${q.n}</td><td>${roundText(q)}${q.label ? h`<div class="small muted mono adv-only">${q.label}</div>` : ''}</td><td class="rs-num">${fmtV(r.area, q.value, u)}</td>
+            <td class="rs-num">${q.lat ? V2.fmt.lat(q.lat.avg) : '–'}</td><td class="rs-num">${q.lat ? V2.fmt.lat(q.lat.p99) : '–'}</td>
             <td class="rs-num">${q.cpu ? Object.entries(q.cpu).map(([k, v]) => `${k} ${v}%`).join(', ') : '–'}</td><td>${steady(q) ? t('best settings') : t(q.status || 'done')}</td></tr>`)}
         </tbody></table></div></details>
         ${rd.source === 'files' ? h`<p class="small muted">${t('Rebuilt from the round result files. Machine CPU per round is only kept for the tuner\'s latest run.')}</p>` : ''}`);
@@ -695,7 +696,12 @@ tr.rs-steady td:first-child{box-shadow:inset 3px 0 0 var(--cyan)}
     /* latency, machines */
     const ff = fileFacts(file, r);
     if (ff.clients.length) V2.set(V2.$('#grClients', main), ff.clients.join(', '));
-    V2.set(V2.$('#grLat', main), ff.lat.length ? h`<div class="rs-why">${ff.lat.map((l) => h`<div>${l.client}: ${l.text}</div>`)}</div>`
+    const gl = r.lat || null;
+    V2.set(V2.$('#grLat', main), gl && gl.avg != null ? h`<div class="rs-gl" style="display:flex;gap:22px;flex-wrap:wrap">
+          ${[['avg', t('Average')], ['p50', 'p50'], ['p99', 'p99'], ['p99.9', 'p99.9'], ['max', t('Highest')]].filter(([k]) => gl[k] != null).map(([k, l]) => h`<div><div class="small muted">${l}</div><b style="font-size:18px">${V2.fmt.lat(gl[k])}</b></div>`)}</div>
+        <p class="small muted" style="margin:8px 0 0">${t('Each read or write, as elbencho measured it on the machines (--lat --latpercent --latpercent9s 1). The middle of the rounds with the best settings, like the steady figure; p99 means 99 of 100 reads or writes finished at least this fast.')}</p>
+        ${ff.lat.length ? h`<details style="margin-top:8px"><summary>${t('elbencho\'s own lines for the best round')}</summary><div class="rs-why mono small">${ff.lat.map((l) => h`<div>${l.client}: ${l.text}</div>`)}</div></details>` : ''}`
+      : ff.lat.length ? h`<div class="rs-why">${ff.lat.map((l) => h`<div>${l.client}: ${l.text}</div>`)}</div>`
       : h`<p style="margin:0">${t('Not measured in this run. elbencho reports latency only when latency is switched on for the tuning rounds; fio goals report it.')}</p>`);
     if (ff.per.length > 1) {
       V2.$('#grLat', main).closest('.rs-cols').insertAdjacentHTML('beforeend', h`<section class="tile"><div class="h">${t('Each machine in the best round')}</div>

@@ -1386,26 +1386,44 @@
       const box = $('#dataPorts'); if (!box) return;
       const want = nfsOn().filter(lpOn);
       box.hidden = !want.length; if (!want.length) return;
-      const dirty = Object.keys(lpEdits).filter((n) => lpEdits[n] !== (((LP.clients || []).find((c) => c.name === n) || {}).localports || '')).length;
       const cl = S.clients || [];
+      const saved = (n) => ((LP.clients || []).find((c) => c.name === n) || {}).localports || '';
+      // 2.1.15: the badge counts the boxes on screen whose text differs from what is saved, nothing else
+      const dirty = cl.filter((c) => lpOf(c.name) !== saved(c.name)).length;
       V2.set(box, h`<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><h2 style="flex:1">${t('Data ports')}</h2>
           ${dirty ? pill('warn', t('{0} unsaved', dirty)) : ''}
-          <button class="btn sm" id="lpFind">${t('Find data ports')}</button><button class="btn sm" id="lpSave"${dirty ? '' : raw(' disabled')}>${t('Save data ports')}</button></div>
-        <p class="small muted">${t('Leave a box empty and the app finds that machine\'s data ports right before it mounts (ip -br addr, ibdev2netdev, ip route get to the first address) and writes them in its console. To set them by hand, type the machine\'s data addresses joined by ~ (for example 10.20.1.11~10.20.2.11) and save: a saved value wins. Find data ports shows what the machines have now.')}</p>
-        <div style="overflow-x:auto"><table style="margin-top:8px"><thead><tr><th scope="col">${t('Machine')}</th><th scope="col">${t('Data ports (localports)')}</th><th scope="col">${t('Found on the machine')}</th></tr></thead>
+          <button class="btn sm" id="lpFind">${t('Find data ports')}</button><button class="btn sm" id="lpSave"${dirty ? '' : raw(' disabled')}>${t('Save data ports')}</button>
+          <button class="btn sm" data-arp="set" data-arpall="1">${t('Set ARP on all')}</button><button class="btn sm" data-arp="remove" data-arpall="1">${t('Remove ARP on all')}</button></div>
+        <p class="small muted">${t('An empty box means: the app finds that machine\'s data ports right before every mount (ip -br addr, ibdev2netdev, ip route get to the first address) and shows them in the run log. Find data ports reads the machines now and fills the boxes; click Save data ports to keep those ports, and a saved value is used as it is from then on. To go back to finding them at every mount, empty the box and save.')}</p>
+        <div style="overflow-x:auto"><table style="margin-top:8px"><thead><tr><th scope="col">${t('Machine')}</th><th scope="col">${t('Data ports (localports)')}</th><th scope="col">${t('Found on the machine')}</th><th scope="col">ARP</th></tr></thead>
         <tbody>${cl.map((c) => { const f = lpFound[c.name]; const v = lpOf(c.name);
-          return h`<tr><td><b>${c.name}</b></td><td><input class="in mono" style="min-width:240px" data-lpc="${c.name}" value="${v}" placeholder="${t('found when mounting')}" spellcheck="false"></td>
+          const other = f && f.suggested && v && v !== f.suggested;     // the box holds something else: offer the found value
+          return h`<tr><td><b>${c.name}</b></td><td><input class="in mono" style="min-width:240px" data-lpc="${c.name}" value="${v}" placeholder="${t('empty: found at every mount')}" spellcheck="false">
+            ${other ? h`<button class="btn sm" data-lpuse="${c.name}" style="margin-left:6px">${t('Use {0}', f.suggested)}</button>` : ''}</td>
             <td class="small">${!f ? h`<span class="muted">–</span>` : f.error ? h`${dot('bad')} ${t(f.error)}`
               : h`${dot(f.data_ports.length >= 2 ? 'ok' : 'warn')} ${f.data_ports.length >= 2 ? t('{0} data ports: {1}', f.data_ports.length, f.data_ports.join(', ')) : t('only one data port found')}
                 ${f.suggested ? h`<div class="mono small">localports=${f.suggested}</div>` : ''}${!f.vastnfs ? h` · <span style="color:var(--red)">${t('no VAST NFS driver')}</span>` : ''}
-                ${(f.notes || f.tcp_notes || []).map((x) => h`<div class="small" style="color:var(--amber)">${x}</div>`)}`}</td></tr>`; })}</tbody></table></div>
+                ${(f.notes || f.tcp_notes || []).map((x) => h`<div class="small" style="color:var(--amber)">${x}</div>`)}`}</td>
+            <td class="small" style="white-space:nowrap">${f && !f.error ? h`${(f.notes || []).some((x) => /^ARP is not set/.test(x)) ? h`${dot('warn')} ${t('not set')}` : h`${dot('ok')} ${t('set')}`}<br>` : ''}
+              <button class="btn sm" data-arp="set" data-arpone="${c.name}">${t('Set ARP')}</button> <button class="btn sm" data-arp="remove" data-arpone="${c.name}">${t('Remove ARP')}</button></td></tr>`; })}</tbody></table></div>
         <p class="why" style="margin-top:10px">${t('Several ports on one machine need ARP set on that machine (arp_ignore=1, arp_announce=2), over TCP and RDMA alike. The environment check warns when it is not set.')}
           ${want.some((x) => transportOf(cur(x.sec, 'options')) === 'tcp') ? ' ' + t('Over TCP they also need source-based routing: a routing rule per port.') : ''}</p>`);
       V2.$$('[data-lpc]', box).forEach((el) => { el.onchange = () => { lpEdits[el.dataset.lpc] = el.value.trim(); drawPorts(); drawSettings(); }; });
+      V2.$$('[data-arp]', box).forEach((b) => { b.onclick = () => arpDialog(b.dataset.arp, b.dataset.arpone ? [b.dataset.arpone] : cl.map((c) => c.name)); });
+      V2.$$('[data-lpuse]', box).forEach((b) => { b.onclick = () => { const n = b.dataset.lpuse; lpEdits[n] = lpFound[n].suggested; drawPorts(); drawSettings(); }; });
       $('#lpFind').onclick = (e) => busy(e.currentTarget, t('Reading the machines…'), async () => {
         const r = await V2.post('/api/v2/localports/detect', { clients: cl.map((c) => c.name) }).catch(() => null);
-        for (const c of (r && r.clients) || []) lpFound[c.name] = c;   // shown only: a mount finds them again, saved values win
+        let filled = 0, kept = 0;
+        for (const c of (r && r.clients) || []) {
+          lpFound[c.name] = c;
+          if (!c.suggested) continue;
+          // 2.1.15: fill the box, unless it holds something typed here or saved that differs (then a Use button offers it)
+          const now = lpOf(c.name);
+          if (!now || now === c.suggested) { lpEdits[c.name] = c.suggested; filled++; } else kept++;
+        }
         drawPorts(); drawSettings();
+        if (filled) V2.toast(t('Found data ports filled in for {0} machine(s). Click Save data ports to keep them.', filled), 'ok');
+        if (kept) V2.toast(t('{0} machine(s) already have other ports in their box: use the Use button to take the found ones.', kept));
       });
       $('#lpSave').onclick = (e) => busy(e.currentTarget, t('Saving…'), async () => {
         for (const [n, v] of Object.entries(lpEdits)) {
@@ -1414,6 +1432,50 @@
         ES = await V2.get('/api/elbencho-settings', q).catch(() => ES);     // the file changed: keep Save mount settings in step
         V2.toast(t('Data ports saved. Mount again to use them.'), 'ok'); drawPorts(); drawSettings();
       });
+    }
+
+    /* ---- 2.1.15 Set ARP / Remove ARP: only on the user's click, after showing the exact commands per machine */
+    async function arpDialog(action, names) {
+      const set = action === 'set';
+      let persist = false, plan = null;
+      const d = V2.dialog(set ? t('Set ARP for several data ports?') : t('Remove the ARP settings?'), h`<div id="arpBody"><p class="muted">${t('Reading the machines…')}</p></div>`, { wide: true });
+      const body = () => V2.$('#arpBody', d);
+      const load = async () => {
+        V2.set(body(), h`<p class="muted">${t('Reading the machines…')}</p>`);
+        try { plan = (await V2.post('/api/v2/arp/preview', { clients: names, action, persist })).clients; } catch (e) { plan = null; }
+        draw();
+      };
+      const draw = () => {
+        if (!plan) { V2.set(body(), h`<p style="color:var(--red)">${t('Could not read the machines.')}</p>`); return; }
+        const ok = plan.filter((p) => !p.error);
+        V2.set(body(), h`<p class="lead">${set ? t('Each listed port will answer ARP only for its own address (arp_ignore=1, arp_announce=2), which localports needs. The machine\'s current values are recorded first, so Remove ARP can put them back.')
+            : t('Puts back the values each machine had before Set ARP (0 where none were recorded) and deletes the app\'s file in /etc/sysctl.d.')}</p>
+          ${set ? h`<label class="row" style="border:0"><input type="checkbox" id="arpKeep" ${persist ? V2.raw('checked') : ''}> <b>${t('Keep after a reboot')}</b>
+            <span class="small muted">${t('Also writes /etc/sysctl.d/90-vast-test-bench-arp.conf. Without it, the settings last until the machine restarts.')}</span></label>` : ''}
+          ${plan.map((p) => h`<div style="margin-top:12px"><b>${p.name}</b> ${p.error ? h`<span class="pill bad">${t(p.error)}</span>`
+            : h`<span class="small muted">${p.devs.length ? t('data ports: {0}', p.devs.join(', ')) : t('no data port found: only the "all" values change')} · ${p.is_set ? t('ARP is set now') : t('ARP is not set now')}${p.sudo ? ' · sudo' : ''}</span>
+              <div style="margin-top:6px">${V2.cmdCard(p.commands.join('\n'), { title: set ? t('Set ARP on {0}', p.name) : t('Remove ARP on {0}', p.name), keys: false })}</div>`}</div>`)}
+          <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:16px"><button class="btn" id="arpNo">${t('Cancel')}</button>
+            <button class="${set ? 'pri' : 'danger'}" id="arpYes" ${ok.length ? '' : V2.raw('disabled')}>${set ? V2.plural(ok.length, 'Set ARP on {0} machine', 'Set ARP on {0} machines') : V2.plural(ok.length, 'Remove ARP on {0} machine', 'Remove ARP on {0} machines')}</button></div>`);
+        const keep = V2.$('#arpKeep', d); if (keep) keep.onchange = () => { persist = keep.checked; load(); };
+        V2.$('#arpNo', d).onclick = () => d.done();
+        V2.$('#arpYes', d).onclick = async (e) => {
+          e.currentTarget.disabled = true;
+          let r = null;
+          try { r = await V2.post('/api/v2/arp/apply', { clients: ok.map((p) => p.name), action, persist }); } catch (err) { d.done(); return; }
+          V2.set(body(), h`<p class="muted">${t('Running on {0}… each command is in its console and in Logs.', r.clients.join(', '))}</p>`);
+          let run = null;
+          for (let i = 0; i < 60; i++) { await new Promise((res) => setTimeout(res, 700)); run = await V2.get('/api/runs/' + encodeURIComponent(r.run_id), { quiet: true }).catch(() => null); if (run && run.status !== 'running') break; }
+          d.done();
+          const failed = run && (run.clients || []).filter((c) => c.status !== 'ok' && c.status !== 'done');
+          V2.toast(!run ? t('Still running: look in Logs.') : failed && failed.length ? t('ARP change failed on {0}: see Logs.', failed.map((c) => c.client).join(', '))
+            : set ? t('ARP is set. Looking at the machines again…') : t('ARP settings removed. Looking at the machines again…'), failed && failed.length ? 'bad' : 'ok');
+          const again = await V2.post('/api/v2/localports/detect', { clients: Object.keys(lpFound).length ? Object.keys(lpFound) : names }).catch(() => null);
+          for (const c of (again && again.clients) || []) lpFound[c.name] = c;
+          drawPorts(); drawChecks();
+        };
+      };
+      load();
     }
 
     /* ---- suggestions from the tuning advisor (VAST guides) */

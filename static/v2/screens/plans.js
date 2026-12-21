@@ -378,7 +378,7 @@
     };
     const elbCmd = (e, write) => ['elbencho', '--hostsfile "$HOME/.vast-test-bench/workbench.hosts"', write ? '-w' : '-r',
       '-t ' + e.threads, '-b ' + e.block, '-s ' + e.size_g + 'g', +e.iodepth > 1 ? '--iodepth ' + e.iodepth : '',
-      e.direct && !elbTarget(e).s3 ? '--direct' : '', e.rand ? '--rand' : '', write ? '--blockvarpct ' + e.blockvarpct : '',
+      e.direct && !elbTarget(e).s3 ? '--direct' : '', e.rand ? '--rand' : '', write ? '--blockvarpct ' + e.blockvarpct : '', '--lat --latpercent --latpercent9s 1',
       '--timelimit ' + (+s.round_seconds || 60), elbTarget(e).path].filter(Boolean).join(' ');
     const elbLive = () => {
       const e = s.elbencho, n = Math.max(1, s.clients.length), total = (+e.files || 0) * (+e.size_g || 0) * GiB;

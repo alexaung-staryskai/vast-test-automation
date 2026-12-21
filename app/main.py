@@ -19,6 +19,7 @@ from pydantic import BaseModel
 from . import config, config_store, ipam, packages, results, sites, units
 from . import vperfcheck as vpc
 from . import journal
+from . import arp as arpm
 from .tenants import SecretVault, TenantStore, build_record
 from . import elbencho_s3 as es3
 from . import elbencho_settings
@@ -3581,6 +3582,70 @@ async def v2_detect_localports(b: LocalPortsDetectIn) -> dict:
                     "data_ports": [devs.get(ip, ip) for ip in d["ports"]], "suggested": d["spec"],
                     "notes": d["notes"] + lpm.arp_notes(f["sysctl"]) + lpm.tcp_notes(f["sysctl"]), "log": lpm.detect_log(d)})
     return {"clients": out}
+
+
+class ArpIn(BaseModel):
+    clients: list[str] = []
+    action: str = "set"          # set | remove
+    persist: bool = False        # set: also write /etc/sysctl.d so it lasts after a reboot
+
+
+async def _arp_plan(b: ArpIn) -> list[dict]:
+    """Per machine: its data ports, the current ARP values (read-only) and the exact commands Set or Remove would run."""
+    if b.action not in ("set", "remove"):
+        raise HTTPException(400, "action: set or remove")
+    ips = state.provisioner.vip_ips() if state.provisioner else []
+    store = arpm.Store(results.RESULTS_DIR / ".arp-original.json")
+    out = []
+    for name in b.clients or [c.get("name") for c in state.cfg.get("clients") or []]:
+        s = next((x for x in state.sessions.sessions.values() if (x.origin or x.client.get("name")) == name and x.status == "connected"), None)
+        if not s:
+            out.append({"name": name, "error": "not connected"})
+            continue
+        rc, text = await vpc._sh(s, lpm.detect_script(ips[0] if ips else None), timeout=30)
+        f = lpm.parse_detect(text)
+        devs = [n["dev"] for n in lpm.data_ports(f["nics"], f["route"], s.client.get("host"))]
+        rc, text = await vpc._sh(s, arpm.read_script(devs), timeout=30)
+        cur = arpm.parse_read(text)
+        orig = (store.load().get(name) or {})
+        cmds = arpm.set_commands(devs, b.persist) if b.action == "set" else arpm.remove_commands(devs, orig)
+        out.append({"name": name, "sid": s.id, "devs": devs, "current": cur, "is_set": arpm.is_set(cur, devs),
+                    "original": orig, "commands": cmds, "sudo": s.use_sudo})
+    return out
+
+
+@app.post("/api/v2/arp/preview")
+async def v2_arp_preview(b: ArpIn) -> dict:
+    """What Set ARP or Remove ARP would run on each machine (read-only)."""
+    journal.SOURCE.set(f"{'Set' if b.action == 'set' else 'Remove'} ARP (looking first)")
+    return {"clients": await _arp_plan(b)}
+
+
+@app.post("/api/v2/arp/apply")
+async def v2_arp_apply(b: ArpIn) -> dict:
+    """Run Set ARP or Remove ARP on the machines the user confirmed, with sudo, as one run (console and Logs). Set first
+    records each machine's values; Remove puts them back and forgets them. Never called by a test."""
+    _no_plan_running()
+    label = "Set ARP" if b.action == "set" else "Remove ARP"
+    journal.SOURCE.set(f"{label} (button)")
+    plan = [p for p in await _arp_plan(b) if not p.get("error")]
+    if not plan:
+        raise HTTPException(400, "No connected machine to change")
+    store = arpm.Store(results.RESULTS_DIR / ".arp-original.json")
+    for p in plan:
+        if b.action == "set":
+            store.remember(p["name"], {k: v for k, v in p["current"].items()})
+        else:
+            store.forget(p["name"])
+    group = {"id": "arp", "label": label + (" (kept after reboot)" if b.action == "set" and b.persist else ""),
+             "sudo": True, "delay_between_commands_seconds": 0, "command_timeout_seconds": 60,
+             "per_session": {p["sid"]: [{"run": c, "display": c} for c in p["commands"]] for p in plan}}
+    try:
+        run = state.sessions.start_run(state.cfg, group, [p["sid"] for p in plan], _ctx_for,
+                                       _masked_vars(state.provisioner.effective_vars(state.cfg, state.vars)))
+    except ValueError as e:
+        raise HTTPException(409, str(e))
+    return {"run_id": run["run_id"], "clients": [p["name"] for p in plan]}
 
 
 @app.get("/api/v2/sites")

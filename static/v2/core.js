@@ -57,7 +57,11 @@
     when: (ts) => { if (!ts) return '–'; const d = V2.date(ts); return d ? d.toLocaleString(V2.locale()) : String(ts); },
     day: (ts) => { const d = V2.date(ts); return d ? d.toLocaleDateString(V2.locale(), { day: 'numeric', month: 'short' }) : '–'; },
     mins: (m) => m == null ? '–' : m >= 60 ? V2.t('{0} h {1} min', Math.floor(m / 60), Math.round(m % 60)) : V2.t('{0} min', Math.round(m)),
+    /* latency, given in microseconds (elbencho's unit): 850 µs, 1.48 ms, 1.20 s */
+    lat: (us) => us == null ? '–' : +us < 1000 ? Math.round(us) + ' µs' : +us < 1e6 ? (us / 1000).toFixed(2) + ' ms' : (us / 1e6).toFixed(2) + ' s',
   };
+  /* "average 1.48 ms · p99 3.81 ms" from {avg, p99, ...}, or '' */
+  V2.latText = (l) => (l && l.avg != null ? V2.t('average {0} · p99 {1}', V2.fmt.lat(l.avg), V2.fmt.lat(l.p99)) : '');
   /* A goal's name built here, so it follows the language (the plan stores an English name). */
   const GOAL_NAMES = { read_tp: '{0} read throughput', write_tp: '{0} write throughput', read_iops: '{0} read IOPS', write_iops: '{0} write IOPS' };
   V2.goalName = (g) => (g && GOAL_NAMES[g.area] && g.protocol ? V2.t(GOAL_NAMES[g.area], V2.protoLabel(g.protocol)) : (g && g.name) || '');

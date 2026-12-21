@@ -180,6 +180,12 @@ for tool, plan, limit in plans:
     if tool == "elbencho":      # 2.1.14: auto mode writes carry --blockvarpct 100 too
         wcmd = next((g.get("command") or "" for g in run.get("results") or [] if g["area"].startswith("write")), "")
         ok("--blockvarpct 100" in wcmd, f"{tool}: the write command has --blockvarpct 100: {wcmd[-160:]}")
+    if tool.startswith("elbencho"):      # 2.1.15: latency on every read and write, kept per goal
+        cmds = [g.get("command") or "" for g in run.get("results") or []]
+        ok(cmds and all("--lat --latpercent --latpercent9s 1" in x for x in cmds),
+           f"{tool}: every goal's command has --lat --latpercent --latpercent9s 1")
+        lats = [(g["name"], (g.get("lat") or {}).get("avg"), (g.get("lat") or {}).get("p99")) for g in run.get("results") or []]
+        ok(lats and all(a and p for _, a, p in lats), f"{tool}: every goal has an average and a p99 latency: {lats}")
     if tool == "elbencho manual":
         cmds = [g.get("command") or "" for g in run.get("results") or []]
         ok(all("-t 16 " in x and "--iodepth 2" in x and "file{1..8}" in x for x in cmds) and cmds

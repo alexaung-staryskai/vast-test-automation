@@ -76,17 +76,8 @@ def parse_latency(metrics: dict) -> dict | None:
     """elbencho --lat --latpercent: 'IO latency : [ min=440us avg=1.48ms max=27.1ms ]' and
     'IO lat % us : [ 1%<=576 50%<=1216 75%<=1920 99%<=3808 99.9%<=4928 ]'. Returns microseconds:
     {min, avg, max, p1, p50, p75, p99, p99.9} (whatever is present)."""
-    import re
-    out: dict[str, float] = {}
-    raw = str((metrics.get("IO latency") or {}).get("raw") or "")
-    for k in ("min", "avg", "max"):
-        m = re.search(rf"\b{k}=([\d.]+)\s*(ns|us|µs|ms|s)\b", raw)
-        if m:
-            out[k] = float(m.group(1)) * _LAT_UNIT[m.group(2)]
-    raw = str((metrics.get("IO lat % us") or {}).get("raw") or "")
-    for pct, v in re.findall(r"([\d.]+)%<=([\d.]+)", raw):
-        out[f"p{pct}"] = float(v)
-    return out or None
+    from .elbencho import latency
+    return latency(metrics)
 
 
 def _combine_latency(per_client: dict[str, dict], weights: dict[str, float | None]) -> dict | None:
