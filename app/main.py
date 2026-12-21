@@ -106,6 +106,8 @@ def _read_version() -> str:
 APP_VERSION = _read_version()   # the version this server process is running
 
 NO_SITE_MSG = "No test site is open: open one on All sites"
+# the endpoints that work with no test site open: the site list (classic and v2 home), the version and restart
+SITE_FREE_PATHS = ("/api/sites", "/api/v2/sites", "/api/version", "/api/restart")
 
 state = State()
 app = FastAPI(title="VAST Testing Automation", version=APP_VERSION)
@@ -218,7 +220,7 @@ STATIC = ROOT / "static"
 async def require_site(request, call_next):
     """Everything except the test-site endpoints needs an open test site."""
     path = request.url.path
-    if path.startswith("/api/") and not path.startswith(("/api/sites", "/api/version", "/api/restart")) and state.site is None:
+    if path.startswith("/api/") and not path.startswith(SITE_FREE_PATHS) and state.site is None:
         return JSONResponse({"detail": NO_SITE_MSG, "code": "no_site"}, status_code=409)
     return await call_next(request)
 

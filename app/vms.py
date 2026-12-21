@@ -18,6 +18,24 @@ def now_iso() -> str:
     return datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds")
 
 
+def token_expired(r: httpx.Response) -> bool:
+    """True when the VMS turned a request away because its login (the bearer token) has expired or is no longer valid:
+    HTTP 401, or HTTP 403 whose body says token_not_valid (what VMS answers for an expired access token)."""
+    if r.status_code == 401:
+        return True
+    if r.status_code != 403:
+        return False
+    try:
+        body = r.json()
+    except ValueError:
+        return "token_not_valid" in (r.text or "")
+    if isinstance(body, dict):
+        msgs = body.get("messages") or []
+        return body.get("code") == "token_not_valid" or any(
+            isinstance(m, dict) and m.get("token_type") in ("access", "refresh") for m in msgs)
+    return False
+
+
 class VMSClient:
     _bearer_cache: dict[str, str] = {}
 
@@ -64,7 +82,8 @@ class VMSClient:
             if body is not None and method.upper() not in ("GET", "DELETE"):
                 kwargs["json"] = body
             r = await client.request(method.upper(), url, **kwargs)
-            if r.status_code == 401 and self.auth_type == "bearer":  # expired JWT
+            if self.auth_type == "bearer" and token_expired(r):
+                # the cluster ended the login (VMS answers 403 token_not_valid, others 401): log in again once
                 kwargs["headers"] = await self._headers(client, refresh=True)
                 r = await client.request(method.upper(), url, **kwargs)
         try:

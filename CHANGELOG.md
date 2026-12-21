@@ -5,7 +5,29 @@ Bump it with every change you push: **major** for changes that break existing si
 **minor** for new features, **patch** for fixes and docs.
 
 ## 2.1.8
-Fix for goal marks that sat in different places for equal goals, reported on 2.1.7.
+Three fixes reported on 2.1.7: an expired cluster login, an empty All sites screen, and goal marks that sat in
+different places for equal goals.
+
+**The cluster login expired and was never renewed**
+- **Cause:** with username and password, the app logs in to VMS once and reuses that login. When VMS expired it,
+  VMS answered `403 token_not_valid` ("Token is expired"), and the app only logged in again on `401`, so every call
+  to the cluster failed (for example the site teardown) until the app was restarted.
+- **Fix:** on `401`, or `403` that says the token is not valid, the app logs in again and retries the request once.
+  A plain "no permission" `403` is not retried.
+- **Workaround in 2.1.7:** restart the app (App settings > Restart app), then try again.
+- Tests: `tests/test_v218.py`.
+
+**All sites said "No test site is open" and showed no sites**
+- **Cause:** the new All sites screen reads `/api/v2/sites`, which the server only answered while a site was open.
+  Starting the app with a plain `./run.sh`, or removing the open site, left none open, so the screen failed. The
+  sites themselves were never touched: they stay in the `sites` folder, which updates do not change.
+- **Fix:** `/api/v2/sites` works with no site open, like the classic site list.
+- **Workaround in 2.1.7:** click "Use the classic screens", open the site there, then go back to the new screens;
+  or start the app with the site named: `./run.sh sites/<folder>`.
+- Tests: `tests/test_v218.py` and `tests/ui_nosite.js` (All sites, New site, Plan templates, Recycle bin and App
+  settings with no site open, and opening a site from All sites).
+
+**Goal marks in different places for equal goals**
 - **Cause:** in the presenter view, the "Results against goals" page scaled each bar to its own result, so two
   goals of 8 GB/s put their black marks in different places and a bigger goal could sit further left.
 - **Fix:** every bar of one unit now shares one scale, from 0 to a round number above the largest result or goal:
