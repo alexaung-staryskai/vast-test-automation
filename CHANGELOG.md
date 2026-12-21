@@ -4,6 +4,19 @@ The app's version is in [`VERSION`](VERSION) and shows next to the title in the 
 Bump it with every change you push: **major** for changes that break existing sites or configs,
 **minor** for new features, **patch** for fixes and docs.
 
+## 2.1.9
+Fix for Connect all failing on the first click, reported on 2.1.8.
+- **Cause:** on the Machines screen, Connect all (and a machine's own Connect button) opened a new console for each
+  machine and then checked at once whether it was connected. A new console only signs in when a page asks it to,
+  so the check saw it as not connected and showed "could not connect". The second click asked the console to
+  reconnect, which signs in and waits, so it worked.
+- **Fix:** Connect all now asks each new console to connect and waits for the sign-in, so one click is enough. When a
+  machine still can't connect, the message adds the reason.
+- **Workaround in 2.1.8:** click Connect all a second time.
+- The step labels "partly done" and "needs attention" on the setup steps are now translated in all 7 languages.
+- Test: `tests/ui_connect.js` closes every console, clicks Connect all once and checks both machines connect with no
+  error (it fails on 2.1.8).
+
 ## 2.1.8
 Three fixes reported on 2.1.7: an expired cluster login, an empty All sites screen, and goal marks that sat in
 different places for equal goals.

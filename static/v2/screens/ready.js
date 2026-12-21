@@ -896,14 +896,17 @@
       const ids = [];
       for (const n of names) {
         let s = S.sess(n);
+        let err = '';
         try {
-          if (!s) s = await V2.post('/api/sessions', { client: n });
-          else if (s.status !== 'connected') s = await V2.post('/api/sessions/' + s.id + '/reconnect');
-        } catch (e) { continue; }
-        for (let i = 0; i < 20 && s && s.status === 'connecting'; i++) {
+          /* a new console only connects when asked: Reconnect connects it and waits for the sign-in (2.1.9) */
+          if (!s) s = await V2.post('/api/sessions', { client: n }, { quiet: true });
+          if (s.status !== 'connected') s = await V2.post('/api/sessions/' + s.id + '/reconnect', {}, { quiet: true });
+        } catch (e) { err = errText(e); }
+        for (let i = 0; i < 20 && s && ['new', 'connecting'].includes(s.status); i++) {
           await sleep(500); const all = await V2.get('/api/sessions', { quiet: true }).catch(() => []); s = all.find((x) => x.id === s.id) || s;
         }
-        if (s && s.status === 'connected') ids.push(s.id); else V2.toast(t('{0}: could not connect. Use Details › Test sign-in step by step to see why.', n), 'bad');
+        if (s && s.status === 'connected') ids.push(s.id);
+        else V2.toast(t('{0}: could not connect. Use Details › Test sign-in step by step to see why.', n) + (err ? ' (' + err + ')' : ''), 'bad');
       }
       S.sessions = await V2.get('/api/sessions', { quiet: true }).catch(() => S.sessions);
       return ids;
