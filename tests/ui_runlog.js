@@ -46,6 +46,15 @@ const waitFor = async (fn, ms = 15000) => { const end = Date.now() + ms; let v; 
   check('the saved file is plain text', blob && blob.type === 'text/plain');
   const lat = await waitFor(() => [...doc.querySelectorAll('#rrounds th')].some((th) => /Latency average/.test(th.textContent)));
   check('the rounds table has latency columns', !!lat);
+  const wb = await (await fetch(new URL('/api/workbench?since=0', base))).json();
+  if ((wb.rounds || []).some((r) => r.kind === 'baseline')) {     // 2.1.16
+    const baseRows = await waitFor(() => doc.querySelectorAll('#rrounds tr.rd-base').length && doc.querySelectorAll('#rrounds tr.rd-base'));
+    check('baseline rounds are highlighted with a baseline mark', baseRows && [...baseRows].some((tr) => /baseline/.test(tr.textContent)));
+    const nSpread = (wb.rounds || []).filter((r) => r.spread && (r.spread.reads || r.spread.writes)).length;
+    const marks = doc.querySelectorAll('#rrounds tbody .pill.spread').length;
+    check('rounds with spread_reads/spread_writes on the mount are marked', marks === nSpread, `${marks} marks, ${nSpread} rounds`);
+    check('a legend explains the marks', /the goal's first measurement/.test(($('#rrounds') || {}).textContent || ''));
+  } else console.log('(no rounds with a kind yet: run tests/e2e_mock.py first for the 2.1.16 checks)');
   const errs = errors.filter((e) => !/Not implemented: HTMLCanvasElement/.test(e));
   check('no page errors', !errs.length, errs.join(' / '));
   dom.window.close();

@@ -165,3 +165,9 @@ mark.lg-err{display:inline-block;width:100%;background:#3A1518;color:#FCA5A5;bor
 @keyframes vtb-pulse{50%{opacity:.35}}
 @media (prefers-reduced-motion:reduce){.act-now .dot{animation:none}}
 a.pri[aria-busy=true]{text-decoration:none}
+
+/* 2.1.16: rounds tables - a goal's baseline round, and rounds on a mount with spread_reads/spread_writes */
+tr.rd-base td{background:rgba(245,158,11,.10)}
+tr.rd-base td:first-child{box-shadow:inset 3px 0 0 #F59E0B}
+.pill.spread{background:#102A43;color:#93C5FD}
+.pill.base{background:#3A2A0C;color:#FCD34D}

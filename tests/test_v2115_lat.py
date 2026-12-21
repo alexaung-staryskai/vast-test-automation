@@ -72,3 +72,9 @@ def test_goal_latency_is_the_middle_of_the_steady_rounds():
 
 def test_lat_text():
     assert wbm.lat_text(850) == "850 µs" and wbm.lat_text(1480) == "1.48 ms" and wbm.lat_text(None) == "-"
+
+
+def test_mount_spread():
+    assert wbm.mount_spread("vers=3,nconnect=16,spread_reads,spread_writes") == {"reads": True, "writes": True}
+    assert wbm.mount_spread("vers=3,spread_writes") == {"reads": False, "writes": True}
+    assert wbm.mount_spread("") == {"reads": False, "writes": False}

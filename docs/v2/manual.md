@@ -359,6 +359,10 @@ A goal's minutes, divided by the round length, is about the number of rounds it 
 A throughput goal needs about 10 to 12 rounds: a baseline, 1 to 3 thread steps, 1 to 3 queue-depth steps, 3 block
 sizes, 1 buffered round, and at least 2 rounds at the best settings for a steady figure.
 
+In the Rounds tables (Live run, and each goal's result page), the baseline round is highlighted in amber. A blue
+**spread_reads + spread_writes** mark shows the rounds whose NFS mount had those options, and a **comparison** mark
+shows the rounds of the with / without spread_reads and spread_writes comparison.
+
 **Recommended minimum time per goal:**
 
 | Goal | Minutes |

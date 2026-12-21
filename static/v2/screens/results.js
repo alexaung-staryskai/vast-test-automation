@@ -559,7 +559,8 @@ tr.rs-steady td:first-child{box-shadow:inset 3px 0 0 var(--cyan)}
         if (w.proto !== r.protocol || w.area !== r.area) return;
         const s = (j.summary || []).find((x) => x.operation === (/^write/.test(r.area) ? 'WRITE' : 'READ')) || (j.summary || [])[0], tot = s && s.totals_last_done;
         const gbs = tot && tot['Throughput MiB/s'] != null ? tot['Throughput MiB/s'] * 1048576 / 1e9 : null, iops = tot ? tot.IOPS : null;
-        rounds.push({ n: w.round, cfg: w.cfg, label: w.label, value: /iops/.test(r.area) ? iops : gbs, status: j.status === 'done' ? 'done' : j.status, run_id: j.run_id, cpu: null, lat: (s && s.latency) || null });
+        rounds.push({ n: w.round, cfg: w.cfg, label: w.label, value: /iops/.test(r.area) ? iops : gbs, status: j.status === 'done' ? 'done' : j.status, run_id: j.run_id, cpu: null, lat: (s && s.latency) || null,
+          kind: w.kind || '', spread: w.spread || null });
       } catch (e) { /* skip */ }
     }));
     rounds.sort((p, q) => (p.n || 0) - (q.n || 0));
@@ -676,10 +677,10 @@ tr.rs-steady td:first-child{box-shadow:inset 3px 0 0 var(--cyan)}
           <span><span class="rs-sw" style="background:#3B4A62"></span> ${t('rounds that tried other settings')}</span></div>
         <details style="margin-top:10px"><summary>${t('Table of rounds')}</summary><div style="overflow-x:auto"><table><thead><tr><th>${t('Round')}</th><th>${t('Settings')}</th>
           <th class="rs-num">${/iops/.test(r.area) ? 'IOPS' : u + '/s'}</th><th class="rs-num">${t('Latency average')}</th><th class="rs-num">p99</th><th class="rs-num">${t('Machine CPU')}</th><th>${t('Status')}</th></tr></thead><tbody>
-          ${rd.rounds.map((q) => h`<tr class="${steady(q) ? 'rs-steady' : ''}"><td>${q.n}</td><td>${roundText(q)}${q.label ? h`<div class="small muted mono adv-only">${q.label}</div>` : ''}</td><td class="rs-num">${fmtV(r.area, q.value, u)}</td>
+          ${rd.rounds.map((q) => h`<tr class="${[steady(q) ? 'rs-steady' : '', q.kind === 'baseline' ? 'rd-base' : ''].join(' ')}"><td>${q.n}</td><td>${roundText(q)}${V2.roundMarks(q)}${q.label ? h`<div class="small muted mono adv-only">${q.label}</div>` : ''}</td><td class="rs-num">${fmtV(r.area, q.value, u)}</td>
             <td class="rs-num">${q.lat ? V2.fmt.lat(q.lat.avg) : '–'}</td><td class="rs-num">${q.lat ? V2.fmt.lat(q.lat.p99) : '–'}</td>
             <td class="rs-num">${q.cpu ? Object.entries(q.cpu).map(([k, v]) => `${k} ${v}%`).join(', ') : '–'}</td><td>${steady(q) ? t('best settings') : t(q.status || 'done')}</td></tr>`)}
-        </tbody></table></div></details>
+        </tbody></table></div>${V2.roundLegend()}</details>
         ${rd.source === 'files' ? h`<p class="small muted">${t('Rebuilt from the round result files. Machine CPU per round is only kept for the tuner\'s latest run.')}</p>` : ''}`);
     } else {
       V2.set(box, h`<p class="muted" style="margin:0">${run.tool === 'fio'

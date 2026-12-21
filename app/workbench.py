@@ -304,6 +304,12 @@ def fmt_bytes(n: float | None) -> str:
     return str(n)
 
 
+def mount_spread(opts: str) -> dict:
+    """Whether a mount's options carry spread_reads and spread_writes (VAST NFS driver)."""
+    o = str(opts or "").split(",")
+    return {"reads": "spread_reads" in o, "writes": "spread_writes" in o}
+
+
 def lat_text(us: float | None) -> str:
     """Microseconds as people read them: 850 µs, 1.48 ms, 1.2 s."""
     if us is None:
@@ -1893,13 +1899,18 @@ class Workbench:
 
     async def _round(self, p: str, area: str, cfg: dict, sessions: list, ds: dict, timelimit: int | None,
                      label: str, s3: dict | None) -> dict | None:
-        """One elbencho run from the coordinator, saved as a performance run. Returns the round, or None if it failed."""
+        """One elbencho run from the coordinator, saved as a performance run. Returns the round, or None if it failed.
+        self._kind, set just before the call: "baseline" (a goal's first measurement), "spread_ab" (a round of the
+        spread_reads,spread_writes comparison) or ""."""
         coord = sessions[0]
+        kind, self._kind = getattr(self, "_kind", ""), ""
+        spread = mount_spread(self._options(p)) if p != "s3" else None
         cmd, display = self._cmd(p, area, cfg, ds, timelimit, s3)
         n = len(self.rounds) + 1
         rd: dict[str, Any] = {"n": n, "proto": p, "area": area, "label": label, "cfg": dict(cfg), "command": display,
                               "start": time.time(), "end": None, "value": None, "gbs": None, "iops": None,
                               "status": "running", "limit": "", "run_id": None, "lat": None,
+                              "kind": kind, "spread": spread,
                               "target": target_for(self.settings, p, area)}
         self.rounds.append(rd)
         self.stage = {**self.stage, "area": area, "round": n}
@@ -1912,6 +1923,7 @@ class Workbench:
 
         async def post(run: dict) -> None:
             run["workbench"] = {"proto": p, "area": area, "round": n, "label": label, "cfg": dict(cfg),
+                                "kind": rd.get("kind") or "", "spread": spread,
                                 "target": rd["target"], "clients": [x.client["name"] for x in sessions]}
             for row in run.get("summary") or []:
                 row["clients"] = [x.client["name"] for x in sessions]    # elbencho already added the services up
@@ -2065,6 +2077,7 @@ class Workbench:
             if "write_tp" in todo and not man:
                 first["area"] = "write_tp"
                 first["value"] = first["gbs"]
+                first["kind"] = "baseline"          # the dataset write is write throughput's first measurement
                 self._result(p, "write_tp", first)
             # the protocol's clock starts after the dataset is written
             end = self._deadline(budget)
@@ -2180,6 +2193,7 @@ class Workbench:
                 if self._stop or self._skip or (not force and not can(kind not in ("baseline", "confirm"))):
                     return None
             tl = rs if force else int(max(10, min(rs, self._left(end) - 15)))
+            self._kind = "baseline" if kind == "baseline" else ""      # read by _round
             rd = await self._round(p, a, cfg, sessions, ds, tl, f"{label} · t={cfg['threads']} qd={cfg['iodepth']} "
                                    f"b={cfg['block']}{'' if cfg.get('direct') or p == 's3' else ' buffered'}", s3)
             if rd:
@@ -2408,6 +2422,7 @@ class Workbench:
                     break
                 if i:
                     await self._cool(self.settings["cooldown"]["round"], "between rounds")
+                self._kind = "spread_ab"                                  # read by _round
                 rd = await self._round(p, a, cfg, sessions, ds, rs,
                                        f"{AREAS[a][0].lower()} · {'without' if has else 'with'} spread_reads,spread_writes"
                                        f" ({i + 1} of {AB_ROUNDS})", None)

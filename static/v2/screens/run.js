@@ -230,11 +230,11 @@
         : h`<div class="small muted">${run.tool === 'fio' ? t('fio goals run with fixed settings, so there are no tuning steps to explain.') : t('The reasons appear here as the tuner changes threads, queue depth and block size.')}</div>`);
       $('#rnrounds', main).textContent = rounds.length ? '· ' + rounds.length : '';
       V2.set($('#rrounds', main), rounds.length ? h`<table><thead><tr><th>#</th><th>${t('Protocol')}</th><th>${t('Area')}</th><th>${t('Threads')}</th><th>${t('Queue depth')}</th><th>${t('Block')}</th><th>${t('Result')}</th><th>${t('Latency average')}</th><th>p99</th><th>${t('vs goal')}</th><th>${t('Limited by')}</th></tr></thead><tbody>
-        ${rounds.map((r) => { const pct = r.value != null && r.target ? Math.round(r.value / r.target * 100) : null; const c = r.cfg || {}; return h`<tr><td class="muted">${r.n}</td><td>${V2.protoLabel(r.proto)}</td><td>${r.area === 'dataset' ? t('dataset (write)') : t(V2.areaLabel(r.area))}</td>
+        ${rounds.map((r) => { const pct = r.value != null && r.target ? Math.round(r.value / r.target * 100) : null; const c = r.cfg || {}; return h`<tr class="${r.kind === 'baseline' ? 'rd-base' : ''}"><td class="muted">${r.n}</td><td>${V2.protoLabel(r.proto)}${V2.roundMarks(r)}</td><td>${r.area === 'dataset' ? t('dataset (write)') : t(V2.areaLabel(r.area))}</td>
           <td>${c.threads}</td><td>${c.iodepth}</td><td>${c.block}${c.direct === false ? ' ' + t('buffered') : ''}</td><td><b>${r.status === 'running' ? t('running…') : r.value != null ? fmtMetric(metricOf(r.area), r.value) : t(r.status)}</b></td>
           <td>${r.lat ? V2.fmt.lat(r.lat.avg) : '–'}</td><td>${r.lat ? V2.fmt.lat(r.lat.p99) : '–'}</td>
           <td>${pct != null ? h`<span style="color:${pct >= 100 ? 'var(--green)' : 'var(--amber)'}">${pct} %</span>` : ''}</td><td class="small">${r.limit || ''}</td></tr>
-          ${r.command ? h`<tr class="adv-only"><td></td><td colspan="10" style="border-top:0;padding-top:0">${V2.cmdCard(r.command, { keys: false })}</td></tr>` : ''}`; })}</tbody></table>` : h`<div class="small muted">${t('No rounds yet.')}</div>`);
+          ${r.command ? h`<tr class="adv-only ${r.kind === 'baseline' ? 'rd-base' : ''}"><td></td><td colspan="10" style="border-top:0;padding-top:0">${V2.cmdCard(r.command, { keys: false })}</td></tr>` : ''}`; })}</tbody></table>${V2.roundLegend()}` : h`<div class="small muted">${t('No rounds yet.')}</div>`);
     };
     /* 2.1.15: the full log as text (with its times), to copy or save */
     const logText = () => {

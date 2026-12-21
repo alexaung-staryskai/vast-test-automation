@@ -4,6 +4,18 @@ The app's version is in [`VERSION`](VERSION) and shows next to the title in the 
 Bump it with every change you push: **major** for changes that break existing sites or configs,
 **minor** for new features, **patch** for fixes and docs.
 
+## 2.1.16
+The Rounds tables mark the rounds that ran with spread_reads and spread_writes and highlight each goal's baseline
+round.
+
+- Each round now records how the NFS mount was set while it ran. Rounds on a mount with spread_reads and/or
+  spread_writes carry a blue **spread_reads + spread_writes** mark (or just the one that was set).
+- Each goal's **baseline** round (its first measurement, at the starting settings; for write throughput the dataset
+  write) is highlighted in amber with a **baseline** mark.
+- Rounds of the with / without spread_reads and spread_writes comparison carry a **comparison** mark.
+- On Live run › Rounds and on each goal's result page (Table of rounds), with a legend under each table.
+- English only (other languages held until all bugs are fixed).
+
 ## 2.1.15
 Find data ports fills the boxes again, Data ports can set and remove ARP, every elbencho round measures latency, and
 the run's full log can be copied or saved.

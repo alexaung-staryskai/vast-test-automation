@@ -158,6 +158,22 @@
   /* 2.1.14: every command card follows one choice, kept through a refresh: one line, or one option per line */
   const ALL_KEY = 'vtb.v2.cmdOneLine';
   V2.cmdAllOne = () => localStorage.getItem(ALL_KEY) === '1';
+  /* 2.1.16: the marks of a round: baseline, and spread_reads / spread_writes on its mount */
+  V2.roundMarks = (r) => {
+    const out = [];
+    if (r && r.kind === 'baseline') out.push(h`<span class="pill base" title="${t('The goal\'s first measurement: the starting settings every later round is compared with.')}">${t('baseline')}</span>`);
+    const sp = r && r.spread;
+    if (sp && (sp.reads || sp.writes)) {
+      const txt = sp.reads && sp.writes ? 'spread_reads + spread_writes' : sp.reads ? 'spread_reads' : 'spread_writes';
+      out.push(h`<span class="pill spread" title="${t('The mount had these options during this round.')}">${txt}</span>`);
+    }
+    if (r && r.kind === 'spread_ab') out.push(h`<span class="pill" title="${t('A round of the comparison with and without spread_reads and spread_writes.')}">${t('comparison')}</span>`);
+    return out.length ? h`<div style="display:flex;gap:4px;flex-wrap:wrap;margin-top:3px">${out}</div>` : '';
+  };
+  V2.roundLegend = () => h`<div class="small muted" style="display:flex;gap:14px;flex-wrap:wrap;margin-top:8px">
+    <span><span class="pill base">${t('baseline')}</span> ${t('the goal\'s first measurement, highlighted')}</span>
+    <span><span class="pill spread">spread_reads + spread_writes</span> ${t('the mount had these options in that round')}</span>
+    <span><span class="pill">${t('comparison')}</span> ${t('a round of the with / without spread_reads and spread_writes comparison')}</span></div>`;
   V2.cmdAllButtons = function () {
     return h`<span class="cmd-all" role="group" aria-label="${t('All commands')}"><button type="button" class="btn sm" data-cmd-all="one" aria-pressed="${V2.cmdAllOne()}">${t('Show all as one line')}</button>
       <button type="button" class="btn sm" data-cmd-all="multi" aria-pressed="${!V2.cmdAllOne()}">${t('Show all as multiline')}</button></span>`;

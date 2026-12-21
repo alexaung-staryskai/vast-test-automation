@@ -194,6 +194,17 @@ for tool, plan, limit in plans:
         ok(sab.get("winner") in ("with", "without") and all("spread_ab" in g for g in run.get("results") or []),
            f"{tool}: with and without spread_reads,spread_writes measured, winner {sab.get('winner')}: "
            + "; ".join(f"{a} with {x.get('with')} without {x.get('without')}" for a, x in (sab.get("areas") or {}).items()))
+    if tool.startswith("elbencho"):      # 2.1.16: each round says if it is a baseline and how the mount was set
+        rds = [r for r in c.get("/api/workbench", params={"since": 0}).json().get("rounds") or [] if r.get("proto") == "nfs3"]
+        goals_ = {(g["protocol"], g["area"]) for g in run.get("results") or []}
+        base = {(r["proto"], r["area"]) for r in rds if r.get("kind") == "baseline"}
+        ok(goals_ <= base, f"{tool}: every goal has a baseline round ({sorted(base)})")
+        ok(rds and all(isinstance(r.get("spread"), dict) for r in rds), f"{tool}: every NFSv3 round records spread_reads/spread_writes")
+        if tool == "elbencho manual":
+            ab = [r for r in rds if r.get("kind") == "spread_ab"]
+            other = [r for r in rds if r.get("kind") != "spread_ab" and r.get("area") != "dataset"]
+            ok(ab and other and {bool(r["spread"]["reads"]) for r in ab} != {bool(r["spread"]["reads"]) for r in other},
+               f"{tool}: the comparison rounds ran with the other spread setting ({len(ab)} rounds)")
     stored = c.get("/api/v2/plans").json()["plans"]
     ok(any(p["id"] == pid and p.get("runs") for p in stored), f"{tool} run kept in the plan's history")
     if tool == "elbencho manual":
