@@ -290,9 +290,9 @@ def advise(ctx: dict) -> list[dict]:
                              f"Every machine has two or more data ports, but without localports a mount sends everything out "
                              f"of the one port its route uses, so each machine stops at {one}. localports= lists the "
                              "machine's data addresses, so the connections leave from all of them and a machine can reach "
-                             "close to twice that" + ("" if "proto=rdma" in opts else "; over TCP the machines also need "
-                                                     "ARP and source-based routing set up for several ports") + mounted,
-                             ["MP", "MNT"], suggested="localports=<each machine's data ports>"))
+                             "close to twice that; the machines also need ARP set for several ports"
+                             + ("" if "proto=rdma" in opts else ", and over TCP source-based routing") + mounted,
+                             ["MP", "MNT"], suggested="localports on: each machine's data ports are found when it mounts"))
         elif lp_on and vast_known and not vast:
             out.append(_item(f"{p}-localports", "warn", "mount", f"{name}: localports needs the VAST NFS driver",
                              "localports is on, but not every machine has the VAST NFS driver; the stock NFS client "

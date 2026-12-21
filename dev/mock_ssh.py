@@ -32,7 +32,8 @@ MY_PORT = 2222
 def _nics() -> list[tuple[str, int, str]]:
     """A dual-port client: management on eno1, two 100 Gb data ports (documentation and test addresses only)."""
     i = 11 + (MY_PORT - 2222)
-    return [("eno1", 1000, f"192.0.2.{i}/24"), ("ens1f0", 100000, f"10.20.1.{i}/24"), ("ens1f1", 100000, f"10.20.2.{i}/24")]
+    return [("eno1", 1000, f"192.0.2.{i}/24"), ("ens1f0", 100000, f"10.20.1.{i}/16"), ("ens1f1", 100000, f"10.20.2.{i}/16"),
+            ("ens2f0", 100000, "")]
 
 
 def workbench(cmd: str) -> str | None:
@@ -64,10 +65,18 @@ def workbench(cmd: str) -> str | None:
             out.append("@@WB|route|ens1f0|100000")
         for port in re.findall(r"/dev/tcp/'[^']*'/(\d+)", cmd):
             out.append(f"@@WB|tcp|{port}|ok")
-        out += [f"@@WB|nic|{d}|up|{sp}|{a}" for d, sp, a in _nics()] + ["@@WB|rdma|0|missing", "@@WB|arp|0|0|2"]
+        out += [f"@@WB|nic|{d}|{'up' if a else 'down'}|{sp}|{a}" for d, sp, a in _nics()] + ["@@WB|rdma|0|missing", "@@WB|arp|0|0|2"]
+        return "\n".join(out) + "\n"
+    if "@@LPC|ip -br addr" in cmd:                   # localports found right before mounting (2.1.12)
+        out = ["@@LPC|ip -br addr", "lo               UNKNOWN        127.0.0.1/8 ::1/128"]
+        out += [f"{d:<16} {'UP' if a else 'DOWN':<14} {a}" for d, sp, a in _nics()]
+        out += ["@@LPC|ibdev2netdev", "mlx5_0 port 1 ==> ens1f0 (Up)", "mlx5_1 port 1 ==> ens1f1 (Up)", "mlx5_2 port 1 ==> ens2f0 (Down)"]
+        m = re.search(r"ip route get (\S+)", cmd)
+        if m:
+            out += [f"@@LPC|ip route get {m.group(1)}", f"{m.group(1)} dev ens1f0 src {_nics()[1][2].split('/')[0]} uid 1000", "    cache"]
         return "\n".join(out) + "\n"
     if "@@LP|nic" in cmd:                            # localports: the data ports (2.1.11)
-        out = (["@@LP|route|ens1f0"] if "route get" in cmd else []) + [f"@@LP|nic|{d}|up|{sp}|{a}" for d, sp, a in _nics()]
+        out = (["@@LP|route|ens1f0"] if "route get" in cmd else []) + [f"@@LP|nic|{d}|{'up' if a else 'down'}|{sp}|{a}" for d, sp, a in _nics()]
         out += ["@@LP|sysctl|0|0|2", "@@LP|vastnfs|4.0.32"]
         return "\n".join(out) + "\n"
     if "@@NP|iperf3" in cmd:                         # network path check: tools, MTU, path MTU

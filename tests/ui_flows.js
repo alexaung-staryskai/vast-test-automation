@@ -54,7 +54,12 @@ const api = async (p) => (await fetch(new URL(p, base))).json();
   const $$ = (s, root) => [...(root || doc).querySelectorAll(s)];
   const text = (el) => (el ? el.textContent.replace(/\s+/g, ' ').trim() : '');
   async function waitFor(fn, ms = 6000) { const end = Date.now() + ms; let v; while (Date.now() < end) { try { v = fn(); } catch (e) { v = null; } if (v) return v; await sleep(100); } return null; }
-  async function go(route) { w.location.hash = '#' + route; await sleep(300); await waitFor(() => $('main h1')); await sleep(1200); }
+  /* wait for the new screen, not the old one still showing: its h1 changes (or main is redrawn), then it settles */
+  async function go(route) {
+    const old = $('main h1'); w.location.hash = '#' + route; await sleep(300);
+    await waitFor(() => { const h = $('main h1'); return h && h !== old && h.isConnected; }, 10000);
+    await sleep(1500);
+  }
   const change = (el, v) => { if (v !== undefined) el.value = v; el.dispatchEvent(new w.Event('change', { bubbles: true })); };
   const openDialogs = () => $$('dialog').filter((d) => d.open);
   const errsSince = (n) => errors.slice(n).filter((e) => !/Could not load (link|script)/.test(e));

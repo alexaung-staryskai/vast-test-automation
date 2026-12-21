@@ -1306,7 +1306,7 @@
       const path = view.path || (S.cfg && S.cfg.vars && S.cfg.vars.view_path) || '/folder';
       let o = String(cur(x.sec, 'options') || '');
       if (ips.length) o = o.replace(/\$\{tenant_vip\.start\}/g, ips[0]).replace(/\$\{tenant_vip\.end\}/g, ips[ips.length - 1]);
-      if (lpOn(x) && !/(^|,)localports=/.test(o)) { const c0 = (S.clients || [])[0]; o += ',localports=' + ((c0 && lpOf(c0.name)) || t('<the machine\'s data ports>')); }
+      if (lpOn(x) && !/(^|,)localports=/.test(o)) { const c0 = (S.clients || [])[0]; o += ',localports=' + ((c0 && lpOf(c0.name)) || t('<found when mounting>')); }
       return 'sudo mount -t nfs -o ' + o + ' ' + (ips[0] || t('<first address>')) + ':' + path + ' ' + (cur(x.sec, 'mount_point') || '/mnt/vast');
     };
     function drawSettings() {
@@ -1330,7 +1330,7 @@
             <label class="fld">${t('Connections per mount (nconnect)')}<input class="in" inputmode="numeric" data-nc="${x.sec}" value="${nconnectOf(opts) || ''}"><span class="hint">${t('More connections per mount. Up to 16 with the Linux client.')}</span></label>
             <label class="fld">${t('Read-ahead (KB)')}<input class="in" inputmode="numeric" data-k="${x.sec}.read_ahead_kb" value="${cur(x.sec, 'read_ahead_kb')}"><span class="hint">${t('16384 (16 MB) suits large sequential reads')}</span></label>
             <label class="fld" style="grid-column:1/-1"><span><input type="checkbox" data-lp="${x.sec}"${lpOn(x) ? raw(' checked') : ''}> ${t('Use every data port of each machine (localports)')}</span>
-              <span class="hint">${t('Without it, a machine sends everything out of one port, so a machine with two 200 Gb ports stops at about one port\'s speed. Needs the VAST NFS driver and two or more data ports per machine; set each machine\'s ports under Data ports below.')}</span></label>
+              <span class="hint">${t('Without it, a machine sends everything out of one port, so a machine with two 200 Gb ports stops at about one port\'s speed. Needs the VAST NFS driver and two or more data ports per machine. Each machine\'s ports are found right before it mounts; Data ports below shows them and lets you set them by hand.')}</span></label>
             <label class="fld">${t('Mount point')}<input class="in mono" data-k="${x.sec}.mount_point" value="${cur(x.sec, 'mount_point')}"></label>
             <label class="fld" style="grid-column:1/-1">${t('Mount options')}<input class="in mono" data-k="${x.sec}.options" value="${opts}" spellcheck="false"><span class="hint">${x.p === 'nfs3' ? t('Filled in from your choices above; you can still edit it. remoteports= and spread_reads need the VAST NFS driver.') : t('Filled in from your choices above; you can still edit it. Must contain vers=4.1 (or another vers=4.x).')}</span></label>
           </div>
@@ -1391,21 +1391,20 @@
       V2.set(box, h`<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><h2 style="flex:1">${t('Data ports')}</h2>
           ${dirty ? pill('warn', t('{0} unsaved', dirty)) : ''}
           <button class="btn sm" id="lpFind">${t('Find data ports')}</button><button class="btn sm" id="lpSave"${dirty ? '' : raw(' disabled')}>${t('Save data ports')}</button></div>
-        <p class="small muted">${t('Each machine\'s own data addresses, joined by ~ (for example 10.20.1.11~10.20.2.11). Find data ports reads them from the connected machines; check them before you save. The mount adds localports= with these addresses on each machine.')}</p>
+        <p class="small muted">${t('Leave a box empty and the app finds that machine\'s data ports right before it mounts (ip -br addr, ibdev2netdev, ip route get to the first address) and writes them in its console. To set them by hand, type the machine\'s data addresses joined by ~ (for example 10.20.1.11~10.20.2.11) and save: a saved value wins. Find data ports shows what the machines have now.')}</p>
         <div style="overflow-x:auto"><table style="margin-top:8px"><thead><tr><th scope="col">${t('Machine')}</th><th scope="col">${t('Data ports (localports)')}</th><th scope="col">${t('Found on the machine')}</th></tr></thead>
         <tbody>${cl.map((c) => { const f = lpFound[c.name]; const v = lpOf(c.name);
-          return h`<tr><td><b>${c.name}</b></td><td><input class="in mono" style="min-width:240px" data-lpc="${c.name}" value="${v}" placeholder="${t('not set')}" spellcheck="false"></td>
+          return h`<tr><td><b>${c.name}</b></td><td><input class="in mono" style="min-width:240px" data-lpc="${c.name}" value="${v}" placeholder="${t('found when mounting')}" spellcheck="false"></td>
             <td class="small">${!f ? h`<span class="muted">–</span>` : f.error ? h`${dot('bad')} ${t(f.error)}`
-              : h`${dot(f.data_ports.length >= 2 ? 'ok' : 'warn')} ${f.data_ports.length >= 2 ? t('{0} data ports: {1}', f.data_ports.length, f.data_ports.join(', ')) : t('only one data port found')}${!f.vastnfs ? h` · <span style="color:var(--red)">${t('no VAST NFS driver')}</span>` : ''}
-                ${(f.tcp_notes || []).map((x) => h`<div class="small" style="color:var(--amber)">${x}</div>`)}`}</td></tr>`; })}</tbody></table></div>
-        ${want.some((x) => transportOf(cur(x.sec, 'options')) === 'tcp') ? h`<p class="why" style="margin-top:10px">${t('Over TCP, several ports on one machine also need ARP and source-based routing set up on that machine (arp_ignore=1, arp_announce=2, a routing rule per port). The environment check warns when ARP is not set.')}</p>` : ''}`);
+              : h`${dot(f.data_ports.length >= 2 ? 'ok' : 'warn')} ${f.data_ports.length >= 2 ? t('{0} data ports: {1}', f.data_ports.length, f.data_ports.join(', ')) : t('only one data port found')}
+                ${f.suggested ? h`<div class="mono small">localports=${f.suggested}</div>` : ''}${!f.vastnfs ? h` · <span style="color:var(--red)">${t('no VAST NFS driver')}</span>` : ''}
+                ${(f.notes || f.tcp_notes || []).map((x) => h`<div class="small" style="color:var(--amber)">${x}</div>`)}`}</td></tr>`; })}</tbody></table></div>
+        <p class="why" style="margin-top:10px">${t('Several ports on one machine need ARP set on that machine (arp_ignore=1, arp_announce=2), over TCP and RDMA alike. The environment check warns when it is not set.')}
+          ${want.some((x) => transportOf(cur(x.sec, 'options')) === 'tcp') ? ' ' + t('Over TCP they also need source-based routing: a routing rule per port.') : ''}</p>`);
       V2.$$('[data-lpc]', box).forEach((el) => { el.onchange = () => { lpEdits[el.dataset.lpc] = el.value.trim(); drawPorts(); drawSettings(); }; });
       $('#lpFind').onclick = (e) => busy(e.currentTarget, t('Reading the machines…'), async () => {
         const r = await V2.post('/api/v2/localports/detect', { clients: cl.map((c) => c.name) }).catch(() => null);
-        for (const c of (r && r.clients) || []) {
-          lpFound[c.name] = c;
-          if (c.suggested && !lpOf(c.name)) lpEdits[c.name] = c.suggested;     // fill only empty ones; never overwrite a saved value
-        }
+        for (const c of (r && r.clients) || []) lpFound[c.name] = c;   // shown only: a mount finds them again, saved values win
         drawPorts(); drawSettings();
       });
       $('#lpSave').onclick = (e) => busy(e.currentTarget, t('Saving…'), async () => {

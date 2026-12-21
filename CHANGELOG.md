@@ -4,6 +4,36 @@ The app's version is in [`VERSION`](VERSION) and shows next to the title in the 
 Bump it with every change you push: **major** for changes that break existing sites or configs,
 **minor** for new features, **patch** for fixes and docs.
 
+## 2.1.12
+localports finds each machine's data ports by itself right before mounting, and a correction: ARP is needed on RDMA
+too.
+
+**Data ports found right before mounting**
+- With localports on, a machine with no ports saved gets them found right before every mount (the Mount buttons, the
+  tuning runs and the fio plans), with three read-only commands: `ip -br addr` (cards that are UP with an IPv4 on the
+  same network as the VIPs; for a routed data network, the route's card and the cards on its network),
+  `ibdev2netdev` (for RDMA mounts only cards whose RDMA port is Up) and `ip route get <first VIP>` (the port in use
+  today; it is listed first). Never the SSH address. The three commands, their output and the localports picked
+  go to that machine's console (Mount buttons) or the run log.
+- Fewer than two ports found: that machine mounts without localports and the log says so.
+- Ports saved by hand on Data ports still win. **Find data ports** now only shows what each machine has and the
+  localports a mount would use; it no longer fills the boxes.
+- The suggestion's **Use this** ticks the localports box (no placeholder to fill in), and the environment check is
+  happy with no ports saved when it sees two or more.
+
+**ARP on RDMA (correction to 2.1.11)**
+- VAST's NFS driver guide says localports needs ARP set for the interfaces on every transport; only source-based
+  routing is TCP-only. 2.1.11 checked and explained ARP for TCP only. The environment check now warns about ARP
+  (`arp_ignore=1`, `arp_announce=2`) on TCP and RDMA, reminds about routing on TCP, and fails when a listed
+  interface name has no IPv4 address or is down (the mount would fail). Screen text, suggestion, manual (8
+  languages) and notes corrected. The app still never changes a machine's network settings.
+
+**Tests**
+- `tests/test_localports.py`: the three commands' output, RDMA Down ports left out, saved values winning, the
+  run's search before mounting, ARP on RDMA. `tests/ui_localports.js`: found ports reach each machine's mount, the
+  console shows the three commands, a saved value wins.
+- `tests/ui_flows.js` waits for the new screen instead of a fixed time.
+
 ## 2.1.11
 localports for the NFS mounts, asked for on 2.1.10: a machine with two data ports now uses both.
 - **Why:** mounts used nconnect and remoteports (every CNode), but each machine sent everything out of the one port

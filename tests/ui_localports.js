@@ -46,23 +46,31 @@ async function runGroup(group, ids) {
     sw.checked = true; sw.dispatchEvent(new w.Event('change')); await sleep(300);
     check('turning localports on shows the Data ports panel', !$('#dataPorts').hidden && /Data ports/.test(text($('#dataPorts'))));
     $('#lpFind').click(); await sleep(300); await idle('#lpFind'); await sleep(300);
-    const v1 = ($('[data-lpc="client-01"]') || {}).value, v2 = ($('[data-lpc="client-02"]') || {}).value;
-    check('Find data ports fills each machine\'s own two data addresses', v1 === '10.20.1.11~10.20.2.11' && v2 === '10.20.1.12~10.20.2.12', v1 + ' / ' + v2);
-    check('the machines\' ports and their ARP warning show', /2 data ports: ens1f0, ens1f1/.test(text($('#dataPorts'))) && /arp_ignore=1/.test(text($('#dataPorts'))),
-      text($('#dataPorts')).slice(0, 300));
-    $('#lpSave').click(); await sleep(300); await idle('#lpSave'); await sleep(300);
+    const dp = text($('#dataPorts'));
+    check('Find data ports shows each machine\'s two data ports and the localports it would use', /2 data ports: ens1f0, ens1f1/.test(dp)
+      && /localports=10\.20\.1\.11~10\.20\.2\.11/.test(dp) && /localports=10\.20\.1\.12~10\.20\.2\.12/.test(dp), dp.slice(0, 400));
+    check('Find data ports shows the ARP warning (needed over TCP and RDMA)', /arp_ignore=1/.test(dp));
+    check('Find data ports only shows: the boxes stay empty (found again when mounting)', !$('[data-lpc="client-01"]').value && !$('[data-lpc="client-02"]').value);
     $('#saveMs').click(); await sleep(300); await idle('#saveMs'); await sleep(500);
     const lp = await api('/api/v2/localports');
-    check('saved: the switch is on and both machines have their ports', lp.on.nfs3 === true
-      && lp.clients.find((c) => c.name === 'client-01').localports === '10.20.1.11~10.20.2.11', JSON.stringify(lp));
-    const prev = [...doc.querySelectorAll('#settings .cmd, #settings pre, #settings code')].map(text).join(' ');
-    check('the mount command preview shows localports', /localports=10\.20\.1\.11~10\.20\.2\.11/.test(prev) || /localports=10\.20\.1\.11~10\.20\.2\.11/.test(text($('#settings'))),
-      prev.slice(0, 200));
+    check('saved: the switch is on, no ports saved by hand', lp.on.nfs3 === true && lp.clients.every((c) => !c.localports), JSON.stringify(lp));
     check('the mounts list says every data port is used', /every data port \(localports\)/.test(text($('#mounts'))));
-    /* the real mount on each machine carries that machine's own ports */
-    const run = await runGroup('mount', sess.map((s) => s.id));
-    const cmds = Object.fromEntries((run && run.clients || []).map((c) => [c.client, (c.commands || []).map((x) => x.command).join(' ')]));
-    check('each machine mounts with its own localports', /localports=10\.20\.1\.11~10\.20\.2\.11/.test(cmds['client-01'] || '')
+    /* 2.1.12: with no ports saved, each machine's ports are found right before it mounts */
+    let run = await runGroup('mount', sess.map((s) => s.id));
+    let cmds = Object.fromEntries((run && run.clients || []).map((c) => [c.client, (c.commands || []).map((x) => x.command).join(' ')]));
+    check('each machine mounts with the ports found right before mounting', /localports=10\.20\.1\.11~10\.20\.2\.11/.test(cmds['client-01'] || '')
+      && /localports=10\.20\.1\.12~10\.20\.2\.12/.test(cmds['client-02'] || ''), JSON.stringify(cmds).slice(0, 400));
+    const replay = await new Promise((res) => { const ws = new WebSocket(base.replace(/^http/, 'ws') + '/ws/terminal/' + sess[0].id);
+      ws.onmessage = (m) => { const d = JSON.parse(m.data); if (d.type === 'replay') { ws.close(); res(d.data); } }; ws.onerror = () => res(''); setTimeout(() => res(''), 5000); });
+    check('the console shows the three commands and what was picked', /\$ ip -br addr/.test(replay) && /\$ ibdev2netdev/.test(replay) && /\$ ip route get/.test(replay)
+      && /localports=10\.20\.1\.1[12]~10\.20\.2\.1[12]/.test(replay), replay.slice(-300));
+    await runGroup('unmount', sess.map((s) => s.id));
+    /* a value saved by hand wins over what is found */
+    const box = $('[data-lpc="client-01"]'); box.value = 'ens1f0~ens1f1'; box.dispatchEvent(new w.Event('change')); await sleep(200);
+    $('#lpSave').click(); await sleep(300); await idle('#lpSave'); await sleep(300);
+    run = await runGroup('mount', sess.map((s) => s.id));
+    cmds = Object.fromEntries((run && run.clients || []).map((c) => [c.client, (c.commands || []).map((x) => x.command).join(' ')]));
+    check('a value saved on Data ports wins; the other machine still finds its own', /localports=ens1f0~ens1f1/.test(cmds['client-01'] || '')
       && /localports=10\.20\.1\.12~10\.20\.2\.12/.test(cmds['client-02'] || ''), JSON.stringify(cmds).slice(0, 400));
     await runGroup('unmount', sess.map((s) => s.id));
   } finally {

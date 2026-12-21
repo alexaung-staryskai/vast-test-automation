@@ -1929,7 +1929,9 @@ def _ctx_for(s: Session, index: int) -> dict:
     entry = next((c for c in state.cfg.get("clients") or [] if isinstance(c, dict)
                   and c.get("name") == (getattr(s, "origin", None) or client.get("name"))), None)
     if entry and entry.get("localports") and "localports" not in client:
-        client["localports"] = entry["localports"]
+        client["localports"] = entry["localports"]          # saved by hand on Data ports: wins
+    elif "localports" not in client and lpm.AUTO.get(client.get("name")):
+        client["localports"] = lpm.AUTO[client["name"]]     # found right before mounting (2.1.12)
     if "vip" not in client:
         vip = state.cfg.get("mount", {}).get("vip", "auto")
         if str(vip).lower() == "auto":
@@ -1964,7 +1966,25 @@ async def start_run(body: RunIn) -> dict:
     _no_plan_running()
     if _group(body.group).get("type") == "elbencho_s3":
         raise HTTPException(400, "Reload the page: this preset opens a dialog first")
+    await _auto_localports(body.group, body.session_ids)
     return _start(_group(body.group), body.session_ids)
+
+
+async def _auto_localports(group: str, session_ids: list[str]) -> None:
+    """2.1.12: before the Mount presets, find each machine's data ports when localports is on and it has none saved.
+    Read-only; the commands and what was picked go to that machine's console."""
+    sec = {"mount": "mount", "mount_nfs4": "mount_nfs4"}.get(group)
+    if not sec or not lpm.enabled(state.cfg.get(sec) or {}):
+        return
+    ips = state.provisioner.vip_ips() if state.provisioner else []
+    rdma = "proto=rdma" in str((state.cfg.get(sec) or {}).get("options") or "")
+    saved = {c.get("name"): c.get("localports") for c in state.cfg.get("clients") or [] if isinstance(c, dict)}
+    for sid in session_ids:
+        s = state.sessions.sessions.get(sid)
+        if not s or s.status != "connected" or saved.get(s.origin or s.client.get("name")):
+            continue
+        d = await lpm.detect_for(s, vpc._sh, ips[0] if ips else None, rdma)
+        await s.emit("\r\n── finding the data ports for localports ──\r\n" + lpm.detect_log(d).replace("\n", "\r\n") + "\r\n")
 
 
 @app.get("/api/runs")
@@ -3535,10 +3555,14 @@ async def v2_detect_localports(b: LocalPortsDetectIn) -> dict:
             continue
         rc, text = await vpc._sh(s, script, timeout=30)
         f = lpm.parse_detect(text)
-        ports = lpm.data_ports(f["nics"], f["route"], s.client.get("host"))
+        # the same three commands and choice as right before mounting (2.1.12)
+        rdma = any("proto=rdma" in str((state.cfg.get(sec) or {}).get("options") or "") and lpm.enabled(state.cfg.get(sec) or {})
+                   for sec in wbm.MOUNT_SECTION.values())
+        d = await lpm.detect_for(s, vpc._sh, ips[0] if ips else None, rdma)
+        devs = {ip: n["dev"] for n in f["nics"] for ip in [a.split("/")[0] for a in n.get("addrs") or []]}
         out.append({"name": name, "nics": f["nics"], "route": f["route"], "vastnfs": f["vastnfs"],
-                    "data_ports": [p["dev"] for p in ports], "suggested": lpm.suggest(f["nics"], f["route"], s.client.get("host")),
-                    "tcp_notes": lpm.tcp_notes(f["sysctl"])})
+                    "data_ports": [devs.get(ip, ip) for ip in d["ports"]], "suggested": d["spec"],
+                    "notes": d["notes"] + lpm.arp_notes(f["sysctl"]) + lpm.tcp_notes(f["sysctl"]), "log": lpm.detect_log(d)})
     return {"clients": out}
 
 

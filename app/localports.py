@@ -83,11 +83,124 @@ def apply(section: dict, client: Any) -> dict:
     return {**section, "options": opts + ("," if opts else "") + f"localports={spec}"}
 
 
+# ---- 2.1.12: found by themselves right before mounting (read-only), unless the machine has ports saved
+
+AUTO: dict[str, str] = {}      # machine name -> the ports found at its last mount ("" when fewer than two were found)
+
+
+def auto_script(vip: str | None) -> str:
+    """The three read-only commands a VAST engineer runs to see a client's data ports, each output marked."""
+    v = shlex.quote(vip) if vip else ""
+    lines = ['echo "@@LPC|ip -br addr"; ip -br addr 2>&1',
+             'echo "@@LPC|ibdev2netdev"; if command -v ibdev2netdev >/dev/null 2>&1; then ibdev2netdev 2>&1; '
+             'else echo "(ibdev2netdev is not installed)"; fi']
+    if vip:
+        lines.append(f'echo "@@LPC|ip route get {vip}"; ip route get {v} 2>&1')
+    return "; ".join(lines) + "; true"
+
+
+def parse_auto(out: str) -> dict:
+    """The outputs of auto_script: {sections: {command: text}, addr: [{dev, state, addrs}], ib: {dev: up}, route: {dev, src}}"""
+    sections: dict[str, list[str]] = {}
+    cur = None
+    for line in out.splitlines():
+        if line.startswith("@@LPC|"):
+            cur = line[6:].strip()
+            sections[cur] = []
+        elif cur:
+            sections[cur].append(line)
+    addr, ib, route = [], {}, {}
+    for k, body in sections.items():
+        if k == "ip -br addr":
+            for ln in body:
+                f = ln.split()
+                if len(f) >= 2:
+                    addr.append({"dev": f[0].split("@")[0], "state": f[1].upper(),
+                                 "addrs": [a for a in f[2:] if re.fullmatch(r"\d+\.\d+\.\d+\.\d+/\d+", a)]})
+        elif k == "ibdev2netdev":
+            for ln in body:
+                m = re.search(r"==>\s*(\S+)\s*\((\w+)\)", ln)
+                if m:
+                    ib[m.group(1)] = m.group(2).lower() == "up"
+        elif k.startswith("ip route get"):
+            m = re.search(r"\bdev\s+(\S+)", " ".join(body))
+            s = re.search(r"\bsrc\s+(\S+)", " ".join(body))
+            route = {"dev": m.group(1) if m else "", "src": s.group(1) if s else ""}
+    return {"sections": {k: "\n".join(v).strip() for k, v in sections.items()}, "addr": addr, "ib": ib, "route": route}
+
+
+def pick(parsed: dict, vip: str | None, rdma: bool, host: str | None = None) -> tuple[list[str], list[str]]:
+    """The data ports to list: interfaces that are UP with an IPv4 address on the same network as the VIPs (when no
+    card is on that network, as with a routed data network: the route's card and the cards on its network); for RDMA
+    only cards whose RDMA port is Up (ibdev2netdev); never the app's SSH address.
+    Returns (addresses, notes for the log). The route's card first."""
+    notes: list[str] = []
+    try:
+        target = ipaddress.IPv4Address(vip) if vip else None
+    except ValueError:
+        target = None
+    up = [a for a in parsed["addr"] if a["state"] in ("UP", "UNKNOWN") and a["addrs"] and a["dev"] != "lo"]
+    cand: list[tuple[str, str]] = []                       # (dev, ip)
+    for a in up:
+        for cidr in a["addrs"]:
+            ip = cidr.split("/")[0]
+            if host and ip == host:
+                continue
+            net = ipaddress.IPv4Interface(cidr).network
+            if target is not None and target in net:
+                cand.append((a["dev"], ip))
+    if not cand and parsed["route"].get("dev"):
+        rdev = parsed["route"]["dev"]
+        rnet = next((ipaddress.IPv4Interface(c).network for a in up if a["dev"] == rdev for c in a["addrs"]), None)
+        if rnet is not None:
+            notes.append("no card is on the VIPs' own network (routed data network): using the route's card and the "
+                         "cards on its network")
+            cand = [(a["dev"], c.split("/")[0]) for a in up for c in a["addrs"]
+                    if ipaddress.IPv4Interface(c).network == rnet and c.split("/")[0] != host]
+    if rdma:
+        if parsed["ib"]:
+            dropped = [d for d, _ in cand if not parsed["ib"].get(d)]
+            if dropped:
+                notes.append(f"left out for RDMA (RDMA port not Up): {', '.join(sorted(set(dropped)))}")
+            cand = [(d, ip) for d, ip in cand if parsed["ib"].get(d)]
+        else:
+            notes.append("ibdev2netdev gave nothing, so the RDMA state of the ports could not be checked")
+    rdev = parsed["route"].get("dev")
+    cand.sort(key=lambda x: x[0] != rdev)
+    seen, out = set(), []
+    for d, ip in cand:
+        if d not in seen:
+            seen.add(d)
+            out.append(ip)
+    return out, notes
+
+
+async def detect_for(s, sh, vip: str | None, rdma: bool) -> dict:
+    """Run auto_script on one console (read-only) and pick its data ports. sh = vperfcheck._sh-like (s, cmd) -> (rc, out)."""
+    rc, out = await sh(s, auto_script(vip), timeout=30)
+    parsed = parse_auto(out)
+    ips, notes = pick(parsed, vip, rdma, s.client.get("host"))
+    name = s.client.get("name")
+    spec = "~".join(ips) if len(ips) >= 2 else ""
+    AUTO[name] = spec
+    return {"name": name, "spec": spec, "ports": ips, "notes": notes, "sections": parsed["sections"],
+            "route": parsed["route"]}
+
+
+def detect_log(d: dict) -> str:
+    """The three commands and their output, then what was picked, for the console and the run log."""
+    lines = [f"$ {k}\n{v}" for k, v in d["sections"].items()]
+    lines += [f"note: {n}" for n in d["notes"]]
+    lines.append(f"localports={d['spec']}" if d["spec"] else
+                 f"fewer than two data ports found ({', '.join(d['ports']) or 'none'}): mounting without localports")
+    return "\n".join(lines)
+
+
 # ---- finding a machine's data ports (read-only)
 
 def detect_script(vip: str | None) -> str:
     """Every network card with its state, speed and IPv4 addresses, the card the route to the VIPs uses, the ARP and
-    reverse-path settings that localports over TCP depends on, and the VAST NFS driver version. Changes nothing."""
+    reverse-path settings that localports depends on, and the VAST NFS driver version. Changes nothing."""
     lines = []
     if vip:
         v = shlex.quote(vip)
@@ -158,14 +271,20 @@ def suggest(nics: list[dict], route_dev: str | None, host: str | None = None) ->
     return "~".join(i for i in ips if i) if len(ips) >= 2 and all(ips) else ""
 
 
-def tcp_notes(sysctl: dict) -> list[str]:
-    """What localports over TCP needs from the client's network settings (VAST NFS driver docs): replies to ARP only on
-    the card that holds the address, and no strict reverse-path filter. Policy-based (source) routing is the rest."""
-    notes = []
+def arp_notes(sysctl: dict) -> list[str]:
+    """localports needs ARP set for the interfaces, on every transport (VAST NFS driver docs, Mount parameters:
+    "Usage of localports needs to include ARP configuration of interfaces"): each port answers ARP only for its own
+    address. 2.1.11 checked this for TCP only."""
     if sysctl.get("arp_ignore") not in (None, 1) or sysctl.get("arp_announce") not in (None, 2):
-        notes.append("ARP is not set for several ports on one network: set net.ipv4.conf.all.arp_ignore=1 and "
-                     "net.ipv4.conf.all.arp_announce=2 (sysctl), so each port answers for its own address")
+        return ["ARP is not set for several ports: set net.ipv4.conf.all.arp_ignore=1 and net.ipv4.conf.all.arp_announce=2 "
+                "(sysctl), so each port answers for its own address"]
+    return []
+
+
+def tcp_notes(sysctl: dict) -> list[str]:
+    """Over TCP, localports also needs policy-based (source) routing; a strict reverse-path filter can drop replies that
+    come back on the other port."""
     if sysctl.get("rp_filter") == 1:
-        notes.append("the strict reverse-path filter (rp_filter=1) can drop replies that come back on the other port: "
-                     "set net.ipv4.conf.all.rp_filter=2")
-    return notes
+        return ["the strict reverse-path filter (rp_filter=1) can drop replies that come back on the other port: "
+                "set net.ipv4.conf.all.rp_filter=2"]
+    return []

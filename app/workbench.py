@@ -996,9 +996,14 @@ class Workbench:
                       "(Machines › Missing packages) or turn localports off")
             return
         if not spec:
-            self._row(n, item, "warn", "localports is on, but this machine has no data ports set, so it mounts without "
-                      "localports: set them under Network and mounts › Data ports" + (f" (found: {lpm.suggest(f.get('nics') or [], (f.get('route') or {}).get('dev'), x.client.get('host'))})"
-                                                                                       if lpm.suggest(f.get("nics") or [], (f.get("route") or {}).get("dev"), x.client.get("host")) else ""))
+            seen = lpm.suggest(f.get("nics") or [], (f.get("route") or {}).get("dev"), x.client.get("host"))
+            if seen:
+                self._row(n, item, "ok", f"no ports saved: they are found right before each mount (now {seen})")
+            else:
+                self._row(n, item, "warn", "no ports saved, and the check sees fewer than two data ports: the mount will "
+                          "look again right before mounting and goes without localports if it finds fewer than two")
+            for note in lpm.arp_notes(f.get("sysctl") or {}):
+                self._row(n, f"{PROTOS[p]} data ports (ARP)", "warn", note + " - localports needs it over TCP and RDMA alike")
             return
         try:
             want = lpm.parse_spec(spec)
@@ -1013,14 +1018,23 @@ class Workbench:
             self._row(n, item, "fail", f"localports={spec}: {', '.join(missing)} is not on this machine; the mount would "
                       "fail - check the addresses under Network and mounts › Data ports")
             return
+        # an interface name with no address, or one that is down, fails the mount (VAST NFS driver docs)
+        idle = [w for w in want if w in have_dev and (not have_dev[w].get("addrs") or have_dev[w].get("state") == "down")] if known else []
+        if idle:
+            self._row(n, item, "fail", f"localports={spec}: {', '.join(idle)} has no IPv4 address or is down; the mount "
+                      "would fail - bring it up with an address, or list another port")
+            return
         if len(want) < 2:
             self._row(n, item, "warn", f"localports={spec} names one port: it only helps with two or more data ports")
         else:
             self._row(n, item, "ok", f"localports={spec} ({len(want)} ports)")
+        for note in lpm.arp_notes(f.get("sysctl") or {}):                 # every transport, RDMA too
+            self._row(n, f"{PROTOS[p]} data ports (ARP)", "warn", note + " - localports needs it over TCP and RDMA alike")
         if "proto=rdma" not in opts:
-            for note in lpm.tcp_notes(f.get("sysctl") or {}):
-                self._row(n, f"{PROTOS[p]} data ports (TCP)", "warn", note + "; TCP over several ports also needs "
-                          "policy-based (source) routing on the machine, see the VAST NFS driver guide")
+            for note in lpm.tcp_notes(f.get("sysctl") or {}) or ["make sure each port has a routing rule"]:
+                self._row(n, f"{PROTOS[p]} data ports (TCP)", "warn" if note.startswith("the strict") else "info",
+                          note + "; over TCP, localports also needs policy-based (source) routing on the machine, "
+                          "see the VAST NFS driver guide")
 
     def _estimate(self) -> None:
         """What the hardware allows, against the targets (throughput only: there is no simple IOPS ceiling)."""
@@ -1502,9 +1516,30 @@ class Workbench:
                          display=f"write {HOSTS}: " + " ".join(f"{x.client['host']}:{port}" for x in sessions))
         self.log(f"Services running; {coord.client['name']} coordinates", "ok")
 
+    async def _auto_localports(self, p: str, sessions: list) -> None:
+        """2.1.12: localports on and no ports saved for a machine: find them right before mounting (read-only) and log
+        the three commands and what was picked. Ports saved on Data ports win."""
+        sec = self.d.cfg().get(MOUNT_SECTION[p]) or {}
+        if not lpm.enabled(sec):
+            return
+        ips = self.d.vip_ips() or []
+        rdma = "proto=rdma" in self._options(p)
+        saved = {c.get("name"): c.get("localports") for c in self.d.cfg().get("clients") or [] if isinstance(c, dict)}
+        for x in sessions:
+            n = x.client["name"]
+            if saved.get(getattr(x, "origin", None) or n):
+                self.log(f"{n}: localports={saved[getattr(x, 'origin', None) or n]} (saved on Data ports)", "info")
+                continue
+            d = await lpm.detect_for(x, self.d.sh, ips[0] if ips else None, rdma)
+            for ln in lpm.detect_log(d).splitlines():
+                self.log(f"{n}: {ln}", "info")
+            if not d["spec"]:
+                self.log(f"{n}: fewer than two data ports found - mounting without localports", "warn")
+
     async def _prepare_nfs(self, p: str, sessions: list) -> None:
         c = self.settings["protocols"][p]
         mp, name = c["path"], PROTOS[p]
+        await self._auto_localports(p, sessions)
 
         async def one(i: int, x):
             n = x.client["name"]
