@@ -62,6 +62,10 @@ tr.rs-steady td:first-child{box-shadow:inset 3px 0 0 var(--cyan)}
 .vp-present .vp-t>i.miss{background:#D97706}
 .vp-present .vp-m{position:absolute;top:-7px;width:3px;height:30px;background:#1A1D29}
 .vp-present .vp-v{width:200px;font-size:16px}
+.vp-present .vp-axis{border-top:0;padding:0 0 10px}
+.vp-present .vp-x{flex:1 1 260px;position:relative;height:16px;font-size:12px;color:#8A8E99;border-top:1px solid #D8D4CC}
+.vp-present .vp-x>span{position:absolute;top:2px;transform:translateX(-50%);white-space:nowrap}
+.vp-present .vp-x>span:first-child{transform:none}.vp-present .vp-x>span:last-child{transform:translateX(-100%)}
 .vp-present .vp-huge{font-size:72px;font-weight:700;line-height:1;margin:10px 0}
 .vp-present .vp-note{font-size:14px;color:#6B6F7B}
 .vp-present .vp-list{font-size:18px;color:#2E3240;padding-left:22px}
@@ -801,14 +805,16 @@ tr.rs-steady td:first-child{box-shadow:inset 3px 0 0 var(--cyan)}
       const cards = ['read_tp', 'write_tp', 'read_iops', 'write_iops'].map(bestOf).filter(Boolean).slice(0, 2);
       const head = met.length === done.length ? V2.plural(done.length, 'The cluster met the goal tested.', 'The cluster met every goal tested ({0} of {0}).') : V2.plural(done.length, 'The cluster met {1} of the {0} goal tested.', 'The cluster met {1} of the {0} goals tested.', met.length);
       const out = [];
+      scales = barScales(done.map((p) => p.r));
       out.push(h`<div class="vp-kick">${site} · ${period}</div><h1>${head}</h1>
         <p class="vp-lead">${clients.length ? V2.plural(clients.length, 'We tested from {0} machine over {1}. Each result is the steady middle of the rounds with the best settings, measured against the agreed goals.', 'We tested from {0} machines over {1}. Each result is the steady middle of the rounds with the best settings, measured against the agreed goals.', protos.join(', ')) : t('We tested over {0}. Each result is the steady middle of the rounds with the best settings, measured against the agreed goals.', protos.join(', '))}</p>
         <div class="vp-cards"><div class="vp-card"><b class="${met.length === done.length ? 'vp-ok' : 'vp-miss'}">${t('{0} of {1}', met.length, done.length)}</b><span>${t('goals met')}</span></div>
           ${cards.map((p) => h`<div class="vp-card"><b>${V2.value(p.r.area, p.r.value)}</b><span>${t('{0}, {1}% of the goal', gname(p.r), V2.fmt.num(pct(p.r.value, p.r.target), 0))}</span></div>`)}
           ${notRun.length ? h`<div class="vp-card"><b class="vp-miss">${notRun.length}</b><span>${t('goals still to run')}</span></div>` : ''}</div>`);
       out.push(h`<h2>${t('Results against goals')}</h2><div class="vp-note">${t('Black mark = goal')}</div>
-        ${xs.map((x) => h`<div class="vp-note" style="font-weight:600;text-transform:uppercase;letter-spacing:.05em;padding-top:14px">${planName(x)}</div>
-          ${(x.run.results || []).filter((r) => r.status === 'done').map((r) => goalBar(r))}`)}`);
+        ${xs.map((x) => { const rs = (x.run.results || []).filter((r) => r.status === 'done');
+          return h`<div class="vp-note" style="font-weight:600;text-transform:uppercase;letter-spacing:.05em;padding-top:14px">${planName(x)}</div>
+          ${['tp', 'iops'].map((k) => { const g = rs.filter((r) => kindOf(r.area) === k); return g.length ? h`${g.map((r) => goalBar(r))}${barAxis(k)}` : ''; })}`; })}`);
       for (const p of done) {
         const r = p.r;
         out.push(h`<div class="vp-kick">${planName(p.x)} · ${V2.protoLabel(r.protocol)}</div><h1>${gname(r)}</h1>
@@ -831,8 +837,30 @@ tr.rs-steady td:first-child{box-shadow:inset 3px 0 0 var(--cyan)}
         ${short.length ? h`<h2 style="margin-top:28px">${t('Why goals fell short')}</h2><ul class="vp-list">${short.map((p) => h`<li><b>${t('{0}:', gname(p.r))}</b> ${p.r.limit ? limitText(p.r.limit) : verdict(p.r)}</li>`)}</ul>` : ''}`);
       return out;
     }
+    /* Every bar of one unit shares one scale, so equal values line up and a bigger goal always sits further right:
+       throughput (GB/s) and IOPS each get their own, from 0 to a round number above the largest value or goal. */
+    let scales = {};
+    function kindOf(area) { return /iops/.test(area) ? 'iops' : 'tp'; }
+    function niceMax(v) {
+      if (!(v > 0)) return 1;
+      const p = Math.pow(10, Math.floor(Math.log10(v)));
+      return [1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10].map((m) => m * p).find((m) => m >= v);
+    }
+    function barScales(rs) {
+      const out = {};
+      for (const r of rs) { const k = kindOf(r.area); out[k] = Math.max(out[k] || 0, r.value || 0, r.target || 0); }
+      for (const k of Object.keys(out)) out[k] = niceMax(out[k] * 1.05);
+      return out;
+    }
+    /* light tick labels under the bars of one unit: 0, a quarter, half, three quarters and the top of the scale */
+    function barAxis(k) {
+      const max = scales[k]; if (!max) return '';
+      const area = k === 'iops' ? 'read_iops' : 'read_tp';
+      return h`<div class="vp-g vp-axis" aria-hidden="true"><span class="vp-lbl"></span><span class="vp-x">${[0, 0.25, 0.5, 0.75, 1].map((f) =>
+        h`<span style="left:${(f * 100).toFixed(1)}%">${f ? V2.value(area, max * f) : '0'}</span>`)}</span><span class="vp-v"></span></div>`;
+    }
     function goalBar(r) {
-      const max = Math.max(r.value || 0, r.target || 0) * 1.15 || 1;
+      const max = scales[kindOf(r.area)] || Math.max(r.value || 0, r.target || 0) * 1.15 || 1;
       return h`<div class="vp-g"><span class="vp-lbl">${gname(r)}</span>
         <span class="vp-t" role="img" aria-label="${t('{0} of {1}', V2.value(r.area, r.value), V2.value(r.area, r.target))}"><i class="${r.reached ? '' : 'miss'}" style="width:${Math.min(100, (r.value || 0) / max * 100).toFixed(1)}%"></i>
           ${r.target ? h`<span class="vp-m" style="left:${(r.target / max * 100).toFixed(1)}%"></span>` : ''}</span>
@@ -853,7 +881,7 @@ tr.rs-steady td:first-child{box-shadow:inset 3px 0 0 var(--cyan)}
             <button class="vp-btn vp-dark" id="pvFull">${t('Present full screen')}</button>
           </div></div>
         <section class="vp-slide" aria-roledescription="${t('slide')}" aria-label="${t('{0} of {1}', idx + 1, all.length)}">${all[idx]}</section>`);
-      V2.$('#pvPlan', wrap).onchange = (e) => { which = e.target.value; sessionStorage.setItem('vtb.pv.plan', which); idx = 0; draw(); };
+      V2.$('#pvPlan', wrap).onchange = (e) => { which = e.target.value; sessionStorage.setItem('vtb.pv.plan', which); idx = 0; count = draw(); };
       V2.$('#pvPrev', wrap).onclick = () => move(-1);
       V2.$('#pvNext', wrap).onclick = () => move(1);
       V2.$('#pvFull', wrap).onclick = () => {

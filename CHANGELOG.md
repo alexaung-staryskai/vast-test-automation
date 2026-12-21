@@ -4,6 +4,18 @@ The app's version is in [`VERSION`](VERSION) and shows next to the title in the 
 Bump it with every change you push: **major** for changes that break existing sites or configs,
 **minor** for new features, **patch** for fixes and docs.
 
+## 2.1.8
+Fix for goal marks that sat in different places for equal goals, reported on 2.1.7.
+- **Cause:** in the presenter view, the "Results against goals" page scaled each bar to its own result, so two
+  goals of 8 GB/s put their black marks in different places and a bigger goal could sit further left.
+- **Fix:** every bar of one unit now shares one scale, from 0 to a round number above the largest result or goal:
+  one for throughput (GB/s) and one for IOPS. Equal goals line up, a bigger goal is always further right, and a
+  light row of tick labels under each group shows the scale. The page for each goal uses the same scale.
+- Changing the plan shown in the presenter view now also updates the page count.
+- The PowerPoint and Word reports were already drawn on one shared axis, so they are unchanged.
+- Test: the refresh check now runs a plan with two equal goals and checks that their marks line up, the bars
+  follow their values, and the tick labels run from 0 to the top of the scale.
+
 ## 2.1.7
 Fix for a plan that showed "Running…" with no test running, reported on 2.1.6.
 - **Cause:** the plan screen and the Test plans list read the run state once, when they open, and never again. A

@@ -139,6 +139,25 @@ async function openTab(hash) {
     tab = await openTab('#/site/machines'); ({ $ } = tab);
     check('after the run nothing is shown as running', !$('#activity') || $('#activity').hidden);
     tab.close();
+    /* 2.1.8: in the presenter view every bar of one unit shares one scale, so the two equal 8 GB/s goals
+       put their marks in the same place, and each bar is as long as its value on that scale */
+    tab = await openTab('#/site/present'); ({ $, text, waitFor, w } = tab);
+    const sel = await waitFor(() => $('#pvPlan'));
+    if (sel) { sel.value = pid; sel.dispatchEvent(new w.Event('change')); await sleep(300); }
+    for (let i = 0; i < 6 && !/Results against goals/.test(text($('.vp-slide h2'))); i++) { const nb = $('#pvNext'); if (!nb || nb.disabled) break; nb.click(); await sleep(200); }
+    const rows = [...tab.doc.querySelectorAll('.vp-slide .vp-g:not(.vp-axis)')];
+    const pctOf = (el, prop) => el ? parseFloat(el.style[prop]) : NaN;
+    const marks = rows.map((r) => pctOf(r.querySelector('.vp-m'), 'left'));
+    const bars = rows.map((r) => pctOf(r.querySelector('.vp-t i'), 'width'));
+    const vals = (fin.results || []).map((g) => g.value);
+    check('presenter: equal goals put their marks in the same place', rows.length === 2 && marks[0] === marks[1] && marks[0] > 0 && marks[0] < 100, marks.join(','));
+    check('presenter: bars share one scale (length follows the value)', rows.length === 2 && vals[0] > 0 && vals[1] > 0 &&
+      Math.abs(bars[0] / bars[1] - vals[0] / vals[1]) < 0.03 * (vals[0] / vals[1]), bars.join(',') + ' / ' + vals.join(','));
+    const ticks = [...tab.doc.querySelectorAll('.vp-slide .vp-axis .vp-x > span')].map((x) => x.textContent.trim());
+    check('presenter: the shared scale has tick labels from 0 to the top', ticks.length === 5 && ticks[0] === '0' && /GB\/s/.test(ticks[4]), ticks.join(' | '));
+    $('#pvNext').click(); await sleep(200);
+    check('presenter: a goal page uses the same scale', pctOf($('.vp-slide .vp-m'), 'left') === marks[0], String(pctOf($('.vp-slide .vp-m'), 'left')));
+    tab.close();
   } finally {
     if (pid) await fetch(new URL('/api/v2/plans/' + pid, base), { method: 'DELETE' }).catch(() => {});
   }
