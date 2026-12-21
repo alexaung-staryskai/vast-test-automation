@@ -413,6 +413,21 @@ angka stabil.
 Rencana siap pakai dimulai dengan 8 hingga 10 menit. Naikkan sasaran throughput menjadi 12 untuk hasil yang akan Anda
 laporkan. Pertahankan durasi putaran 60 dtk atau lebih.
 
+#### Pengaturan elbencho: Otomatis atau Manual
+
+Kartu **Pengaturan elbencho** ada di bawah **Target**. **Otomatis** (bawaan) membiarkan aplikasi memilih thread,
+kedalaman antrean, dan ukuran blok untuk tiap target lalu menyetelnya; kolomnya abu-abu dan menampilkan pilihan run
+terakhir. **Manual** menjalankan setiap target dengan nilai Anda apa adanya, tanpa penyetelan: **--iodepth**,
+**--size** (GiB per file), **-b** (ukuran blok), **--threads** (per mesin: 256 di 2 mesin = 512 thread),
+**--direct**, **--rand**, jumlah dan nama file (file1, file2 …), dan **--blockvarpct** (100 = data acak baru di setiap
+blok, agar kompresi dan deduplikasi tidak memperkecil tulisan). Kartu menampilkan total data (100 file × 40 GiB =
+3,91 TiB), memeriksanya terhadap batas kapasitas, dan menampilkan perintah tulis dan baca akhir.
+
+**Bandingkan dengan dan tanpa spread_reads dan spread_writes** (NFSv3, perlu driver VAST NFS): setelah target NFSv3,
+aplikasi me-mount ulang dengan pengaturan sebaliknya dan menjalankan pengaturan terbaik tiap target 3 kali lagi. Hasil
+target menampilkan kedua angka berdampingan. Pengaturan yang lebih cepat (rata-rata minimal 3 %) disimpan di rencana
+dan dipakai mulai run berikutnya; Anda juga bisa mengaturnya sendiri di kartu yang sama.
+
 ### 4.5 Pengaturan yang disarankan (`#/site/plan/<id>/suggest`)
 
 **Apa fungsinya.** Mengubah praktik terbaik pengujian VAST menjadi saran untuk rencana ini. Layar ini memakai temuan

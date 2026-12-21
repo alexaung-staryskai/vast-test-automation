@@ -609,6 +609,13 @@ tr.rs-steady td:first-child{box-shadow:inset 3px 0 0 var(--cyan)}
         ${bufferedValue(r) != null ? h`<div class="tile"><div class="h">${t('Buffered read (shown apart)')}</div><b>${fmtV(r.area, bufferedValue(r), u)}</b>
           <div class="small muted">${t('read through the machines\' memory cache; not the goal figure, which is direct I/O')}</div></div>` : ''}
       </div>
+      ${r.spread_ab ? h`<section class="tile" id="grSpread" aria-labelledby="grSpreadH"><h2 id="grSpreadH" style="margin-bottom:10px">${t('With and without spread_reads and spread_writes')}</h2>
+        <div class="rs-tiles" style="margin:0">
+          ${['with', 'without'].map((k) => h`<div class="tile"><div class="h">${k === 'with' ? t('With spread_reads and spread_writes') : t('Without spread_reads and spread_writes')}</div>
+            <b>${fmtV(r.area, r.spread_ab[k], u)}</b> ${r.spread_ab.winner === k ? h`<span class="pill ok">${t('Faster')}</span>` : ''}
+            ${r.spread_ab.kept === k ? h`<div class="small muted">${t('Used from the next run')}</div>` : ''}</div>`)}
+        </div>
+        <p class="small muted" style="margin:8px 0 0">${t('The same best settings, on the same files, with the NFSv3 mount made again between the two. Each figure is the middle of its rounds; a setting must be at least 3 % faster on average over the NFSv3 goals to be kept.')}${r.spread_ab.pct != null ? ' ' + t('Difference: {0} % with them.', (r.spread_ab.pct > 0 ? '+' : '') + r.spread_ab.pct) : ''}</p></section>` : ''}
       <section class="tile" aria-labelledby="grRoundsH"><h2 id="grRoundsH" style="margin-bottom:10px">${t('Tuning rounds')}</h2><div id="grRounds" class="muted">${t('Loading the rounds…')}</div></section>
       <div class="rs-cols">
         <section class="tile"><div class="h">${t('How the number is made')}</div><p style="margin:0">${steadyText(r) || verdict(r)}</p>

@@ -31,6 +31,7 @@ Source keys (used below):
 - localports=<ip1>~<ip2> (VAST driver) -> one mount sends from every data port of the client; without it a client uses one port (a 200 Gb port: about 22 GB/s). Needs ARP set for the ports (arp_ignore=1, arp_announce=2) on TCP and RDMA; TCP also needs source-based routing per port. Interface names work too (eth0~eth1), but one with no IP fails the mount. Finding the ports: ip -br addr (cards with an IPv4 on the VIPs' network), ibdev2netdev (RDMA: only ports that are Up), ip route get <VIP> (the port in use today). [MP]
 - Without the VAST driver: vers=3,nconnect=16 to one VIP per client, and at least as many clients as CNodes (2x for dual-NIC CNodes). [FIO]
 - spread_reads,spread_writes (NFSv3 only; ignored on v4) -> one file's I/O can use all connections/CNodes. Exception: single-threaded O_DIRECT reads get lower latency on one connection. [FIO] [MP] [BENCH]
+- Not sure spread_reads,spread_writes helps on this cluster? Measure it: same kept settings, same files, remount between, 3 rounds each; keep the setting only if it is at least 3 % faster on average (a test plan's "Compare with and without spread_reads and spread_writes"). [BENCH]
 - mdconnect=2 (NFSv3, driver 4.0.34+) -> reserves connections so metadata is not starved by data I/O; add 2 to nconnect. [MP] [MNT]
 - vers=3 by default -> VAST says v3 is faster; use v4.1 only if its features are needed; no pNFS. [BENCH]
 - proto=tcp first -> RDMA (RoCEv2) needs a fully lossless network or risks hangs; RDMA uses less CPU when it works. [BENCH] [MNT]

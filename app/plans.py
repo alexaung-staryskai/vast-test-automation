@@ -217,7 +217,7 @@ def settings_clean(s: dict, errs: list[str]) -> dict:
         name = PROTOS[proto]
         d = dict(wbm.DEFAULTS["protocols"][proto])
         d.update({k: v for k, v in _dict(s.get(proto), f"{name} settings", errs).items()
-                  if k in ("path", "read_ahead_kb", "nconnect", "spread")})
+                  if k in ("path", "read_ahead_kb", "nconnect", "spread", "spread_ab", "spread_rw")})
         path = str(d.get("path") or "").strip().rstrip("/") or wbm.DEFAULTS["protocols"][proto]["path"]
         if not wbm.MP_RE.match(path) or ".." in path.split("/"):
             errs.append(f"{name} mount point: an absolute path with at least two levels, letters, digits, . _ and - "
@@ -248,7 +248,21 @@ def settings_clean(s: dict, errs: list[str]) -> dict:
             errs.append(str(e))
             spread = False
         out_s[proto] = {"path": path, "read_ahead_kb": ra, "nconnect": nc, "spread": spread}
+        if proto == "nfs3":
+            try:
+                out_s[proto]["spread_ab"] = strict_bool(d.get("spread_ab"), "Compare with and without "
+                                                        "spread_reads,spread_writes")
+            except ValueError as e:
+                errs.append(str(e))
+                out_s[proto]["spread_ab"] = False
+            rw = d.get("spread_rw")
+            try:
+                out_s[proto]["spread_rw"] = None if rw in (None, "") else strict_bool(rw, "spread_reads,spread_writes")
+            except ValueError as e:
+                errs.append(str(e))
+                out_s[proto]["spread_rw"] = None
     out_s["s3"] = {"bucket": str(_dict(s.get("s3"), "S3 settings", errs).get("bucket") or "")}
+    out_s["elbencho"] = wbm.elb_clean(_dict(s.get("elbencho"), "elbencho settings", errs), errs)
     return out_s
 
 
@@ -265,7 +279,7 @@ def check_advice_input(plan: Any) -> dict:
     if not isinstance(s, dict):
         errs.append("plan.settings: an object")
     else:
-        for k in ("nfs3", "nfs4", "s3", "cooldown"):
+        for k in ("nfs3", "nfs4", "s3", "cooldown", "elbencho"):
             if s.get(k) not in (None, "") and not isinstance(s.get(k), dict):
                 errs.append(f"plan.settings.{k}: an object")
         if not isinstance(s.get("clients") or [], list):
@@ -299,11 +313,13 @@ def workbench_settings(plan: dict) -> dict:
         gs = [g for g in plan["goals"] if g["protocol"] == proto]
         c: dict[str, Any] = {"enabled": bool(gs)}
         if proto != "s3":
-            c.update({k: v for k, v in (s.get(proto) or {}).items() if k in ("path", "read_ahead_kb", "nconnect", "spread")})
+            c.update({k: v for k, v in (s.get(proto) or {}).items()
+                      if k in ("path", "read_ahead_kb", "nconnect", "spread", "spread_ab", "spread_rw")})
         else:
             c["bucket"] = (s.get("s3") or {}).get("bucket", "")
         c["goals"] = {g["area"]: {"target": g["target"], "minutes": g["minutes"]} for g in gs}
         raw["protocols"][proto] = c
+    raw["elbencho"] = dict(s.get("elbencho") or {"mode": "auto"})
     return raw
 
 
@@ -451,6 +467,10 @@ class PlanStore:
                     runs = [r for r in p.get("runs") or [] if r.get("run_id") != run["run_id"]] + [run]
                     p["runs"] = runs[-MAX_RUNS_KEPT:]
                     hit = True
+                    sab = run.get("spread_ab") or {}
+                    if sab.get("winner") in ("with", "without"):   # the next run mounts the faster way
+                        st = p.setdefault("settings", {})
+                        st["nfs3"] = {**(st.get("nfs3") or {}), "spread_rw": sab["winner"] == "with"}
             if not hit:   # the plan was deleted while it ran (refused by the app, but keep the result anyway)
                 d = next((x for x in deleted if x["id"] == pid), None)
                 if d is None:
@@ -737,7 +757,7 @@ class PlanRunner:
 
     async def _elbencho(self, settings: dict) -> None:
         wb = self.d["wb"]()
-        wb.rounds, wb.results = [], {}
+        wb.rounds, wb.results, wb.spread_ab = [], {}, None
         wb.tool = "elbencho"
         wb.make_plan(settings)
         wb.start()
@@ -748,6 +768,8 @@ class PlanRunner:
             self._collect(wb)
             await asyncio.sleep(2)
         self._collect(wb, final=True)
+        if getattr(wb, "spread_ab", None):
+            self.run["spread_ab"] = wb.spread_ab
         for r in self.run["results"]:          # each goal's time window (for the cluster's own figures in reports)
             ts = [x for x in wb.rounds if x.get("proto") == r["protocol"] and x.get("area") == r["area"]]
             if ts:
@@ -786,6 +808,8 @@ class PlanRunner:
                      repeat=st["repeat"], rounds=res.get("rounds"), settings=kept.get("cfg"),
                      command=kept.get("command"), limit=kept.get("limit") or res.get("limit") or "",
                      run_id=kept.get("run_id"), buffered=res.get("buffered"), dataset=res.get("dataset"))
+            if res.get("spread_ab"):
+                r["spread_ab"] = res["spread_ab"]
             r["reached"] = bool(r["value"] is not None and r["target"] and r["value"] >= float(r["target"]))
             if final:
                 r["status"] = "done" if r["value"] is not None else "skipped"

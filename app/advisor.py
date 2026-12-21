@@ -302,7 +302,9 @@ def advise(ctx: dict) -> list[dict]:
             reason = ("Without spread_reads and spread_writes, all I/O to one file goes to one CNode; the large shared "
                       "files in a throughput test then load only a few CNodes")
             out.append(_item("nfs3-spread", "change", "mount", "NFSv3: spread reads and writes of one file",
-                             reason + " (the plan's spread setting adds them to the mount options)" + mounted,
+                             reason + " (the plan's spread setting adds them to the mount options; to measure the "
+                             "difference, tick Compare with and without spread_reads and spread_writes in the plan's "
+                             "elbencho settings)" + mounted,
                              ["FIO", "BENCH"], suggested=text, apply={"path": "protocols.nfs3.spread", "value": True}))
         if p == "nfs4" and "spread_" in opts:
             out.append(_item("nfs4-spread", "warn", "mount", "NFSv4: spread_reads/spread_writes do nothing",

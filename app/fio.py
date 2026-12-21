@@ -27,7 +27,7 @@ BARRIER_MAX_S = 120             # a start time further away than this (clock ske
 # data reduction can't inflate the results: new random data in every write buffer, no repeated random sequence
 FRESH_DATA = ("--refill_buffers", "--randrepeat=0", "--buffer_compress_percentage=0", "--dedupe_percentage=0")
 # plan settings a fio plan does not use (the screens hide them for fio)
-IGNORED_SETTINGS = ("round_seconds", "s3.bucket")
+IGNORED_SETTINGS = ("round_seconds", "s3.bucket", "elbencho", "nfs3.spread_ab")
 MiB = 1024 ** 2
 
 

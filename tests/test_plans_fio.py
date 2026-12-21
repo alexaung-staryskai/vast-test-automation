@@ -40,7 +40,8 @@ def test_valid_plan_passes_and_keeps_settings():
                                                                       "read_ahead_kb": 4096, "spread": "false"},
                                            "cooldown": {"rw": "30"}}))
     s = p["settings"]
-    assert s["nfs3"] == {"path": "/mnt/fio-a", "read_ahead_kb": 4096, "nconnect": 8, "spread": False}
+    assert s["nfs3"] == {"path": "/mnt/fio-a", "read_ahead_kb": 4096, "nconnect": 8, "spread": False,
+                         "spread_ab": False, "spread_rw": None}
     assert s["cooldown"]["rw"] == 30
     assert p["steps"] == {"env_check": False, "vperfcheck": False}
 

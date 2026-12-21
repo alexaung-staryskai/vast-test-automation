@@ -4,6 +4,32 @@ The app's version is in [`VERSION`](VERSION) and shows next to the title in the 
 Bump it with every change you push: **major** for changes that break existing sites or configs,
 **minor** for new features, **patch** for fixes and docs.
 
+## 2.1.13
+A plan can now set elbencho's options by hand, and it can measure an NFSv3 mount with and without spread_reads and
+spread_writes.
+
+**elbencho settings card (under Goals in the plan editor)**
+- **Auto** (the default) keeps today's behaviour: the app picks threads, queue depth and block size per goal and
+  tunes them. The fields are grey; the card lists what the last run chose for each goal and its commands.
+- **Manual** runs every goal with the plan's values as they are, with no tuning: `--iodepth` (4), `--size` per file
+  (40 GiB), `-b` (1m), `--threads` per machine (256), `--direct` (on), `--rand` (off), the number of files (100) and
+  their name (`file` gives file1 to file100), and `--blockvarpct` (100). Each field says in plain words what it does.
+  The result of each goal is the median of its rounds.
+- The card shows the total data (100 files × 40 GiB = 3.91 TiB) and checks it against the free space under the test
+  area's space limit; threads are per machine and the total is counted right (256 on 2 machines = 512). A run whose
+  manual data does not fit stops before writing anything. Settings that need more buffer memory than the tuner
+  would allow run anyway, with a warning.
+- The card shows the final write and read commands. The dataset is written once from start to end first.
+  `--blockvarpct` is added to write rounds when the machine's elbencho knows it.
+
+**With and without spread_reads and spread_writes (NFSv3)**
+- Tick **Compare with and without spread_reads and spread_writes** in the same card. After the NFSv3 goals, the app
+  remounts with the other setting and runs each goal's best settings 3 more times. Each goal result shows both
+  figures side by side with the faster one marked; the rounds are in the log.
+- The faster setting (at least 3 % faster on average over the NFSv3 goals) is saved in the plan and used from the
+  next run; with no clear gain the mount goes back as it was. It can also be set by hand (On, Off, or as the mount
+  settings give it). Needs the VAST NFS driver on every machine; skipped with a warning otherwise.
+
 ## 2.1.12
 localports finds each machine's data ports by itself right before mounting, and a correction: ARP is needed on RDMA
 too.

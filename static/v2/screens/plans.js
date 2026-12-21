@@ -51,7 +51,19 @@
       if (gs.some((g) => /^write/.test(g.area)) && gs.some((g) => /^read/.test(g.area))) cool += +cd.rw || 0;
       cool += (plan.tool === 'fio' ? Math.max(0, gs.length - 1) : gs.reduce((a, g) => a + roundsFor(plan, g), 0)) * (+cd.round || 0);
     }
-    return Math.round(m + cool / 60);
+    return Math.round(m + cool / 60 + abMinutes(plan));
+  }
+  /* elbencho settings (manual mode): what each field starts at; the server checks the same ranges */
+  const ELB = { iodepth: 4, size_g: 40, block: '1m', threads: 256, direct: true, rand: false, files: 100, prefix: 'file', blockvarpct: 100 };
+  const AB_ROUNDS = 3;            // spread_reads,spread_writes comparison: rounds with the other setting, per goal
+  const GiB = 1024 ** 3;
+  const bytesTxt = (b) => b >= 1024 ** 4 ? V2.fmt.num(b / 1024 ** 4, 2) + ' TiB' : V2.fmt.num(b / GiB, 0) + ' GiB';
+  /* the minutes the NFSv3 spread comparison adds (it does not use the goals' time) */
+  function abMinutes(plan) {
+    const s = plan.settings || {};
+    if (plan.tool === 'fio' || !(s.nfs3 && s.nfs3.spread_ab)) return 0;
+    const n = (plan.goals || []).filter((g) => g.protocol === 'nfs3').length;
+    return n * AB_ROUNDS * ((+s.round_seconds || 60) + 10) / 60;
   }
   /* "One check first, then 3 goals. ..." without joining sentence parts */
   function planLead(plan) {
@@ -355,6 +367,93 @@
     let running = data.running && data.running.status === 'running' ? data.running : null;
     const lr = lastRun(plan);
     const num = (v) => (v == null ? '' : v);
+    s.elbencho = { ...ELB, mode: 'auto', ...(s.elbencho || {}) };
+    s.nfs3 = s.nfs3 || {};
+    /* elbencho settings card: the final command, the total data and threads, the space check */
+    const elbTarget = (e) => {
+      const nfs = plan.goals.find((g) => g.protocol !== 's3');
+      if (!nfs) return { s3: true, path: `<bucket>/vast-bench-s3/f[1-${e.files}]` };
+      const p = nfs.protocol, mp = String((s[p] || {}).path || '/mnt/vast-bench-' + p).replace(/\/+$/, '');
+      return { s3: false, path: `${mp}/vast-bench-${p}/${e.prefix}{1..${e.files}}` };
+    };
+    const elbCmd = (e, write) => ['elbencho', '--hostsfile "$HOME/.vast-test-bench/workbench.hosts"', write ? '-w' : '-r',
+      '-t ' + e.threads, '-b ' + e.block, '-s ' + e.size_g + 'g', +e.iodepth > 1 ? '--iodepth ' + e.iodepth : '',
+      e.direct && !elbTarget(e).s3 ? '--direct' : '', e.rand ? '--rand' : '', write ? '--blockvarpct ' + e.blockvarpct : '',
+      '--timelimit ' + (+s.round_seconds || 60), elbTarget(e).path].filter(Boolean).join(' ');
+    const elbLive = () => {
+      const e = s.elbencho, n = Math.max(1, s.clients.length), total = (+e.files || 0) * (+e.size_g || 0) * GiB;
+      const free = wbv && wbv.cluster && wbv.cluster.quota_free;
+      const fit = !free ? h`<span class="muted">${t('The space limit is checked when the plan runs.')}</span>`
+        : total > free ? h`<span class="pill warn">${t('Needs {0}, but only {1} is free under the space limit (last check).', bytesTxt(total), bytesTxt(free))}</span>`
+          : h`<span class="pill ok">${t('Fits: {0} is free under the space limit (last check).', bytesTxt(free))}</span>`;
+      return h`<div><b>${t('Total data:')}</b> ${t('{0} files × {1} GiB = {2}', V2.fmt.num(+e.files || 0, 0), V2.fmt.num(+e.size_g || 0, 0), bytesTxt(total))} ${fit}</div>
+        <div><b>${t('Total threads:')}</b> ${n === 1 ? t('{0} threads on one machine', V2.fmt.num(+e.threads || 0, 0)) : t('{0} per machine × {1} machines = {2} threads', V2.fmt.num(+e.threads || 0, 0), n, V2.fmt.num((+e.threads || 0) * n, 0))}</div>`;
+    };
+    const kept = (r) => { const c = r.settings || {}; const out = [];
+      if (c.threads) out.push(V2.plural(+c.threads, '{0} thread per machine', '{0} threads per machine'));
+      if (c.iodepth) out.push(t('queue depth {0}', c.iodepth)); if (c.block) out.push(t('block size {0}', c.block));
+      if (c.direct === false) out.push(t('buffered')); if (c.rand) out.push(t('random offsets'));
+      return out.join(' · '); };
+    const elbCmds = () => {
+      const e = s.elbencho;
+      if (e.mode === 'manual') {
+        const w = plan.goals.some((g) => /^write/.test(g.area)), r = plan.goals.some((g) => /^read/.test(g.area)) || !w;
+        return h`${w ? V2.cmdCard(elbCmd(e, true), { title: t('elbencho · write rounds') }) : ''}
+          ${r ? h`<div style="margin-top:8px">${V2.cmdCard(elbCmd(e, false), { title: t('elbencho · read rounds') })}</div>` : ''}
+          <div class="small muted" style="margin-top:6px">${t('The files are first written once from start to end (the dataset); the rounds then run on them. The app adds its own --port and --nolive.')}</div>`;
+      }
+      const cmds = lr ? (lr.results || []).filter((r) => r.command) : [];
+      return cmds.length ? h`${cmds.slice(0, 2).map((r, i) => h`<div style="${i ? 'margin-top:8px' : ''}">${V2.cmdCard(r.command, { title: t('Last run: {0}', r.name || '') })}</div>`)}`
+        : h`<div class="small muted">${t('The app builds the command for each goal when the plan runs.')}</div>`;
+    };
+    const drawElb = () => {
+      const lv = $('#elbLive', main); if (lv) V2.set(lv, elbLive());
+      const c = $('#elbCmd', main); if (c) V2.set(c, elbCmds());
+    };
+    const ELB_FIELDS = [
+      ['iodepth', '--iodepth (I/Os in flight per thread)', 'number', 1, 1024, 'I/Os each thread keeps in flight at once (asynchronous I/O). 4 means 4 per thread.'],
+      ['size_g', '--size (GiB per file)', 'number', 1, 65536, 'The size of each file. 40 means 40 GiB per file.'],
+      ['block', '-b (block size)', 'text', null, null, 'The size of each read or write. 1m means 1 MiB.'],
+      ['threads', '--threads (per machine)', 'number', 1, 4096, 'I/O threads on each machine. The total is this times the number of machines: 256 on 2 machines is 512 threads.'],
+      ['files', 'Number of files', 'number', 1, 100000, 'How many files. All threads of every machine share them.'],
+      ['prefix', 'File name', 'text', null, null, 'The names of the files: file gives file1, file2 and so on, in the test folder of the mount.'],
+      ['blockvarpct', '--blockvarpct (% of each block)', 'number', 0, 100, 'How much of each block gets new random data before every write. 100 stops compression and deduplication from making the writes smaller, so the result is real write throughput (100 is also elbencho\'s default).'],
+    ];
+    const elbCard = () => {
+      const e = s.elbencho, man = e.mode === 'manual', dis = man ? '' : V2.raw('disabled');
+      const lrKept = lr ? (lr.results || []).filter((r) => r.settings) : [];
+      const ab = lr && lr.spread_ab;
+      const abAreas = ab ? Object.entries(ab.areas || {}) : [];
+      const hasNfs3 = plan.goals.some((g) => g.protocol === 'nfs3');
+      return h`<section class="tile" id="elbCard" data-opt="settings.elbencho"><h2 class="h">${t('elbencho settings')}</h2>
+        <div class="tabs" role="radiogroup" aria-label="${t('elbencho settings')}">
+          <label class="btn sm"><input type="radio" name="elbmode" value="auto" ${man ? '' : V2.raw('checked')}> ${t('Auto')}</label>
+          <label class="btn sm"><input type="radio" name="elbmode" value="manual" ${man ? V2.raw('checked') : ''}> ${t('Manual')}</label></div>
+        <p class="small muted" style="margin:8px 0 0">${man ? t('Manual: every goal runs with these settings as they are. The app does not tune them; each result is the middle of its rounds.')
+          : t('Auto: the app picks threads, queue depth and block size for each goal and tunes them while it runs.')}</p>
+        ${!man && lrKept.length ? h`<div class="small" style="margin-top:6px">${t('Chosen in the last run:')} ${lrKept.map((r) => h`<div>${r.name || ''}: ${kept(r)}</div>`)}</div>` : ''}
+        <div class="form" style="margin-top:12px">
+          ${ELB_FIELDS.map(([k, label, type, lo, hi, hint]) => h`<label class="fld">${t(label)}<input class="in${type === 'text' ? ' mono' : ''}" type="${type}" ${lo != null ? V2.raw(`min="${lo}" max="${hi}"`) : ''}
+            data-f="settings.elbencho.${k}" value="${man ? num(e[k]) : ''}" placeholder="${man ? '' : t('chosen per goal')}" ${dis}><span class="hint">${t(hint)}</span></label>`)}
+          <label class="fld" style="justify-content:center"><span><input type="checkbox" data-f="settings.elbencho.direct" ${e.direct ? V2.raw('checked') : ''} ${dis}> --direct</span>
+            <span class="hint">${t('Direct I/O (O_DIRECT): skips the page cache of each machine, so the result shows what the storage delivers, not the machine\'s memory.')}</span></label>
+          <label class="fld" style="justify-content:center"><span><input type="checkbox" data-f="settings.elbencho.rand" ${e.rand ? V2.raw('checked') : ''} ${dis}> --rand</span>
+            <span class="hint">${t('Read or write at random places in each file (lined up to the block size) instead of from start to end.')}</span></label></div>
+        ${man ? h`<div id="elbLive" class="small" style="margin-top:10px;display:grid;gap:4px">${elbLive()}</div>` : ''}
+        ${man && plan.goals.some((g) => /iops$/.test(g.area)) && !/k$/.test(e.block) ? h`<div class="small" style="color:var(--amber);margin-top:6px">${t('IOPS goals usually use small blocks such as 4k; these settings apply to every goal.')}</div>` : ''}
+        <h3 class="h" style="margin-top:14px">${t('Command')}</h3><div id="elbCmd">${elbCmds()}</div>
+        ${hasNfs3 ? h`<div data-opt="settings.nfs3.spread_ab"><h3 class="h" style="margin-top:18px">${t('NFSv3: spread_reads and spread_writes')}</h3>
+          <label class="row" style="border:0"><input type="checkbox" data-f="settings.nfs3.spread_ab" ${s.nfs3.spread_ab ? V2.raw('checked') : ''}> <b>${t('Compare with and without spread_reads and spread_writes')}</b>
+            <span class="small muted">${t('After the NFSv3 goals, the app mounts again with the other setting and runs each goal\'s best settings {0} more times. The faster setting (at least 3 % faster on average) is used from the next run. Needs the VAST NFS driver; adds about {1}.', AB_ROUNDS, V2.fmt.mins(abMinutes({ ...plan, settings: { ...s, nfs3: { ...s.nfs3, spread_ab: true } } })))}</span></label>
+          <label class="fld" style="max-width:420px">${t('spread_reads and spread_writes on the NFSv3 mount')}<select class="in" data-f="settings.nfs3.spread_rw">
+            <option value="" ${s.nfs3.spread_rw == null ? V2.raw('selected') : ''}>${t('As the mount settings give them')}</option>
+            <option value="true" ${s.nfs3.spread_rw === true ? V2.raw('selected') : ''}>${t('On')}</option>
+            <option value="false" ${s.nfs3.spread_rw === false ? V2.raw('selected') : ''}>${t('Off')}</option></select>
+            <span class="hint">${t('They let one file\'s reads and writes use every connection of the mount. The comparison sets this to the faster setting.')}</span></label>
+          ${abAreas.length ? h`<div class="small" id="abLast" style="margin-top:6px"><b>${t('Last comparison:')}</b> ${abAreas.map(([a, x]) => h`<div>${V2.areaLabel(a) ? t(V2.areaLabel(a)) : a}: ${t('with {0}, without {1}', V2.value(a, x.with), V2.value(a, x.without))}${x.pct != null ? ` (${x.pct > 0 ? '+' : ''}${x.pct} %)` : ''}</div>`)}
+            <div>${ab.winner === 'with' ? t('Kept: with spread_reads and spread_writes') : t('Kept: without spread_reads and spread_writes')}</div></div>` : ''}</div>` : ''}
+      </section>`;
+    };
     /* Can this plan run now? The reasons the server refuses a run for, plus a failed environment check when the
        plan doesn't check first. mine: this plan is running; why: the one-line reason the Run buttons are off. */
     const runState = () => {
@@ -412,6 +511,7 @@
         <section class="tile"><h2 class="h">${t('Goals')}</h2><div id="goals">${goalsTable(plan)}</div>
           ${lr ? h`<div class="small muted" style="margin-top:10px">${t('Last run {0}:', V2.fmt.when(lr.started))} ${plan.goals.map((g) => { const r = goalOutcome(lr, g); return r ? h`<span style="margin-right:12px">${V2.goalName(g)} ${outcomePill(r)}${r.value != null ? ' ' + V2.value(g.area, r.value) : ''} <a href="#/site/goal/${encodeURIComponent(plan.id)}/${encodeURIComponent(lr.run_id)}/${encodeURIComponent(r.goal_id)}">${t('Result')}</a></span>` : ''; })}</div>` : ''}
           ${plan.goals.length > 1 ? h`<div class="small muted" style="margin-top:10px">${t('Run one goal only:')} ${plan.goals.map((g, i) => g.id ? h`<button class="btn sm" data-act="run-one" data-gid="${g.id}" ${running ? V2.raw('disabled') : ''}>${V2.goalName(g)}</button> ` : '')}</div>` : ''}</section>
+        ${elbCard()}
         <section class="tile"><h2 class="h">${t('Machines')}</h2>
           ${(data.clients || []).length ? h`<div class="tabs">${data.clients.map((c) => h`<label class="btn sm"><input type="checkbox" class="pcl" value="${c}" ${s.clients.includes(c) ? V2.raw('checked') : ''}> ${c}${s.clients[0] === c ? ' ' + t('(coordinator)') : ''}</label>`)}</div>
             <div class="small muted" style="margin-top:6px">${t('The first ticked machine coordinates the test (it sends the commands to the others and adds up the results).')}</div>`
@@ -447,11 +547,15 @@
     const read = () => {
       $$('[data-f]', main).forEach((el) => {
         const k = el.dataset.f;
+        if (el.disabled && k.startsWith('settings.elbencho.')) return;   // auto mode: the fields only show
         let v = el.type === 'checkbox' ? el.checked : el.type === 'number' ? (el.value === '' ? null : +el.value) : el.value;
         if (k === 'name' || k === 'note') v = String(v).trim();
         setPath(plan, k, v);
       });
       const tl = $('input[name=tool]:checked', main); if (tl) plan.tool = tl.value;
+      const em = $('input[name=elbmode]:checked', main); if (em) s.elbencho.mode = em.value;
+      if (s.nfs3.spread_rw === 'true' || s.nfs3.spread_rw === 'false') s.nfs3.spread_rw = s.nfs3.spread_rw === 'true';
+      else if (s.nfs3.spread_rw === '') s.nfs3.spread_rw = null;
       const ticked = $$('.pcl', main).filter((x) => x.checked).map((x) => x.value);
       // keep the order the plan had (the first is the coordinator), new ticks go to the end
       s.clients = s.clients.filter((c) => ticked.includes(c) || !(data.clients || []).includes(c)).concat(ticked.filter((c) => !s.clients.includes(c)));
@@ -461,6 +565,7 @@
       dirty = true; const d = $('#dirty', main); if (d) d.hidden = false; const est = $('#est', main); if (est) est.textContent = V2.fmt.mins(estimate(plan));
       const rn = $('#roundsNote', main); if (rn) V2.set(rn, roundsNote(plan));
       $$('[data-rounds]', main).forEach((el) => { const g = plan.goals[+el.dataset.rounds]; if (g) el.textContent = V2.plural(roundsFor(plan, g), 'about {0} round', 'about {0} rounds'); });
+      drawElb();
       drawRun();
     };
     const save = async () => {
@@ -501,7 +606,8 @@
         const before = probSig(plan); read(); markDirty();
         if ((e.target.dataset.g === 'target' || e.target.dataset.g === 'minutes') && probSig(plan) === before) return;
         keepFocus(main, draw);
-      } else if (e.target.closest('[data-f]')) { read(); markDirty(); }
+      } else if (e.target.name === 'elbmode' || e.target.dataset.f === 'settings.nfs3.spread_ab') { read(); markDirty(); keepFocus(main, draw); }
+      else if (e.target.closest('[data-f]')) { read(); markDirty(); }
     });
   } });
 

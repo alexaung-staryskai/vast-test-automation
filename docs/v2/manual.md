@@ -275,7 +275,7 @@ The mount settings in plain words:
 | **Paths per machine (nconnect)** | How many TCP connections one mount uses. One connection carries about 2.5 GB/s, so a fast network card needs several. | 8 per 100 Gb card. The Linux client allows at most 16; the VAST NFS driver allows up to 64. |
 | Multipath (**remoteports**, **Use all VIPs**) | With the VAST NFS driver, one mount uses every address of the pool, so every CNode does work. Without it, one mount talks to one CNode. | On, when every machine has the VAST NFS driver |
 | Every data port (**localports**) | With the VAST NFS driver, a mount sends its connections out of each listed data port of the machine. Without it, a machine uses one port, so a machine with two 200 Gb ports stops at about one port's speed (about 22 GB/s). Each machine's data ports are found right before it mounts (ip -br addr, ibdev2netdev, ip route get) and shown in its console; to set them by hand, use Network and mounts › Data ports, where a saved value wins. The machine also needs ARP set for several ports (over TCP and RDMA), and over TCP source-based routing as well. | On, when every machine has two or more data ports and the VAST NFS driver |
-| **spread_reads, spread_writes** | Lets the reads and writes of one file use all connections. NFSv3 only. | On for NFSv3 with the driver |
+| **spread_reads, spread_writes** | Lets the reads and writes of one file use all connections. NFSv3 only. | On for NFSv3 with the driver; a plan can measure both (section 4.4) |
 | **Read-ahead (KB)** | How much the machine reads ahead for big files. Only buffered reads use it. | 4096 or more; the app uses 16384 |
 
 **What good looks like.** **Mounted on N of N.** The check shows the paths per machine and **spread over every test
@@ -368,6 +368,21 @@ sizes, 1 buffered round, and at least 2 rounds at the best settings for a steady
 
 The ready-made plans start at 8 to 10 minutes. Raise throughput goals to 12 for results you will report. Keep the
 round length at 60 s or more.
+
+#### elbencho settings: Auto or Manual
+
+The **elbencho settings** card sits under **Goals**. **Auto** (the default) lets the app pick threads, queue depth and
+block size for each goal and tune them; the fields are grey and show what the last run chose. **Manual** runs every
+goal with your values as they are, with no tuning: **--iodepth** (I/Os in flight per thread), **--size** (GiB per
+file), **-b** (block size), **--threads** (per machine: 256 on 2 machines is 512 threads), **--direct**, **--rand**,
+the number of files and their name (file1, file2 …), and **--blockvarpct** (100 = new random data in every block, so
+compression and deduplication can't make the writes smaller). The card shows the total data (100 files × 40 GiB =
+3.91 TiB), checks it against the space limit, and shows the final write and read commands.
+
+**Compare with and without spread_reads and spread_writes** (NFSv3, needs the VAST NFS driver): after the NFSv3
+goals, the app mounts again with the other setting and runs each goal's best settings 3 more times. The goal result
+shows both figures side by side. The faster setting, at least 3 % faster on average, is saved in the plan and used
+from the next run; you can also set it by hand in the same card.
 
 ### 4.5 Suggested settings (`#/site/plan/<id>/suggest`)
 

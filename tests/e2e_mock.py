@@ -16,6 +16,7 @@ import httpx
 ap = argparse.ArgumentParser()
 ap.add_argument("--base", default="http://127.0.0.1:8090")
 ap.add_argument("--quick", action="store_true", help="fio plan only")
+ap.add_argument("--manual", action="store_true", help="the manual elbencho plan only (2.1.13)")
 args = ap.parse_args()
 c = httpx.Client(base_url=args.base, timeout=120)
 fails: list[str] = []
@@ -126,14 +127,26 @@ fio_plan = {"name": "E2E fio", "tool": "fio", "steps": {"env_check": False, "vpe
             "goals": [{"protocol": "nfs3", "area": "write_tp", "target": 8, "minutes": 1},
                       {"protocol": "nfs3", "area": "read_iops", "target": 200000, "minutes": 1}],
             "settings": {"clients": ["client-01", "client-02"]}}
-plans.append(("fio", fio_plan, 400))
+if not args.manual:
+    plans.append(("fio", fio_plan, 400))
 if not args.quick:
     elb_plan = {"name": "E2E elbencho", "tool": "elbencho", "steps": {"env_check": True, "vperfcheck": False},
                 "goals": [{"protocol": "nfs3", "area": "write_tp", "target": 8, "minutes": 2},
                           {"protocol": "nfs3", "area": "read_tp", "target": 10, "minutes": 2}],
                 "settings": {"clients": ["client-01"], "round_seconds": 15,
                              "cooldown": {"round": 0, "rw": 0, "proto": 0}}}
-    plans.append(("elbencho", elb_plan, 900))
+    if not args.manual:
+        plans.append(("elbencho", elb_plan, 900))
+    # 2.1.13: manual elbencho settings and the NFSv3 spread_reads,spread_writes comparison
+    man_plan = {"name": "E2E elbencho manual", "tool": "elbencho", "steps": {"env_check": False, "vperfcheck": False},
+                "goals": [{"protocol": "nfs3", "area": "write_tp", "target": 8, "minutes": 1},
+                          {"protocol": "nfs3", "area": "read_tp", "target": 10, "minutes": 1}],
+                "settings": {"clients": ["client-01"], "round_seconds": 15,
+                             "cooldown": {"round": 0, "rw": 0, "proto": 0}, "nfs3": {"spread_ab": True},
+                             "elbencho": {"mode": "manual", "threads": 16, "iodepth": 2, "size_g": 1, "files": 8,
+                                          "block": "1m", "direct": True, "rand": False, "prefix": "file",
+                                          "blockvarpct": 100}}}
+    plans.append(("elbencho manual", man_plan, 900))
 
 for tool, plan, limit in plans:
     saved = c.post("/api/v2/plans", json={"plan": plan})
@@ -164,8 +177,19 @@ for tool, plan, limit in plans:
     for g in run.get("results") or []:
         ok(g.get("value") is not None, f"{tool} goal '{g['name']}': {g.get('value')} {g['unit']} "
                                        f"(target {g['target']}, reached {g.get('reached')})")
+    if tool == "elbencho manual":
+        cmds = [g.get("command") or "" for g in run.get("results") or []]
+        ok(all("-t 16 " in x and "--iodepth 2" in x and "file{1..8}" in x for x in cmds) and cmds
+           and any("--blockvarpct 100" in x for x in cmds), f"{tool}: the commands use the plan's settings: {cmds}")
+        sab = run.get("spread_ab") or {}
+        ok(sab.get("winner") in ("with", "without") and all("spread_ab" in g for g in run.get("results") or []),
+           f"{tool}: with and without spread_reads,spread_writes measured, winner {sab.get('winner')}: "
+           + "; ".join(f"{a} with {x.get('with')} without {x.get('without')}" for a, x in (sab.get("areas") or {}).items()))
     stored = c.get("/api/v2/plans").json()["plans"]
     ok(any(p["id"] == pid and p.get("runs") for p in stored), f"{tool} run kept in the plan's history")
+    if tool == "elbencho manual":
+        sp = next(p for p in stored if p["id"] == pid)["settings"]["nfs3"].get("spread_rw")
+        ok(sp is (sab.get("winner") == "with"), f"{tool}: the plan keeps the faster setting for its next run ({sp})")
     c.delete(f"/api/v2/plans/{pid}")
 
 print(f"\n{len(fails)} failure(s)")

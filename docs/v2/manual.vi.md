@@ -409,6 +409,20 @@ liệu ổn định.
 Các kế hoạch có sẵn bắt đầu với 8 đến 10 phút. Hãy nâng mục tiêu thông lượng lên 12 phút cho các kết quả sẽ báo cáo.
 Giữ độ dài vòng từ 60 s trở lên.
 
+#### Cài đặt elbencho: Tự động hoặc Thủ công
+
+Thẻ **Cài đặt elbencho** nằm dưới **Mục tiêu**. **Tự động** (mặc định) để ứng dụng chọn số luồng, độ sâu hàng đợi và
+kích thước khối cho từng mục tiêu rồi tinh chỉnh; các ô có màu xám và hiện giá trị lần chạy trước đã chọn. **Thủ công**
+chạy mọi mục tiêu đúng với giá trị bạn nhập, không tinh chỉnh: **--iodepth**, **--size** (GiB mỗi tệp), **-b** (kích
+thước khối), **--threads** (mỗi máy: 256 trên 2 máy là 512 luồng), **--direct**, **--rand**, số tệp và tên tệp (file1,
+file2 …), và **--blockvarpct** (100 = dữ liệu ngẫu nhiên mới ở mọi khối, để nén và khử trùng lặp không làm nhỏ dữ liệu
+ghi). Thẻ hiện tổng dữ liệu (100 tệp × 40 GiB = 3,91 TiB), kiểm tra với giới hạn dung lượng và hiện lệnh ghi, đọc cuối cùng.
+
+**So sánh có và không có spread_reads và spread_writes** (NFSv3, cần driver VAST NFS): sau các mục tiêu NFSv3, ứng dụng
+mount lại với cài đặt còn lại và chạy cài đặt tốt nhất của mỗi mục tiêu thêm 3 lần. Kết quả mục tiêu hiện hai con số cạnh
+nhau. Cài đặt nhanh hơn (trung bình ít nhất 3 %) được lưu vào kế hoạch và dùng từ lần chạy sau; bạn cũng có thể tự đặt
+trong cùng thẻ.
+
 ### 4.5 Cài đặt đề xuất (`#/site/plan/<id>/suggest`)
 
 **Việc nó làm.** Biến các thực tiễn kiểm thử tốt nhất của VAST thành đề xuất cho kế hoạch này. Dùng những gì lần

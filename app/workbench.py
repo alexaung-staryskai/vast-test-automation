@@ -56,6 +56,7 @@ GiB = 1024 ** 3
 # fragment the files that the throughput read uses, so write IOPS goes last.
 AREA_ORDER = ("write_tp", "read_tp", "read_iops", "write_iops")
 IMPROVE = 1.03                # a change is kept when it is at least 3 % better
+AB_ROUNDS = advisor.CONFIRM_ROUNDS + 1   # spread_reads,spread_writes comparison: rounds with the other setting
 
 DEFAULTS: dict[str, Any] = {
     "clients": [],                 # client names; the first is the coordinator
@@ -65,15 +66,85 @@ DEFAULTS: dict[str, Any] = {
     "cooldown": {"round": 0, "rw": 30, "proto": 30},
     "protocols": {
         # nconnect: None = as in the mount settings (Clients · Mount); spread: add VAST multipath over every VIP
+        # spread_ab: also measure the kept settings with and without spread_reads,spread_writes (NFSv3 only);
+        # spread_rw: None = as the mount gives it, True/False = the faster setting a comparison found
         "nfs3": {"enabled": True, "path": "/mnt/vast-bench-nfs3", "read_ahead_kb": 16384, "budget_min": 15,
-                 "nconnect": None, "spread": False, "goals": {}},
+                 "nconnect": None, "spread": False, "spread_ab": False, "spread_rw": None, "goals": {}},
         "nfs4": {"enabled": False, "path": "/mnt/vast-bench-nfs4", "read_ahead_kb": 16384, "budget_min": 15,
                  "nconnect": None, "spread": False, "goals": {}},
         "s3": {"enabled": False, "bucket": "", "budget_min": 15, "goals": {}},
     },
     "targets": {"read_tp": {"on": True, "value": None}, "write_tp": {"on": True, "value": None},
                 "read_iops": {"on": False, "value": None}, "write_iops": {"on": False, "value": None}},
+    # elbencho settings: auto = the workbench picks and tunes them per goal; manual = these, as they are
+    "elbencho": {"mode": "auto"},
 }
+
+# manual elbencho settings (a test plan's "elbencho settings" card): what each field starts at
+ELB_MANUAL = {"iodepth": 4, "size_g": 40, "block": "1m", "threads": 256, "direct": True, "rand": False,
+              "files": 100, "prefix": "file", "blockvarpct": 100}
+BLOCK_RE = re.compile(r"^(\d+)([kmKM])$")
+PREFIX_RE = re.compile(r"^[A-Za-z0-9._-]{1,40}$")
+
+
+def block_bytes(b: str) -> int:
+    m = BLOCK_RE.match(str(b or "").strip())
+    return int(m.group(1)) * (1024 if m.group(2).lower() == "k" else 1024 ** 2) if m else 0
+
+
+def elb_clean(raw: Any, errs: list[str]) -> dict:
+    """The elbencho settings, checked. Auto keeps only the mode; manual keeps every field (defaults fill gaps)."""
+    raw = raw if isinstance(raw, dict) else {}
+    mode = str(raw.get("mode") or "auto").strip().lower()
+    if mode not in ("auto", "manual"):
+        errs.append("elbencho settings: auto or manual")
+        mode = "auto"
+    out: dict[str, Any] = {"mode": mode}
+    for k, v in ELB_MANUAL.items():         # kept in auto mode too, so switching back to manual keeps the values
+        out[k] = raw.get(k, v)
+    if raw.get("size_g") in (None, "") and raw.get("size") not in (None, ""):
+        out["size_g"] = re.sub(r"(?i)\s*gi?b?$", "", str(raw["size"]))
+
+    def num(k, name, lo, hi):
+        try:
+            out[k] = _num(out[k], name, lo, hi, True)
+        except ValueError as e:
+            if mode == "manual":
+                errs.append(str(e))
+            out[k] = ELB_MANUAL[k]
+    num("iodepth", "elbencho --iodepth (I/Os in flight per thread)", 1, 1024)
+    num("size_g", "elbencho --size (GiB per file)", 1, 65536)
+    num("threads", "elbencho --threads (threads per client)", 1, 4096)
+    num("files", "elbencho number of files", 1, 100000)
+    num("blockvarpct", "elbencho --blockvarpct (%)", 0, 100)
+    b = str(out["block"] or "").strip().lower()
+    if not block_bytes(b) or not 4096 <= block_bytes(b) <= 1024 ** 3:
+        if mode == "manual":
+            errs.append(f"elbencho -b (block size): '{out['block']}' - a size such as 4k, 1m or 16m (4k to 1024m)")
+        b = ELB_MANUAL["block"]
+    out["block"] = b
+    for k in ("direct", "rand"):
+        v = out[k]
+        out[k] = v if isinstance(v, bool) else str(v).strip().lower() in ("true", "yes", "on", "1")
+    pre = str(out["prefix"] or "").strip()
+    if not PREFIX_RE.match(pre):
+        if mode == "manual":
+            errs.append("elbencho file name: 1 to 40 letters, digits, . _ or - (such as file, for file1 to file100)")
+        pre = ELB_MANUAL["prefix"]
+    out["prefix"] = pre
+    return out
+
+
+def manual(s: dict) -> dict | None:
+    """The plan's manual elbencho settings, or None in auto mode."""
+    e = s.get("elbencho") or {}
+    return e if e.get("mode") == "manual" else None
+
+
+def spread_opts(o: str, on: bool) -> str:
+    """Mount options with spread_reads,spread_writes added (on) or taken out (off)."""
+    parts = [x for x in str(o or "").split(",") if x and x not in ("spread_reads", "spread_writes")]
+    return ",".join(parts + (["spread_reads", "spread_writes"] if on else []))
 
 
 # ---------------------------------------------------------------- settings
@@ -90,6 +161,8 @@ def merged(raw: dict | None) -> dict:
                                     if k in out["protocols"][p]})
     for a in AREAS:
         out["targets"][a].update({k: v for k, v in ((raw.get("targets") or {}).get(a) or {}).items() if k in ("on", "value")})
+    if isinstance(raw.get("elbencho"), dict):
+        out["elbencho"] = dict(raw["elbencho"])
     return out
 
 
@@ -164,6 +237,10 @@ def validate(raw: dict) -> dict:
         c["read_ahead_kb"] = chk(lambda: _num(c["read_ahead_kb"], f"{name} read-ahead (KB)", 0, 1048576, True))
         c["nconnect"] = None if c.get("nconnect") in (None, "") else chk(lambda: _num(c["nconnect"], f"{name} nconnect", 1, 64, True))
         c["spread"] = bool(c.get("spread"))
+        if p == "nfs3":
+            c["spread_ab"] = bool(c.get("spread_ab"))
+            c["spread_rw"] = None if c.get("spread_rw") in (None, "") else bool(c.get("spread_rw"))
+    s["elbencho"] = elb_clean(s.get("elbencho"), errs)
     need_global = [p for p in on if not s["protocols"][p].get("goals")]
     areas = [a for a in AREAS if s["targets"][a].get("on")] if need_global else []
     if need_global and not areas:
@@ -236,7 +313,7 @@ def facts_script(port: int, mount_points: list[str], vip: str | None, s3_port: i
         "echo \"@@WB|cpu|$(awk -F: '/model name/{sub(/^ +/,\"\",$2); print $2; exit}' /proc/cpuinfo 2>/dev/null)\"",
         'echo "@@WB|kernel|$(uname -r)"',
         'if command -v elbencho >/dev/null 2>&1; then echo "@@WB|elbencho|$(elbencho --version 2>&1 | head -1)"; '
-        'H=$(elbencho --help-all 2>&1); for f in timelimit livecsv liveint hostsfile infloop; do '
+        'H=$(elbencho --help-all 2>&1); for f in timelimit livecsv liveint hostsfile infloop blockvarpct; do '
         'echo "$H" | grep -q -- "--$f" && echo "@@WB|flag|$f"; done; else echo "@@WB|elbencho|"; fi',
         f'echo "@@WB|port|$( (ss -ltnH 2>/dev/null || netstat -ltn 2>/dev/null) | awk \'{{print $4}}\' | grep -c ":{int(port)}$")"',
         "V=$(dpkg-query -W -f='${Version}\\n' 'vastnfs*' 2>/dev/null | grep -v '^$' | head -1); "
@@ -483,6 +560,7 @@ class Workbench:
         self.proposal: dict | None = None
         self._decision = asyncio.Event()
         self._opts: dict[str, str] = {}  # proto -> mount options after an approved remount
+        self.spread_ab: dict | None = None   # NFSv3 with/without spread_reads,spread_writes (a plan setting)
         self._cooled = 0.0              # seconds spent cooling down (not taken from the budgets)
         last = self._load("last")       # the last finished test: its rounds stay for the report after a restart
         if last.get("rounds"):
@@ -658,6 +736,8 @@ class Workbench:
             # NFSv3 only: let one file's reads and writes use every connection (VAST multipath)
             if proto == "nfs3" and "remoteports" in o and "spread_reads" not in o:
                 o += ",spread_reads,spread_writes"
+        if proto == "nfs3" and c.get("spread_rw") is not None:     # the faster setting a comparison found
+            o = spread_opts(o, bool(c["spread_rw"]))
         return o
 
     def _mount(self, proto: str, s, idx: int) -> dict:
@@ -718,7 +798,13 @@ class Workbench:
                                     "twice the clients' memory (at least 64 GB per client), whichever is larger, written "
                                     "in full once before the goals' clock starts; it also counts as the first write round"})
             ar_order = [x for x in AREA_ORDER if any(a["area"] == x for a in pr["areas"])]
+            man = manual(s)
             for a in sorted(pr["areas"], key=lambda a: ar_order.index(a["area"])):
+                if man:
+                    steps.append({"proto": p, "what": f"{PROTOS[p]}: measure {a['label'].lower()} against {a['target_text']}",
+                                  "detail": f"the plan's manual elbencho settings, as they are: about {a['minutes']:g} min, "
+                                            "the median of the rounds is the result"})
+                    continue
                 steps.append({"proto": p, "what": f"{PROTOS[p]}: tune {a['label'].lower()} to {a['target_text']}",
                               "detail": f"about {a['minutes']:g} min (about {advisor.rounds_for(a['minutes'], s['round_seconds'])} "
                                         f"rounds of {s['round_seconds']} s): threads"
@@ -726,6 +812,15 @@ class Workbench:
                                         + (", one buffered read round shown apart" if a["area"] == "read_tp" and p != "s3" else "")
                                         + f"; then the kept settings at least {advisor.CONFIRM_ROUNDS} more times - the "
                                           "result is the median of those rounds"})
+            if p == "nfs3" and c.get("spread_ab"):
+                ab_min = len(pr["areas"]) * AB_ROUNDS * (s["round_seconds"] + advisor.ROUND_OVERHEAD_S) / 60
+                pr["spread_ab_min"] = round(ab_min, 1)
+                steps.append({"proto": p, "what": f"{PROTOS[p]}: compare with and without spread_reads,spread_writes",
+                              "detail": f"remount with the other setting, then each goal's kept settings "
+                                        f"{AB_ROUNDS} more times (about {ab_min:.0f} min, not taken from the "
+                                        "goals' time); the faster setting (at least 3 % on average) is kept for the "
+                                        "plan's next run"})
+                out["total_min"] += ab_min
             steps.append({"proto": p, "what": f"{PROTOS[p]}: clean up",
                           "detail": "delete the dataset" + ("" if p == "s3" else ", restore read-ahead, unmount")})
             out["protocols"].append(pr)
@@ -1376,6 +1471,7 @@ class Workbench:
         self._skip = ""
         self.error = ""
         self.series, self.sseq, self.rounds, self.results, self.proposal, self._opts = [], 0, [], {}, None, {}
+        self.spread_ab = None
         self.phase = "checking"
         self.task = asyncio.create_task(self._flow())
 
@@ -1597,7 +1693,16 @@ class Workbench:
                 self.stage["ends_at"] += took
 
     def _dataset(self, p: str, n_clients: int) -> dict:
-        """Large shared files (objects for S3): any thread count on any client can read them."""
+        """Large shared files (objects for S3): any thread count on any client can read them. Manual elbencho
+        settings: the plan's number of files and size per file."""
+        m = manual(self.settings)
+        if m:
+            b = m["files"] * m["size_g"] * GiB
+            free = self.cluster.get("quota_free")
+            return {"files": m["files"], "size_g": m["size_g"], "bytes": b, "target": b, "capped_by": "manual",
+                    "warning": (f"the plan's elbencho settings need {fmt_bytes(b)}, more than the {fmt_bytes(free)} "
+                                "free under the test area's space limit" if free and b > free else ""),
+                    "prefix": m["prefix"]}
         hw = self.cluster.get("hw") or {}
         plan = self.cluster.get("dataset") or advisor.dataset_plan(
             None, hw.get("dboxes") or hw.get("eboxes"), n_clients, None, self.cluster.get("quota_free"),
@@ -1616,6 +1721,10 @@ class Workbench:
 
     def _start_cfg(self, p: str, area: str) -> dict:
         cores = min([f.get("nproc") or 16 for f in self.facts.values()] or [16])
+        m = manual(self.settings)
+        if m and not (p == "s3" and area == "write_iops"):
+            return {"threads": m["threads"], "iodepth": m["iodepth"], "block": m["block"],
+                    "rand": bool(m["rand"]) and area != "dataset", "direct": bool(m["direct"]) and p != "s3"}
         if p == "s3" and area == "write_iops":       # small-object PUTs: many threads, one 4 KiB object per request
             return {"threads": max(32, min(128, cores)), "iodepth": 1, "block": "4k", "rand": False, "direct": False}
         if area.endswith("iops"):
@@ -1644,6 +1753,9 @@ class Workbench:
             parts.append("--direct")
         if cfg.get("rand"):
             parts.append("--rand")
+        m = manual(s)
+        if m and write and "blockvarpct" in flags:
+            parts.append(f"--blockvarpct {m['blockvarpct']}")
         if timelimit:
             parts.append(f"--timelimit {int(timelimit)}")
             if "infloop" in flags:
@@ -1665,8 +1777,9 @@ class Workbench:
             cmd = " ".join(parts + [shlex.quote(target)])
             return f'. "{S3ENV}" && rm -f "{S3ENV}" && {cmd}', cmd + "   (S3 keys from the onboarded S3 user, via the environment)"
         d = data_dir(s["protocols"][p]["path"], p)
-        files = " ".join(shlex.quote(f"{d}/f{i}") for i in range(1, ds["files"] + 1))
-        return " ".join(parts + [files]), " ".join(parts + [f"{shlex.quote(d)}/f{{1..{ds['files']}}}"])
+        pre = ds.get("prefix") or "f"
+        files = " ".join(shlex.quote(f"{d}/{pre}{i}") for i in range(1, ds["files"] + 1))
+        return " ".join(parts + [files]), " ".join(parts + [f"{shlex.quote(d)}/{pre}{{1..{ds['files']}}}"])
 
     async def _cpu(self, sessions: list) -> dict:
         """name -> (busy, total) jiffies from /proc/stat."""
@@ -1861,6 +1974,19 @@ class Workbench:
                 x.extra_secrets.add(s3["secret"])
         ds = self._dataset(p, len(sessions))
         self._ds = ds
+        man = manual(s)
+        if man:
+            free = self.cluster.get("quota_free")
+            if free and ds["bytes"] > free:
+                raise RuntimeError(f"{PROTOS[p]}: the plan's elbencho settings need {fmt_bytes(ds['bytes'])} "
+                                   f"({ds['files']} files × {ds['size_g']} GiB) but only {fmt_bytes(free)} is free under "
+                                   "the test area's space limit - use fewer or smaller files in the plan's elbencho "
+                                   "settings, or raise the limit")
+            self.log(f"{PROTOS[p]}: manual elbencho settings - {man['threads']} threads per client "
+                     f"({man['threads'] * len(sessions)} in total on {len(sessions)} client"
+                     f"{'s' if len(sessions) != 1 else ''}), queue depth {man['iodepth']}, block size {man['block']}, "
+                     f"{'direct I/O' if man['direct'] else 'buffered I/O'}, {'random' if man['rand'] else 'sequential'}"
+                     f" offsets; no tuning", "step")
         self.results.setdefault(p, {})
         cl = asyncio.create_task(self._cluster_loop())
         try:
@@ -1877,7 +2003,7 @@ class Workbench:
                 if "write_iops" in todo:     # the small objects of the write IOPS rounds: deleted with the rest
                     self._add(kind="s3small", proto=p, client=coord.client["name"], host=coord.client["host"],
                               bucket=s3["bucket"], threads=self._max_threads())
-            wcfg = self._s3_fit(p, "dataset", self._start_cfg(p, "write_tp"), ds)
+            wcfg = self._s3_fit(p, "dataset", self._start_cfg(p, "dataset"), ds)
             if wcfg["block"] != self._start_cfg(p, "write_tp")["block"]:
                 self.log(f"Why · block size {wcfg['block']}: each {ds['size_g']} GiB object must be uploaded in "
                          f"{s3parts.S3_MAX_PARTS:,} parts or fewer (the S3 limit), so the parts are at least "
@@ -1885,7 +2011,7 @@ class Workbench:
             first = await self._round(p, "dataset", wcfg, sessions, ds, None, "dataset (write)", s3)
             if first is None:
                 raise RuntimeError(f"{PROTOS[p]}: writing the dataset failed - see the coordinator's console")
-            if "write_tp" in todo:
+            if "write_tp" in todo and not man:
                 first["area"] = "write_tp"
                 first["value"] = first["gbs"]
                 self._result(p, "write_tp", first)
@@ -1905,7 +2031,10 @@ class Workbench:
                 if minutes_for(s, p, a):        # a test plan's goal has its own time
                     share = minutes_for(s, p, a) * 60
                 await self._tune_area(p, a, sessions, ds, self._deadline(share), s3,
-                                      seed=first if a == "write_tp" else None)
+                                      seed=first if a == "write_tp" and not man else None)
+            if p == "nfs3" and s["protocols"][p].get("spread_ab") and not self._stop and self._skip != "protocol":
+                self._skip = ""
+                await self._spread_ab(p, sessions, ds, todo)
         finally:
             cl.cancel()
             if s3:
@@ -1968,6 +2097,8 @@ class Workbench:
         best_cfg = self._s3_fit(p, a, dict(seed["cfg"]) if seed else self._start_cfg(p, a), ds)
         confirm_s = advisor.CONFIRM_ROUNDS * (rs + advisor.ROUND_OVERHEAD_S)
         mem = self._client_mem()
+        man = manual(self.settings)
+        warned: list[int] = []
 
         def can(reserve: bool = True) -> bool:
             """Time for one more round; while exploring, the confirmation rounds' time stays set aside."""
@@ -1978,7 +2109,14 @@ class Workbench:
         async def trial(cfg: dict, kind: str, change: str, force: bool = False) -> dict | None:
             if self._stop or self._skip or (not force and not can(kind not in ("baseline", "confirm"))):
                 return None
-            if not advisor.fits_memory(cfg, mem):
+            if not advisor.fits_memory(cfg, mem) and man:
+                if not warned:
+                    warned.append(1)
+                    self.log(f"{cfg['threads']} threads × queue depth {cfg.get('iodepth', 1)} × {cfg['block']} blocks "
+                             f"need about {advisor.io_memory(cfg) / GiB:,.0f} GiB of buffers per client, more than a "
+                             f"quarter of the smallest client's memory ({fmt_bytes(mem)}); the plan's manual settings "
+                             "run anyway", "warn")
+            elif not advisor.fits_memory(cfg, mem):
                 gib = advisor.io_memory(cfg) / GiB
                 self.log(f"Why · {change}: skipped - {cfg['threads']} threads × queue depth {cfg.get('iodepth', 1)} × "
                          f"{cfg['block']} blocks need about {gib:,.0f} GiB of buffers per client, more than a quarter "
@@ -2007,7 +2145,7 @@ class Workbench:
             return f"threads {cfg['threads']}, queue depth {cfg.get('iodepth', 1)}, block size {cfg['block']}"
 
         if best is None:
-            best = await trial(best_cfg, "baseline", f"baseline ({where(best_cfg)})")
+            best = await trial(best_cfg, "baseline", f"baseline ({where(best_cfg)})", force=bool(man))
             if best is None:
                 return
         else:       # write throughput: the dataset write is the baseline
@@ -2015,23 +2153,26 @@ class Workbench:
                                                      f"baseline: the dataset write ({where(best_cfg)})", False,
                                                      "baseline"), "why")
         self._keep(p, a, best, best_cfg)
+        if man:
+            self.log("Why · manual elbencho settings: the plan's settings are measured as they are (no tuning of "
+                     "threads, queue depth or block size)", "why")
         # 1. threads: up while it helps; down once if the first step up did not help
         start_threads = best_cfg["threads"]
-        while can() and best_cfg["threads"] * 2 <= self._max_threads():
+        while not man and can() and best_cfg["threads"] * 2 <= self._max_threads():
             c = {**best_cfg, "threads": best_cfg["threads"] * 2}
             rd = await trial(c, "load", self._change(best_cfg, c))
             if not better(rd):
                 break
             best, best_cfg = rd, c
             self._keep(p, a, best, best_cfg)
-        if can() and best_cfg["threads"] == start_threads and start_threads > 8:
+        if not man and can() and best_cfg["threads"] == start_threads and start_threads > 8:
             c = {**best_cfg, "threads": start_threads // 2}
             rd = await trial(c, "load", self._change(best_cfg, c))
             if better(rd):
                 best, best_cfg = rd, c
                 self._keep(p, a, best, best_cfg)
         # 2. queue depth (async I/O; not for S3)
-        if p != "s3":
+        if p != "s3" and not man:
             while can() and best_cfg["iodepth"] * 2 <= 64:
                 c = {**best_cfg, "iodepth": best_cfg["iodepth"] * 2}
                 rd = await trial(c, "load", self._change(best_cfg, c))
@@ -2040,7 +2181,7 @@ class Workbench:
                 best, best_cfg = rd, c
                 self._keep(p, a, best, best_cfg)
         # 3. block size (throughput only); large to small: small writes fragment the files that later rounds read
-        if a.endswith("_tp"):
+        if a.endswith("_tp") and not man:
             for b in (["64m", "4m"] if p == "s3" else ["16m", "4m", "256k"]):
                 if not can() or b == best_cfg["block"]:
                     continue
@@ -2055,7 +2196,7 @@ class Workbench:
                     self._keep(p, a, best, best_cfg)
         # 4. buffered reads (page cache + read-ahead), NFS read throughput: shown apart, never the goal's figure,
         #    and only when the dataset is at least twice the clients' memory (else the page cache could serve it)
-        if p != "s3" and a == "read_tp" and can():
+        if p != "s3" and a == "read_tp" and not man and can():
             total_mem = sum(f.get("mem") or 0 for f in self.facts.values())
             if total_mem and ds["bytes"] >= 2 * total_mem:
                 c = {**best_cfg, "direct": False}
@@ -2068,7 +2209,7 @@ class Workbench:
                             "could come from the page cache" if total_mem else "not known to be larger than the "
                             "clients' memory") + "; the goal's figure is direct I/O", "why")
         # 5. below target with room on the clients: propose a remount with the nconnect the advisor's rule gives
-        if p != "s3" and can() and best and tgt and best["value"] < float(tgt) \
+        if p != "s3" and not man and can() and best and tgt and best["value"] < float(tgt) \
                 and not best["limit"].startswith(("QoS", "cluster", "client CPU", "clients' network")):
             old_nc = self._nconnect(p)
             new_nc = await self._propose_remount(p, a, sessions, best)
@@ -2146,7 +2287,13 @@ class Workbench:
         self.proposal = None
         if not ok:
             return 0
-        self._opts[p] = new
+        await self._remount(p, sessions, new)
+        self.log(f"{PROTOS[p]}: remounted with nconnect={want} on {len(sessions)} client(s)", "ok")
+        return want
+
+    async def _remount(self, p: str, sessions: list, opts: str) -> None:
+        """Unmount the protocol's mount point on every client and mount it again with these options."""
+        self._opts[p] = opts
         c, mp = self.settings["protocols"][p], self.settings["protocols"][p]["path"]
 
         async def one(i: int, x):
@@ -2155,8 +2302,92 @@ class Workbench:
             await self._must(x, f"findmnt -n -o SOURCE,FSTYPE,OPTIONS -M {shlex.quote(mp)}", "checking the mount")
             await self._must(x, read_ahead_set(mp, c["read_ahead_kb"]), "setting read-ahead", sudo=True)
         await asyncio.gather(*(one(i, x) for i, x in enumerate(sessions)))
-        self.log(f"{PROTOS[p]}: remounted with nconnect={want} on {len(sessions)} client(s)", "ok")
-        return want
+
+    async def _spread_ab(self, p: str, sessions: list, ds: dict, todo: list[str]) -> None:
+        """NFSv3: the kept settings of each measured goal again with the other spread_reads,spread_writes setting
+        (remount between), AB_ROUNDS rounds each; both medians side by side and the faster setting, which the
+        plan keeps for its next run. A setting must be at least 3 % faster to win; otherwise the mount stays as it was."""
+        from .plans import steady     # here, not at the top: plans imports this module
+        if self.facts and not all(f.get("vastnfs") for f in self.facts.values()):
+            self.log(f"{PROTOS[p]}: spread_reads/spread_writes comparison skipped - these options need the VAST NFS "
+                     "driver on every client", "warn")
+            return
+        cur = self._options(p)
+        has = "spread_reads" in cur.split(",")
+        other = spread_opts(cur, not has)
+        areas_ = [a for a in todo if ((self.results.get(p) or {}).get(a) or {}).get("kept")
+                  and ((self.results.get(p) or {}).get(a) or {}).get("steady", {}).get("value") is not None]
+        if not areas_:
+            return
+        rs = int(self.settings["round_seconds"])
+        self.stage = {"name": "spread", "proto": p}
+        self.log(f"{PROTOS[p]}: comparing with and without spread_reads,spread_writes - the kept settings of "
+                 f"{len(areas_)} goal(s) again, {AB_ROUNDS} rounds each, "
+                 f"{'without' if has else 'with'} them (remount)", "step")
+        try:
+            await self._remount(p, sessions, other)
+        except Exception as e:  # noqa: BLE001
+            self.log(f"{PROTOS[p]}: the remount {'without' if has else 'with'} spread_reads,spread_writes failed ({e}); "
+                     "comparison skipped", "warn")
+            try:
+                await self._remount(p, sessions, cur)
+            except Exception:  # noqa: BLE001
+                pass
+            return
+        self.log(f"{PROTOS[p]}: remounted {'without' if has else 'with'} spread_reads,spread_writes on "
+                 f"{len(sessions)} client(s)", "ok")
+        ratios: list[float] = []
+        out: dict[str, dict] = {}
+        for k, a in enumerate(areas_):
+            if self._stop:
+                break
+            r = self.results[p][a]
+            cfg = {**r["kept"]["cfg"], "spread_rw": not has}
+            if k:
+                prev = areas_[k - 1]
+                switch = (prev.startswith("write")) and a.startswith("read")
+                await self._cool(self.settings["cooldown"]["rw" if switch else "round"],
+                                 "between write and read" if switch else "between areas")
+            vals = []
+            for i in range(AB_ROUNDS):
+                if self._stop:
+                    break
+                if i:
+                    await self._cool(self.settings["cooldown"]["round"], "between rounds")
+                rd = await self._round(p, a, cfg, sessions, ds, rs,
+                                       f"{AREAS[a][0].lower()} · {'without' if has else 'with'} spread_reads,spread_writes"
+                                       f" ({i + 1} of {AB_ROUNDS})", None)
+                if rd and rd.get("value") is not None:
+                    vals.append(rd["value"])
+            if not vals:
+                continue
+            o_med = steady(self.rounds, p, a, cfg)["value"]
+            c_med = r["steady"]["value"]
+            w, wo = (c_med, o_med) if has else (o_med, c_med)
+            pct = round((w - wo) / wo * 100, 1) if wo else None
+            ratios.append(o_med / c_med if c_med else 1.0)
+            ab = {"with": w, "without": wo, "pct": pct, "n": len(vals), "cfg": dict(r["kept"]["cfg"]),
+                  "winner": "with" if w >= wo else "without"}
+            r["spread_ab"] = out[a] = ab
+            self.log(f"{PROTOS[p]} {AREAS[a][0]}: with spread_reads,spread_writes {fmt_target(a, w)} · without "
+                     f"{fmt_target(a, wo)} ({'+' if (pct or 0) >= 0 else ''}{pct} % with them)", "ok")
+        if not out:
+            await self._remount(p, sessions, cur)
+            return
+        mean = sum(ratios) / len(ratios)
+        switch_to_other = mean >= IMPROVE
+        win_on = (not has) if switch_to_other else has
+        for ab in out.values():
+            ab["kept"] = "with" if win_on else "without"
+        self.spread_ab = {"proto": p, "winner": "with" if win_on else "without", "areas": out,
+                          "changed": switch_to_other}
+        if switch_to_other:
+            self.log(f"{PROTOS[p]}: {'with' if win_on else 'without'} spread_reads,spread_writes is faster - the plan's "
+                     "next run mounts that way", "ok")
+        else:
+            self.log(f"{PROTOS[p]}: no clear gain (under 3 % on average) - keeping "
+                     f"{'with' if has else 'without'} spread_reads,spread_writes; remounting as before", "info")
+            await self._remount(p, sessions, cur)
 
     # ---- restore
 

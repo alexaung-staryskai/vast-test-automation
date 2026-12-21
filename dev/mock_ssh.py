@@ -16,6 +16,7 @@ import asyncssh
 KEY = Path(__file__).with_name(".mock_host_key")
 INSTALLED = {"nano", "nfs-utils"}  # fio and elbencho start "missing"
 UPGRADED: set[str] = set()
+SPREAD: dict[str, bool] = {}     # mount point -> mounted with spread_reads (2.1.13: reads a bit faster)
 MOUNTS: dict[str, str] = {}      # mount point -> fstype (🧪 workbench)
 READ_AHEAD: dict[str, int] = {}
 DIRS: set[str] = set()
@@ -57,7 +58,7 @@ def workbench(cmd: str) -> str | None:
     if "@@WB|nproc" in cmd:
         out = ["@@WB|nproc|32", f"@@WB|mem|{64 * 1024 ** 3}", "@@WB|numa|2", "@@WB|cpu|Mock Xeon Gold 6338 @ 2.00GHz",
                "@@WB|kernel|6.8.0-49-generic", "@@WB|elbencho|elbencho 3.0.19", "@@WB|flag|timelimit",
-               "@@WB|flag|livecsv", "@@WB|flag|liveint", "@@WB|flag|hostsfile", "@@WB|port|0", "@@WB|vastnfs|4.0.32"]
+               "@@WB|flag|livecsv", "@@WB|flag|liveint", "@@WB|flag|hostsfile", "@@WB|flag|blockvarpct", "@@WB|port|0", "@@WB|vastnfs|4.0.32"]
         for mp in re.findall(r"M=(\S+); S=", cmd):
             mp = mp.strip("'")
             out.append(f"@@WB|mp|{mp}|{'10.20.0.11:/view nfs' if mp in MOUNTS else ''}|{1 if mp in DIRS else 0}|1")
@@ -99,6 +100,7 @@ def workbench(cmd: str) -> str | None:
     m = re.match(r"^mount .* (\S+:\S+) (\S+)$", cmd.strip())
     if m:
         MOUNTS[m.group(2)] = "nfs4" if "vers=4" in cmd else "nfs"
+        SPREAD[m.group(2)] = "spread_reads" in cmd
         READ_AHEAD[m.group(2)] = 128
         return ""
     m = re.match(r"^findmnt -n -o SOURCE,FSTYPE,OPTIONS -M '?([^' ]+)'?$", cmd.strip())
@@ -250,6 +252,8 @@ async def round_elbencho(process, cmd: str) -> None:
     else:
         mib = 30000 * (1 - math.exp(-par / 120)) * {"256k": 0.8, "1m": 1, "4m": 1.06, "16m": 1.03, "64m": 1.0}.get(b, 1)
         mib *= (1.08 if "--direct" not in cmd and " -r " in cmd else 1) * random.uniform(0.97, 1.03)
+        if " -r " in cmd and any(SPREAD.get(mp) for mp in SPREAD if f" {mp}/" in cmd or f"'{mp}/" in cmd):
+            mib *= 1.12
         iops = mib / (int(re.sub(r"\D", "", b) or 1) * (1 if b.endswith("m") else 1 / 1024))
     secs = min(tl, 6) if tl else 4
     LIVE.append("Label,Phase,RuntimeMS,Rank,MixType,Done%,DoneBytes,MiB/s,IOPS,Entries,Entries/s,Active,CPU,Service")
