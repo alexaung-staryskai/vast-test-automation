@@ -409,6 +409,11 @@ def advise(ctx: dict) -> list[dict]:
                              "One endpoint sends all requests to one CNode; listing every VIP in --s3endpoints spreads "
                              "the load (\"auto\" does this)", ["S3"], current=ep, suggested="auto (every VIP of the "
                              "tenant pool)"))
+        out.append(_item("s3-parts", "ok", "s3", "S3 objects stay within 10,000 upload parts",
+                         "Each large object is uploaded in parts of the block size, and S3 allows at most 10,000 parts "
+                         "per object. The test picks a block size big enough for the dataset's objects (for example "
+                         "32m for 233 GiB objects), skips smaller ones while tuning, and never turns the check off; "
+                         "the environment check shows the part size before the run", ["S3", "ELB"]))
         if cnodes:
             out.append(_item("s3-sizing", "info", "s3", "What S3 throughput to expect",
                              f"Plan on about {S3_GBS_PER_CNODE} GB/s per CNode, so about {cnodes * S3_GBS_PER_CNODE} GB/s "

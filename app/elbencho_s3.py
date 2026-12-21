@@ -35,6 +35,41 @@ def size_bytes(v) -> int:
     return int(m.group(1)) * 1024 ** (" kmgt".index(m.group(2).lower() or " "))
 
 
+MiB = 1024 ** 2
+S3_MAX_PARTS = 10000      # the S3 specification's limit of parts in one multipart upload
+
+
+def part_count(object_bytes: int, block_bytes: int) -> int:
+    """How many parts elbencho uploads one object in (one part per block)."""
+    return max(1, -(-int(object_bytes) // max(1, int(block_bytes))))
+
+
+def min_part_block(object_bytes: int) -> int:
+    """The smallest block size, a power of two in MiB, that uploads an object in S3_MAX_PARTS parts or fewer."""
+    need = -(-int(object_bytes) // S3_MAX_PARTS)
+    b = MiB
+    while b < need:
+        b *= 2
+    return b
+
+
+def block_text(block_bytes: int) -> str:
+    """64 MiB -> '64m', 1 GiB -> '1g' (elbencho's size words)."""
+    for unit, n in (("t", 1024 ** 4), ("g", 1024 ** 3), ("m", MiB), ("k", 1024)):
+        if block_bytes >= n and block_bytes % n == 0:
+            return f"{block_bytes // n}{unit}"
+    return str(block_bytes)
+
+
+def fit_block(block: str, object_bytes: int) -> str:
+    """The block size to write an object with: the given one, or the smallest that keeps the upload within
+    S3_MAX_PARTS parts (never --s3nompcheck, which only hides the check: the server would refuse the upload)."""
+    have = size_bytes(block)
+    if part_count(object_bytes, have) <= S3_MAX_PARTS:
+        return block
+    return block_text(min_part_block(object_bytes))
+
+
 def object_count(expr: str) -> int:
     m = OBJ_RE.match(expr)
     if not m or not expr:
@@ -69,6 +104,10 @@ def plan(op: str, v: dict, hosts: list[str], quota: int | None) -> dict:
     total, warn = n * size, []
     if size > block and block < 5 * 1024 ** 2:
         warn.append("S3 multipart parts are at least 5 MiB: use a block size of 5m or more")
+    if op == "write" and part_count(size, block) > S3_MAX_PARTS:
+        warn.append(f"Each {v['object_size']} object would be uploaded in {part_count(size, block):,} parts of "
+                    f"{v['block_size']}, more than the {S3_MAX_PARTS:,} parts S3 allows, so elbencho stops before "
+                    f"it starts. Use a block size of {block_text(min_part_block(size))} or more, or smaller objects")
     if op == "write" and quota and total > quota:
         warn.append(f"This writes {total / 1e12:.2f} TB, more than the tenant's hard quota of {quota / 1e12:.2f} TB: "
                     "the write would fail. Use fewer or smaller objects")

@@ -4,6 +4,22 @@ The app's version is in [`VERSION`](VERSION) and shows next to the title in the 
 Bump it with every change you push: **major** for changes that break existing sites or configs,
 **minor** for new features, **patch** for fixes and docs.
 
+## 2.1.4
+Fix for an S3 run that stopped before it started, reported on 2.1.3.
+- **S3 writes stayed within the 10,000-part limit only for small objects.** The S3 dataset is written as large
+  objects (for example 16 objects of 233 GiB) with a 16m block size, so each object needed 14,912 upload parts.
+  S3 allows 10,000 parts per object, so elbencho stopped before the dataset write and every S3 goal ended
+  "not measured". S3 writes now use the smallest block size, a power of two in MiB, that keeps each object at
+  10,000 parts or fewer (32m for 233 GiB objects), and write tuning skips block sizes that are too small for the
+  objects. elbencho's own check is never turned off (no `--s3nompcheck`). Reads (ranged GETs) and the delete
+  step have no part limit and are unchanged.
+- **Warned before the run:** the environment check has a new "S3 upload part size" line with the objects' size
+  and the part size the writes use; S3 plans get a "S3 objects stay within 10,000 upload parts" item in Suggested
+  settings; the Elbencho S3 Write preset warns, with the block size to use, when its object and block sizes need
+  more than 10,000 parts.
+- The mock client now refuses S3 writes with too many parts, like elbencho does.
+- Tests: 9 unit tests. The manual and translations are not changed.
+
 ## 2.1.3
 Two change requests on 2.1.2.
 - **Run plan in the plan editor:** the bottom bar (estimated time, Suggested settings, Save) now has a Run plan

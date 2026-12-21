@@ -199,6 +199,22 @@ async def run_fio(process, cmd: str) -> bool:
     return False
 
 
+def s3_parts_error(cmd: str) -> str:
+    """elbencho's own check before an S3 write: more than 10,000 parts per object stops the run (exit 1)."""
+    if "--s3endpoints" not in cmd or not re.search(r"(?:^|\s)-w(?:\s|$)", cmd) or "--s3nompcheck" in cmd:
+        return ""
+    unit = {"": 1, "k": 1024, "m": 1024 ** 2, "g": 1024 ** 3, "t": 1024 ** 4}
+    size = lambda flag: (lambda m: int(m.group(1)) * unit[m.group(2).lower()] if m else 0)(  # noqa: E731
+        re.search(rf"(?:^|\s){flag} (\d+)([kmgtKMGT]?)\b", cmd))
+    obj, blk = size("-s"), size("-b")
+    if not obj or not blk or obj <= blk or -(-obj // blk) <= 10000:
+        return ""
+    return ("ERROR: The specified multi-part upload would exceed 10,000 parts per object. This exceeds the S3 "
+            "specification and thus is likely to get rejected by the server. Consider a smaller object size (\"-s\") "
+            "or a larger part block size (\"-b\"). The option \"--s3nompcheck\" disables this check. "
+            f"Object size: {obj}; Smallest part block size in mix: {blk}; Resulting number of parts: {-(-obj // blk)}\n")
+
+
 async def round_elbencho(process, cmd: str) -> None:
     """A workbench round: throughput that grows with threads x iodepth and levels off, live CSV lines each second."""
     import math
@@ -346,6 +362,10 @@ async def handle(process: asyncssh.SSHServerProcess):
         INSTALLED.add("elbencho")
         process.stdout.write("[mock] downloaded elbencho static build\nelbencho 3.0.19\n")
         process.exit(0)
+        return
+    if "elbencho" in cmd and s3_parts_error(cmd):
+        process.stdout.write(s3_parts_error(cmd))
+        process.exit(1)
         return
     if cmd.lstrip().startswith("elbencho") and "--hostsfile" in cmd and "workbench.hosts" in cmd:
         await round_elbencho(process, cmd)

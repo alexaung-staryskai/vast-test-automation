@@ -32,6 +32,7 @@ from typing import Any, Awaitable, Callable
 
 from .config import TemplateError, render_section
 from . import advisor
+from . import elbencho_s3 as s3parts
 from .ssh import BOLD, CYAN, DIM, GREEN, RED, RESET, YELLOW, crlf
 
 PROTOS = {"nfs3": "NFSv3", "nfs4": "NFSv4", "s3": "S3"}
@@ -388,6 +389,24 @@ def unmount_cmd(mp: str) -> str:
     return (f'if ! mountpoint -q {q}; then echo "{mp} is not mounted"; exit 0; fi; '
             f'umount {q} 2>/dev/null || umount -f {q} 2>/dev/null || umount -l {q}; '
             f'mountpoint -q {q} && {{ echo "{mp} is still mounted"; exit 1; }}; echo "{mp} unmounted"')
+
+
+def dataset_layout(want_bytes: int, n_clients: int) -> tuple[int, int]:
+    """(files or objects, GiB each) of the read dataset: at least 16, 8 per client, whole GiB each."""
+    files = max(16, 8 * n_clients)
+    return files, max(1, math.ceil(want_bytes / files / GiB))
+
+
+def s3_parts_note(files: int, size_g: int, block: str) -> str:
+    """The environment check's line on the S3 dataset's upload parts."""
+    fit = s3parts.fit_block(block, size_g * GiB)
+    n = s3parts.part_count(size_g * GiB, s3parts.size_bytes(fit))
+    if fit == block:
+        return (f"{files} objects of {size_g} GiB, uploaded in {n:,} parts of {block} each; S3 allows "
+                f"{s3parts.S3_MAX_PARTS:,} parts per object")
+    return (f"{files} objects of {size_g} GiB would need more than {s3parts.S3_MAX_PARTS:,} parts of {block} each, "
+            f"more than S3 allows, so S3 writes use {fit} parts ({n:,} per object). Write tuning skips block sizes "
+            f"that are too small for these objects")
 
 
 def data_dir(mp: str, proto: str) -> str:
@@ -1009,6 +1028,9 @@ class Workbench:
         self._row(G, "Read dataset", "warn" if ds["capped_by"] else "ok",
                   f"{fmt_bytes(ds['bytes'])} per protocol ({why}); written once before the goals start, in about "
                   f"{ds['write_min']:g} min that the goals' minutes don't pay for" + (f". {ds['warning']}" if ds["warning"] else ""))
+        if "s3" in enabled(s):
+            files, size_g = dataset_layout(int(ds["bytes"]), len(self.facts) or len(s["clients"]))
+            self._row(G, "S3 upload part size", "ok", s3_parts_note(files, size_g, self._start_cfg("s3", "write_tp")["block"]))
 
     def _advise(self) -> None:
         """Best-practice advice for this plan and environment, each with a reason and its source (advisor.py)."""
@@ -1479,11 +1501,17 @@ class Workbench:
         plan = self.cluster.get("dataset") or advisor.dataset_plan(
             None, hw.get("dboxes") or hw.get("eboxes"), n_clients, None, self.cluster.get("quota_free"),
             len(enabled(self.settings)))
-        want = int(plan["bytes"])
-        files = max(16, 8 * n_clients)
-        size_g = max(1, math.ceil(want / files / GiB))
+        files, size_g = dataset_layout(int(plan["bytes"]), n_clients)
         return {"files": files, "size_g": size_g, "bytes": files * size_g * GiB, "target": plan["target"],
                 "capped_by": plan.get("capped_by"), "warning": plan.get("warning") or ""}
+
+    def _s3_fit(self, p: str, area: str, cfg: dict, ds: dict | None) -> dict:
+        """S3 writes of the large dataset objects: a block size that uploads each object in 10,000 parts or fewer
+        (the S3 limit; elbencho stops before it starts otherwise). Reads are ranged GETs with no part limit."""
+        if p != "s3" or not ds or area == "write_iops" or not (area.startswith("write") or area == "dataset"):
+            return cfg
+        b = s3parts.fit_block(cfg["block"], ds["size_g"] * GiB)
+        return cfg if b == cfg["block"] else {**cfg, "block": b}
 
     def _start_cfg(self, p: str, area: str) -> dict:
         cores = min([f.get("nproc") or 16 for f in self.facts.values()] or [16])
@@ -1507,7 +1535,8 @@ class Workbench:
         parts = ["elbencho", f'--hostsfile "{HOSTS}"', f"--port {s['port']}", "--nolive"]
         if "livecsv" in flags:
             parts += [f'--livecsv "{LIVE}"', "--liveint 1000"]
-        parts += ["-w" if write else "-r", f"-t {cfg['threads']}", f"-b {cfg['block']}", f"-s {ds['size_g']}g"]
+        block = self._s3_fit(p, area, cfg, ds)["block"]
+        parts += ["-w" if write else "-r", f"-t {cfg['threads']}", f"-b {block}", f"-s {ds['size_g']}g"]
         if cfg.get("iodepth", 1) > 1:
             parts.append(f"--iodepth {cfg['iodepth']}")
         if cfg.get("direct") and p != "s3":
@@ -1747,7 +1776,11 @@ class Workbench:
                 if "write_iops" in todo:     # the small objects of the write IOPS rounds: deleted with the rest
                     self._add(kind="s3small", proto=p, client=coord.client["name"], host=coord.client["host"],
                               bucket=s3["bucket"], threads=self._max_threads())
-            wcfg = self._start_cfg(p, "write_tp")
+            wcfg = self._s3_fit(p, "dataset", self._start_cfg(p, "write_tp"), ds)
+            if wcfg["block"] != self._start_cfg(p, "write_tp")["block"]:
+                self.log(f"Why · block size {wcfg['block']}: each {ds['size_g']} GiB object must be uploaded in "
+                         f"{s3parts.S3_MAX_PARTS:,} parts or fewer (the S3 limit), so the parts are at least "
+                         f"{wcfg['block']}", "why")
             first = await self._round(p, "dataset", wcfg, sessions, ds, None, "dataset (write)", s3)
             if first is None:
                 raise RuntimeError(f"{PROTOS[p]}: writing the dataset failed - see the coordinator's console")
@@ -1831,7 +1864,7 @@ class Workbench:
                  + (" plus cool-downs" if self.settings['cooldown']['round'] else "")
                  + (f", target {fmt_target(a, tgt)}" if tgt else ""), "step")
         best: dict | None = seed
-        best_cfg = dict(seed["cfg"]) if seed else self._start_cfg(p, a)
+        best_cfg = self._s3_fit(p, a, dict(seed["cfg"]) if seed else self._start_cfg(p, a), ds)
         confirm_s = advisor.CONFIRM_ROUNDS * (rs + advisor.ROUND_OVERHEAD_S)
         mem = self._client_mem()
 
@@ -1909,6 +1942,10 @@ class Workbench:
         if a.endswith("_tp"):
             for b in (["64m", "4m"] if p == "s3" else ["16m", "4m", "256k"]):
                 if not can() or b == best_cfg["block"]:
+                    continue
+                if self._s3_fit(p, a, {**best_cfg, "block": b}, ds)["block"] != b:
+                    self.log(f"Why · block size {b}: skipped - each {ds['size_g']} GiB object would need more than "
+                             f"{s3parts.S3_MAX_PARTS:,} parts, more than S3 allows", "why")
                     continue
                 c = {**best_cfg, "block": b}
                 rd = await trial(c, "block", self._change(best_cfg, c))
