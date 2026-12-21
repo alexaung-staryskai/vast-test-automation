@@ -20,6 +20,8 @@ import math
 import re
 from typing import Any
 
+from . import localports as lpm
+
 SOURCES = {
     "BENCH": "https://docs.vastdata.com/docs/how-to-guide-for-benchmarking-vast-data",
     "FIO": "https://docs.vastdata.com/docs/how-to-benchmark-vast-data-with-fio",
@@ -279,6 +281,22 @@ def advise(ctx: dict) -> list[dict]:
                              f"Without the VAST NFS driver each mount reaches one CNode, so {nclients} client(s) can use at "
                              f"most {nclients} of the {cnodes} CNodes. Install vastnfs (Machines and software), or add "
                              "clients", ["FIO", "LB"]))
+        lp_on = bool((ctx.get("localports") or {}).get(p))
+        dual = [n for n, f in facts.items() if len(lpm.data_ports(f.get("nics") or [], (f.get("route") or {}).get("dev"))) >= 2]
+        if not lp_on and vast and facts and len(dual) == len(facts):
+            sp = max(((f.get("route") or {}).get("speed") or 0) for f in facts.values())
+            one = f"about {sp / 8 / 1000 * 0.9:,.0f} GB/s" if sp else "one port's speed"
+            out.append(_item(f"{p}-localports", "change", "mount", f"{name}: use every data port of each machine",
+                             f"Every machine has two or more data ports, but without localports a mount sends everything out "
+                             f"of the one port its route uses, so each machine stops at {one}. localports= lists the "
+                             "machine's data addresses, so the connections leave from all of them and a machine can reach "
+                             "close to twice that" + ("" if "proto=rdma" in opts else "; over TCP the machines also need "
+                                                     "ARP and source-based routing set up for several ports") + mounted,
+                             ["MP", "MNT"], suggested="localports=<each machine's data ports>"))
+        elif lp_on and vast_known and not vast:
+            out.append(_item(f"{p}-localports", "warn", "mount", f"{name}: localports needs the VAST NFS driver",
+                             "localports is on, but not every machine has the VAST NFS driver; the stock NFS client "
+                             "rejects the option and the mount fails", ["MP"]))
         if p == "nfs3" and vast and re.search(r"remoteports", opts) and "spread_reads" not in opts:
             text = "spread_reads,spread_writes"
             reason = ("Without spread_reads and spread_writes, all I/O to one file goes to one CNode; the large shared "

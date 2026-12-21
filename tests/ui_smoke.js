@@ -33,7 +33,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     const before = errors.length;
     w.location.hash = '#' + r; await sleep(1200);
     /* wait for the screen, not a fixed time: a site with many result files loads its screens more slowly */
-    for (let i = 0; i < 30; i++) { const m = w.document.querySelector('main'); if (m && m.querySelector('h1') && (m.textContent || '').trim().length > 40) break; await sleep(250); }
+    const ready = () => { const m = w.document.querySelector('main'); return !!(m && m.querySelector('h1') && (m.textContent || '').trim().length > 40); };
+    for (let i = 0, seen = 0; i < 40 && seen < 2; i++) { seen = ready() ? seen + 1 : 0; await sleep(250); }   // ready twice in a row: not a screen about to redraw
     await sleep(500);
     const main = w.document.querySelector('main');
     const text = (main.textContent || '').replace(/\s+/g, ' ').trim();

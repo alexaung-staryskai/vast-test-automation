@@ -166,6 +166,9 @@ def render_section(section: Any, ctx: dict, name: str, passes: int = 5) -> Any:
     """Render a config section that may reference itself (e.g. ${mount.options} inside mount.command)
     or values that themselves contain references. Repeats until stable."""
     cur = section
+    if name in ("mount", "mount_nfs4") and isinstance(section, dict):
+        from .localports import apply      # each machine's own data ports (localports=), when the switch is on
+        cur = apply(section, ctx.get("client"))
     for _ in range(passes):
         nxt = render(cur, {**ctx, name: cur})
         if nxt == cur:

@@ -301,6 +301,10 @@ mount:
   #   ${tenant_vip.start} / ${tenant_vip.end} = the VIP pool this site's onboarding created; ${mount.export_path} = its view.
   # Presets add sudo automatically when the SSH user is not root (ssh.use_sudo: auto).
   options: proto=tcp,vers=3,nconnect=8,remoteports=${tenant_vip.start}-${tenant_vip.end},spread_reads,spread_writes
+  # localports: on sends each mount's connections out of every data port of the machine (VAST NFS driver). Each
+  # machine's own data addresses go in its clients entry, e.g. "localports: 10.20.1.11~10.20.2.11" (Network and
+  # mounts › Data ports finds them). Over TCP the machine also needs arp_ignore=1, arp_announce=2 and source routing.
+  localports: "off"
   command: mount -o ${mount.options} ${tenant_vip.start}:${mount.export_path} ${mount.mount_point}
   read_ahead_kb: 16384
   read_ahead_command: 'DEV=$(mountpoint -d ${mount.mount_point}) && echo ${mount.read_ahead_kb} > /sys/class/bdi/$DEV/read_ahead_kb && echo "read_ahead_kb for $DEV = $(cat /sys/class/bdi/$DEV/read_ahead_kb)"'

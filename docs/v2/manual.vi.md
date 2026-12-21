@@ -306,6 +306,7 @@ Giải thích cài đặt mount bằng lời đơn giản:
 | S3 | Truy cập đối tượng qua HTTP. Không cần mount. | |
 | **Số đường truyền mỗi máy (nconnect)** (Paths per machine) | Số kết nối TCP mà một mount sử dụng. Một kết nối mang khoảng 2.5 GB/s, nên card mạng nhanh cần nhiều kết nối. | 8 cho mỗi card 100 Gb. Linux client cho phép tối đa 16; driver VAST NFS cho phép tới 64. |
 | Multipath (**remoteports**, **Dùng mọi VIP** / Use all VIPs) | Với driver VAST NFS, một mount dùng mọi địa chỉ của pool, nên mọi CNode đều làm việc. Không có driver, một mount chỉ giao tiếp với một CNode. | Bật, khi mọi máy đều có driver VAST NFS |
+| Mọi cổng dữ liệu (**localports**) | Với driver VAST NFS, mount gửi các kết nối qua từng cổng dữ liệu đã liệt kê của máy. Nếu không, máy chỉ dùng một cổng, nên máy có hai cổng 200 Gb dừng ở tốc độ một cổng (khoảng 22 GB/s). Đặt cổng của từng máy tại Mạng và mount › Cổng dữ liệu (**Tìm cổng dữ liệu** tự điền). Với TCP, máy còn cần cấu hình ARP và định tuyến theo nguồn cho nhiều cổng. | Bật, khi mọi máy có từ hai cổng dữ liệu trở lên và có driver VAST NFS |
 | **spread_reads, spread_writes** | Cho phép thao tác đọc và ghi của một tệp dùng mọi kết nối. Chỉ NFSv3. | Bật cho NFSv3 khi có driver |
 | **Đọc trước (KB)** (Read-ahead) | Lượng dữ liệu máy đọc trước với tệp lớn. Chỉ đọc qua bộ đệm (buffered) mới dùng. | 4096 trở lên; ứng dụng dùng 16384 |
 

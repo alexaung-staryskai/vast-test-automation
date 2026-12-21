@@ -17,7 +17,7 @@ _NFS = ["dir", "threads", "dirs", "files", "file_size", "block_size", "flags", "
         "check_mount", "mkdir_command", "write_command", "read_command", "cleanup_command", "delete_command"]
 TABS = {
     "mount3": [],                         # the settings this site's mount section has (see fields)
-    "mount4": [("mount_nfs4", k) for k in n4.MOUNT],
+    "mount4": [("mount_nfs4", k) for k in n4.MOUNT] + [("mount_nfs4", "localports")],
     "nfs3": [("elbencho", k) for k in _NFS + ["drop_caches_command"]],
     "nfs4": [("elbencho_nfs4", k) for k in _NFS],
     "s3": [("elbencho_s3", k) for k in es3.DEFAULTS],
@@ -32,7 +32,8 @@ def fields(tab: str, raw: dict) -> list[tuple[str, str]]:
     if tab != "mount3":
         return TABS[tab]
     sec = raw.get("mount") if isinstance(raw.get("mount"), dict) else {}
-    return [("mount", k) for k, v in sec.items() if not isinstance(v, (dict, list, bool))]
+    out = [("mount", k) for k, v in sec.items() if not isinstance(v, (dict, list, bool)) or k == "localports"]
+    return out + ([] if "localports" in sec else [("mount", "localports")])
 
 
 def view(raw: dict) -> dict:
@@ -57,6 +58,10 @@ def check(sec: str, key: str, v: Any) -> Any:
         raise ValueError(f"{name}: one line only")
     if s.startswith("${") and s.endswith("}"):
         return s
+    if key == "localports":
+        if s.lower() not in ("on", "off", ""):
+            raise ValueError(f"{name}: on or off")
+        return s.lower() or "off"
     if key in INT:
         lo, hi = INT[key]
         if not re.fullmatch(r"\d+", s) or not lo <= int(s) <= hi:

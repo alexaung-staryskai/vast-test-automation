@@ -28,6 +28,7 @@ Source keys (used below):
 - The tuner and the advisor share one rule (advisor.nconnect_for): TCP about 8 per 100 Gb, RDMA 2 per 100 Gb with at least 8, never above the client's maximum (16 kernel, 64 VAST driver). A value above the maximum is flagged, never called enough.
 - Missing nconnect in `mount -t nfs` output means nconnect=1 -> always verify after mounting. [BENCH]
 - remoteports=<VIP range> or remoteports=dns (VAST driver) -> one mount uses every CNode; without it a mount hits one VIP/CNode. [MP] [MNT] [LB]
+- localports=<ip1>~<ip2> (VAST driver) -> one mount sends from every data port of the client; without it a client uses one port (a 200 Gb port: about 22 GB/s). TCP also needs arp_ignore=1, arp_announce=2 and source-based routing per port. [MP]
 - Without the VAST driver: vers=3,nconnect=16 to one VIP per client, and at least as many clients as CNodes (2x for dual-NIC CNodes). [FIO]
 - spread_reads,spread_writes (NFSv3 only; ignored on v4) -> one file's I/O can use all connections/CNodes. Exception: single-threaded O_DIRECT reads get lower latency on one connection. [FIO] [MP] [BENCH]
 - mdconnect=2 (NFSv3, driver 4.0.34+) -> reserves connections so metadata is not starved by data I/O; add 2 to nconnect. [MP] [MNT]

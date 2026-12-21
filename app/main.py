@@ -25,6 +25,7 @@ from . import advisor
 from . import plans as plansm
 from . import fio as fiom
 from .jobs import Jobs
+from . import localports as lpm
 from .config import ROOT, NoSiteError, TemplateError, _expand_env, coerce_var, config_path, load_config, render
 from .ssh import Session, SessionManager
 from .vms import Provisioner, VMSClient, now_iso
@@ -1924,6 +1925,11 @@ def _ctx_for(s: Session, index: int) -> dict:
     elif isinstance(base.get("vip"), dict) and base["vip"].get("start"):
         base["tenant_vip"] = {"start": base["vip"]["start"], "end": base["vip"]["end"], "name": ""}
     client = {k: v for k, v in s.client.items() if k != "password"}
+    # the saved machine's data ports (localports=, 2.1.11): kept in its clients entry, not in the open console
+    entry = next((c for c in state.cfg.get("clients") or [] if isinstance(c, dict)
+                  and c.get("name") == (getattr(s, "origin", None) or client.get("name"))), None)
+    if entry and entry.get("localports") and "localports" not in client:
+        client["localports"] = entry["localports"]
     if "vip" not in client:
         vip = state.cfg.get("mount", {}).get("vip", "auto")
         if str(vip).lower() == "auto":
@@ -3129,6 +3135,8 @@ async def performance_report(body: PerfReportIn) -> dict:
     ips = state.provisioner.vip_ips() if state.provisioner else []
     if not ips:
         ips = list(((rec or {}).get("vip_pool") or {}).get("ips") or [])
+    if lpm.enabled(mount) and any(str(c.get("localports") or "").strip() for c in state.cfg.get("clients") or []):
+        mount["options"] = str(mount.get("options") or "") + ",localports=per-client"   # each machine its own data ports
     if mount.get("options") and ips:   # show the real VIPs instead of ${tenant_vip.start}-${tenant_vip.end}
         mount["options"] = re.sub(r"\$\{tenant_vip\.start\}", ips[0], re.sub(r"\$\{tenant_vip\.end\}", ips[-1], str(mount["options"])))
     if protos - {"nfs3", "nfs4"} or len(protos) > 1:
@@ -3467,6 +3475,73 @@ async def _after_site_check(before: tuple, path_names: list[str] | None) -> None
             pass
 
 
+# ---------------------------------------------------------------- localports (2.1.11)
+
+@app.get("/api/v2/localports")
+def v2_localports() -> dict:
+    """The localports switch of each NFS mount and every machine's data ports."""
+    return {"on": {p: lpm.enabled(state.cfg.get(sec) or {}) for p, sec in wbm.MOUNT_SECTION.items()},
+            "clients": [{"name": c.get("name"), "localports": str(c.get("localports") or "")} for c in state.cfg.get("clients") or []]}
+
+
+class LocalPortsIn(BaseModel):
+    client: str
+    localports: str = ""
+
+
+@app.put("/api/v2/localports")
+def v2_set_localports(b: LocalPortsIn) -> dict:
+    """Save one machine's data ports (localports=), e.g. 10.20.1.11~10.20.2.11; empty removes them."""
+    try:
+        spec = lpm.normalize(b.localports)
+    except ValueError as e:
+        raise HTTPException(400, f"{b.client}: {e}")
+    raw = config_store.read_raw(config_path())
+    data = raw["data"]
+    clients = data.get("clients") or []
+    entry = next((c for c in clients if isinstance(c, dict) and c.get("name") == b.client), None)
+    if entry is None:
+        raise HTTPException(404, f"Unknown machine {b.client}")
+    if spec:
+        entry["localports"] = spec
+    else:
+        entry.pop("localports", None)
+    res = config_store.save_data(config_path(), data)
+    if not res["ok"]:
+        raise HTTPException(400, {"errors": res["errors"]})
+    for c in state.cfg.get("clients") or []:      # the loaded config too (a full reload would reset onboarding)
+        if c.get("name") == b.client:
+            if spec:
+                c["localports"] = spec
+            else:
+                c.pop("localports", None)
+    return v2_localports()
+
+
+class LocalPortsDetectIn(BaseModel):
+    clients: list[str] = []
+
+
+@app.post("/api/v2/localports/detect")
+async def v2_detect_localports(b: LocalPortsDetectIn) -> dict:
+    """Read each connected machine's network cards (read-only) and suggest its data ports for localports="""
+    ips = state.provisioner.vip_ips() if state.provisioner else []
+    script = lpm.detect_script(ips[0] if ips else None)
+    out = []
+    for name in b.clients or [c.get("name") for c in state.cfg.get("clients") or []]:
+        s = next((x for x in state.sessions.sessions.values() if (x.origin or x.client.get("name")) == name and x.status == "connected"), None)
+        if not s:
+            out.append({"name": name, "error": "not connected"})
+            continue
+        rc, text = await vpc._sh(s, script, timeout=30)
+        f = lpm.parse_detect(text)
+        ports = lpm.data_ports(f["nics"], f["route"], s.client.get("host"))
+        out.append({"name": name, "nics": f["nics"], "route": f["route"], "vastnfs": f["vastnfs"],
+                    "data_ports": [p["dev"] for p in ports], "suggested": lpm.suggest(f["nics"], f["route"], s.client.get("host")),
+                    "tcp_notes": lpm.tcp_notes(f["sysctl"])})
+    return {"clients": out}
+
+
 @app.get("/api/v2/sites")
 def v2_sites() -> dict:
     """The home page: every site with its plan count and last plan run."""
@@ -3579,6 +3654,7 @@ def v2_advice(b: AdviceIn) -> dict:
     ctx = {"tool": plan.get("tool") or "elbencho", "goals": plan.get("goals") or [],
            "round_seconds": s.get("round_seconds"), "facts": wb.facts, "cluster": wb.cluster,
            "mount_opts": wb.cluster.get("mount_opts") or mopts,
+           "localports": {p: lpm.enabled(state.cfg.get(sec) or {}) for p, sec in wbm.MOUNT_SECTION.items()},
            "read_ahead_kb": {p: (s.get(p) or {}).get("read_ahead_kb", 16384) for p in ("nfs3", "nfs4")},
            "vip_count": len(state.provisioner.vip_ips() or []),
            "s3_endpoint": (state.cfg.get("elbencho_s3") or {}).get("endpoint"),

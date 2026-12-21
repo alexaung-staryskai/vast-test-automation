@@ -1121,8 +1121,14 @@
       <div class="grid" id="path"></div>
       <div class="tile" id="checks"></div>
       <div class="tile" id="mounts"></div>
-      <div class="grid2"><div class="tile" id="settings"></div><div class="tile" id="advice"></div></div>`);
+      <div class="grid2"><div class="tile" id="settings"></div><div class="tile" id="advice"></div></div>
+      <div class="tile" id="dataPorts" hidden></div>`);
     const $ = (s) => V2.$(s, main);
+    /* 2.1.11 localports: each machine's data ports, and the edits typed on this screen before Save */
+    let LP = await V2.get('/api/v2/localports', q).catch(() => ({ on: {}, clients: [] }));
+    let lpEdits = {}, lpFound = {};
+    const lpOn = (x) => String(cur(x.sec, 'localports') || '').toLowerCase() === 'on';
+    const lpOf = (n) => (lpEdits[n] != null ? lpEdits[n] : ((LP.clients || []).find((c) => c.name === n) || {}).localports || '');
     const groups = new Set(((S.cfg && S.cfg.groups) || []).map((g) => g.id));
     const esVal = (sec, key) => { if (!ES) return ''; for (const tab of Object.values(ES.tabs)) { const f = tab.find((x) => x.section === sec && x.key === key); if (f) return f.value; } return ''; };
     const cur = (sec, key) => (edits[sec + '.' + key] != null ? edits[sec + '.' + key] : esVal(sec, key));
@@ -1241,7 +1247,7 @@
         const st = !m ? ['', t('not checked')] : m.mounted && m.ok ? ['ok', t('mounted on {0} of {1}', m.okCount, m.total)] : m.ok ? ['', t('not mounted')] : ['bad', t('problem on {0}', (m.bad || []).join(', '))];
         return h`<div class="row" style="align-items:flex-start">${dot(st[0])}<div style="min-width:120px"><b>${label}</b><div class="small muted">${transportText(opts)}</div></div>
           <div style="flex:1;min-width:240px"><span class="mono">${mp || '–'}</span>
-            <div class="small muted">${V2.plural(nconnectOf(opts) || 1, '{0} connection per mount (nconnect)', '{0} connections per mount (nconnect)')} · ${t('read-ahead {0}', ra ? Math.round(ra / 1024) + ' MB' : '–')}${/remoteports/.test(opts) ? ' · ' + t('spread over the whole address pool') : ''}</div>
+            <div class="small muted">${V2.plural(nconnectOf(opts) || 1, '{0} connection per mount (nconnect)', '{0} connections per mount (nconnect)')} · ${t('read-ahead {0}', ra ? Math.round(ra / 1024) + ' MB' : '–')}${/remoteports/.test(opts) ? ' · ' + t('spread over the whole address pool') : ''}${lpOn(x) ? ' · ' + t('every data port (localports)') : ''}</div>
             ${m && m.at ? h`<div class="small muted">${t('last action: {0}, {1}', m.what, V2.fmt.when(m.at))}</div>` : ''}</div>
           ${pill(st[0], st[1])}
           <span style="display:flex;gap:6px;flex-wrap:wrap">${groups.has(x.mount) ? h`<button class="btn sm" data-act="mount" data-p="${x.p}">${t('Mount')}</button>` : ''}
@@ -1300,6 +1306,7 @@
       const path = view.path || (S.cfg && S.cfg.vars && S.cfg.vars.view_path) || '/folder';
       let o = String(cur(x.sec, 'options') || '');
       if (ips.length) o = o.replace(/\$\{tenant_vip\.start\}/g, ips[0]).replace(/\$\{tenant_vip\.end\}/g, ips[ips.length - 1]);
+      if (lpOn(x) && !/(^|,)localports=/.test(o)) { const c0 = (S.clients || [])[0]; o += ',localports=' + ((c0 && lpOf(c0.name)) || t('<the machine\'s data ports>')); }
       return 'sudo mount -t nfs -o ' + o + ' ' + (ips[0] || t('<first address>')) + ':' + path + ' ' + (cur(x.sec, 'mount_point') || '/mnt/vast');
     };
     function drawSettings() {
@@ -1322,6 +1329,8 @@
             ${tr === 'rdma' ? h`<label class="fld">${t('RDMA port')}<input class="in" inputmode="numeric" data-rport="${x.sec}" value="${rdmaPortOf(opts)}"><span class="hint">${t('20049 unless your cluster uses another port')}</span></label>` : ''}
             <label class="fld">${t('Connections per mount (nconnect)')}<input class="in" inputmode="numeric" data-nc="${x.sec}" value="${nconnectOf(opts) || ''}"><span class="hint">${t('More connections per mount. Up to 16 with the Linux client.')}</span></label>
             <label class="fld">${t('Read-ahead (KB)')}<input class="in" inputmode="numeric" data-k="${x.sec}.read_ahead_kb" value="${cur(x.sec, 'read_ahead_kb')}"><span class="hint">${t('16384 (16 MB) suits large sequential reads')}</span></label>
+            <label class="fld" style="grid-column:1/-1"><span><input type="checkbox" data-lp="${x.sec}"${lpOn(x) ? raw(' checked') : ''}> ${t('Use every data port of each machine (localports)')}</span>
+              <span class="hint">${t('Without it, a machine sends everything out of one port, so a machine with two 200 Gb ports stops at about one port\'s speed. Needs the VAST NFS driver and two or more data ports per machine; set each machine\'s ports under Data ports below.')}</span></label>
             <label class="fld">${t('Mount point')}<input class="in mono" data-k="${x.sec}.mount_point" value="${cur(x.sec, 'mount_point')}"></label>
             <label class="fld" style="grid-column:1/-1">${t('Mount options')}<input class="in mono" data-k="${x.sec}.options" value="${opts}" spellcheck="false"><span class="hint">${x.p === 'nfs3' ? t('Filled in from your choices above; you can still edit it. remoteports= and spread_reads need the VAST NFS driver.') : t('Filled in from your choices above; you can still edit it. Must contain vers=4.1 (or another vers=4.x).')}</span></label>
           </div>
@@ -1329,6 +1338,7 @@
         ${on.has('s3') && !nfsOn().length ? h`<p class="small muted">${t('S3 needs no mount.')}</p>` : ''}
         <div style="display:flex;gap:10px"><button class="btn" id="saveMs"${dirty ? '' : raw(' disabled')}>${t('Save mount settings')}</button><button class="btn" id="undoMs"${dirty ? '' : raw(' disabled')}>${t('Undo')}</button></div>`);
       V2.$$('[data-k]', $('#settings')).forEach((el) => { el.onchange = () => { const [sec, key] = el.dataset.k.split('.'); setEdit(sec, key, el.value.trim()); }; });
+      V2.$$('[data-lp]', $('#settings')).forEach((el) => { el.onchange = () => setEdit(el.dataset.lp, 'localports', el.checked ? 'on' : 'off'); });
       V2.$$('[data-tr]', $('#settings')).forEach((el) => { el.onchange = () => { const sec = el.dataset.tr; setEdit(sec, 'options', withTransport(cur(sec, 'options'), el.value, rdmaPortOf(cur(sec, 'options')))); }; });
       V2.$$('[data-rport]', $('#settings')).forEach((el) => { el.onchange = () => {
         const sec = el.dataset.rport, n = el.value.trim();
@@ -1368,7 +1378,43 @@
     }
     function setEdit(sec, key, v) {
       if (String(v) === String(esVal(sec, key))) delete edits[sec + '.' + key]; else edits[sec + '.' + key] = v;
-      drawSettings(); drawMounts(); drawChecks();
+      drawSettings(); drawMounts(); drawChecks(); drawPorts();
+    }
+
+    /* ---- 2.1.11 data ports per machine (localports=): found on the machines, editable, saved per machine */
+    function drawPorts() {
+      const box = $('#dataPorts'); if (!box) return;
+      const want = nfsOn().filter(lpOn);
+      box.hidden = !want.length; if (!want.length) return;
+      const dirty = Object.keys(lpEdits).filter((n) => lpEdits[n] !== (((LP.clients || []).find((c) => c.name === n) || {}).localports || '')).length;
+      const cl = S.clients || [];
+      V2.set(box, h`<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><h2 style="flex:1">${t('Data ports')}</h2>
+          ${dirty ? pill('warn', t('{0} unsaved', dirty)) : ''}
+          <button class="btn sm" id="lpFind">${t('Find data ports')}</button><button class="btn sm" id="lpSave"${dirty ? '' : raw(' disabled')}>${t('Save data ports')}</button></div>
+        <p class="small muted">${t('Each machine\'s own data addresses, joined by ~ (for example 10.20.1.11~10.20.2.11). Find data ports reads them from the connected machines; check them before you save. The mount adds localports= with these addresses on each machine.')}</p>
+        <div style="overflow-x:auto"><table style="margin-top:8px"><thead><tr><th scope="col">${t('Machine')}</th><th scope="col">${t('Data ports (localports)')}</th><th scope="col">${t('Found on the machine')}</th></tr></thead>
+        <tbody>${cl.map((c) => { const f = lpFound[c.name]; const v = lpOf(c.name);
+          return h`<tr><td><b>${c.name}</b></td><td><input class="in mono" style="min-width:240px" data-lpc="${c.name}" value="${v}" placeholder="${t('not set')}" spellcheck="false"></td>
+            <td class="small">${!f ? h`<span class="muted">–</span>` : f.error ? h`${dot('bad')} ${t(f.error)}`
+              : h`${dot(f.data_ports.length >= 2 ? 'ok' : 'warn')} ${f.data_ports.length >= 2 ? t('{0} data ports: {1}', f.data_ports.length, f.data_ports.join(', ')) : t('only one data port found')}${!f.vastnfs ? h` · <span style="color:var(--red)">${t('no VAST NFS driver')}</span>` : ''}
+                ${(f.tcp_notes || []).map((x) => h`<div class="small" style="color:var(--amber)">${x}</div>`)}`}</td></tr>`; })}</tbody></table></div>
+        ${want.some((x) => transportOf(cur(x.sec, 'options')) === 'tcp') ? h`<p class="why" style="margin-top:10px">${t('Over TCP, several ports on one machine also need ARP and source-based routing set up on that machine (arp_ignore=1, arp_announce=2, a routing rule per port). The environment check warns when ARP is not set.')}</p>` : ''}`);
+      V2.$$('[data-lpc]', box).forEach((el) => { el.onchange = () => { lpEdits[el.dataset.lpc] = el.value.trim(); drawPorts(); drawSettings(); }; });
+      $('#lpFind').onclick = (e) => busy(e.currentTarget, t('Reading the machines…'), async () => {
+        const r = await V2.post('/api/v2/localports/detect', { clients: cl.map((c) => c.name) }).catch(() => null);
+        for (const c of (r && r.clients) || []) {
+          lpFound[c.name] = c;
+          if (c.suggested && !lpOf(c.name)) lpEdits[c.name] = c.suggested;     // fill only empty ones; never overwrite a saved value
+        }
+        drawPorts(); drawSettings();
+      });
+      $('#lpSave').onclick = (e) => busy(e.currentTarget, t('Saving…'), async () => {
+        for (const [n, v] of Object.entries(lpEdits)) {
+          try { LP = await V2.put('/api/v2/localports', { client: n, localports: v }); delete lpEdits[n]; } catch (err) { return; }
+        }
+        ES = await V2.get('/api/elbencho-settings', q).catch(() => ES);     // the file changed: keep Save mount settings in step
+        V2.toast(t('Data ports saved. Mount again to use them.'), 'ok'); drawPorts(); drawSettings();
+      });
     }
 
     /* ---- suggestions from the tuning advisor (VAST guides) */
@@ -1391,6 +1437,7 @@
         if ((m = /nconnect=(\d+)/.exec(s))) return () => setEdit(p.sec, 'options', /(^|,)nconnect=\d+/.test(o) ? o.replace(/(^|,)nconnect=\d+/, '$1nconnect=' + m[1]) : o + ',nconnect=' + m[1]);
         if (/spread_reads/.test(s) && p.p === 'nfs3') return () => setEdit(p.sec, 'options', o + (/spread_reads/.test(o) ? '' : ',spread_reads') + (/spread_writes/.test(o) ? '' : ',spread_writes'));
         if (/remoteports/.test(s)) return () => setEdit(p.sec, 'options', o + ',remoteports=${tenant_vip.start}-${tenant_vip.end}');
+        if (/localports/.test(s)) return () => { setEdit(p.sec, 'localports', 'on'); drawPorts(); };
         if (/read.?ahead/i.test(a.title) && a.apply) return () => setEdit(p.sec, 'read_ahead_kb', String(a.apply.value));
         return null;
       };
@@ -1404,7 +1451,7 @@
         <p class="small muted">${t('Use this fills in the mount settings; nothing is saved until you click Save mount settings.')}</p>`);
       V2.$$('[data-fix]', box).forEach((b) => { b.onclick = () => { const f = fix(items[+b.dataset.fix]); if (f) { f(); V2.toast(t('Filled in. Check it, then save.')); } }; });
     }
-    drawPath(); drawChecks(); drawMounts(); drawSettings(); drawAdvice();
+    drawPath(); drawChecks(); drawMounts(); drawSettings(); drawAdvice(); drawPorts();
     if (envRunning() || pathRunning()) timer = setTimeout(poll, 1000);
   } });
 })();

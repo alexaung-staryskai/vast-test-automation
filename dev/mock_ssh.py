@@ -26,6 +26,15 @@ LIVE: list[str] = []          # the workbench's elbencho --livecsv file
 CPU = [0, 0]                  # busy, total jiffies
 
 
+MY_PORT = 2222
+
+
+def _nics() -> list[tuple[str, int, str]]:
+    """A dual-port client: management on eno1, two 100 Gb data ports (documentation and test addresses only)."""
+    i = 11 + (MY_PORT - 2222)
+    return [("eno1", 1000, f"192.0.2.{i}/24"), ("ens1f0", 100000, f"10.20.1.{i}/24"), ("ens1f1", 100000, f"10.20.2.{i}/24")]
+
+
 def workbench(cmd: str) -> str | None:
     """Answers the 🧪 Auto Performance Workbench's commands like a real client would (None: not one of them)."""
     if cmd.lstrip().startswith("elbencho") and "--hostsfile" in cmd:
@@ -55,7 +64,11 @@ def workbench(cmd: str) -> str | None:
             out.append("@@WB|route|ens1f0|100000")
         for port in re.findall(r"/dev/tcp/'[^']*'/(\d+)", cmd):
             out.append(f"@@WB|tcp|{port}|ok")
-        out += ["@@WB|nic|eno1|up|1000", "@@WB|nic|ens1f0|up|100000", "@@WB|rdma|0|missing"]
+        out += [f"@@WB|nic|{d}|up|{sp}|{a}" for d, sp, a in _nics()] + ["@@WB|rdma|0|missing", "@@WB|arp|0|0|2"]
+        return "\n".join(out) + "\n"
+    if "@@LP|nic" in cmd:                            # localports: the data ports (2.1.11)
+        out = (["@@LP|route|ens1f0"] if "route get" in cmd else []) + [f"@@LP|nic|{d}|up|{sp}|{a}" for d, sp, a in _nics()]
+        out += ["@@LP|sysctl|0|0|2", "@@LP|vastnfs|4.0.32"]
         return "\n".join(out) + "\n"
     if "@@NP|iperf3" in cmd:                         # network path check: tools, MTU, path MTU
         out = ["@@NP|iperf3|1", "@@NP|tracepath|1"]
@@ -388,7 +401,9 @@ async def handle(process: asyncssh.SSHServerProcess):
 
 async def main():
     import sys
+    global MY_PORT
     port = int(sys.argv[1]) if len(sys.argv) > 1 else 2222
+    MY_PORT = port
     if not KEY.exists():
         asyncssh.generate_private_key("ssh-ed25519").write_private_key(str(KEY))
     await asyncssh.create_server(Server, "127.0.0.1", port, server_host_keys=[str(KEY)], process_factory=handle)

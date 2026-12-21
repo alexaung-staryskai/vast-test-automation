@@ -310,6 +310,7 @@ Pengaturan mount dalam bahasa sederhana:
 | S3 | Akses objek melalui HTTP. Tidak ada yang perlu di-mount. | |
 | **Jalur per mesin (nconnect)** (Paths per machine (nconnect)) | Berapa banyak koneksi TCP yang dipakai satu mount. Satu koneksi membawa sekitar 2,5 GB/s, jadi kartu jaringan yang cepat memerlukan beberapa koneksi. | 8 per kartu 100 Gb. Klien Linux mengizinkan paling banyak 16; driver NFS VAST mengizinkan hingga 64. |
 | Multipath (**remoteports**, **Pakai semua VIP** (Use all VIPs)) | Dengan driver NFS VAST, satu mount memakai setiap alamat dalam pool, sehingga setiap CNode ikut bekerja. Tanpa driver, satu mount hanya berkomunikasi dengan satu CNode. | Aktif, bila setiap mesin memiliki driver NFS VAST |
+| Setiap port data (**localports**) | Dengan driver NFS VAST, mount mengirim koneksinya lewat setiap port data mesin yang didaftarkan. Tanpa itu, mesin hanya memakai satu port, sehingga mesin dengan dua port 200 Gb berhenti di kecepatan satu port (sekitar 22 GB/s). Atur port tiap mesin di Jaringan dan mount › Port data (**Temukan port data** mengisinya). Dengan TCP, mesin juga memerlukan ARP dan routing berbasis sumber untuk beberapa port. | Aktif, bila setiap mesin memiliki dua port data atau lebih dan driver NFS VAST |
 | **spread_reads, spread_writes** | Memungkinkan baca dan tulis pada satu file memakai semua koneksi. Hanya untuk NFSv3. | Aktif untuk NFSv3 dengan driver |
 | **Read-ahead (KB)** | Seberapa banyak mesin membaca lebih awal untuk file besar. Hanya baca ber-buffer yang memakainya. | 4096 atau lebih; aplikasi memakai 16384 |
 

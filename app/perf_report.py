@@ -412,6 +412,8 @@ def _mount_summary(opts: str) -> list[str]:
             out.append(f"nconnect={o['nconnect']}")
         if o.get("remoteports"):
             out.append(f"multipath across VIPs {o['remoteports']}")
+        if o.get("localports"):
+            out.append("every data port of each client (localports)")
     return out
 
 

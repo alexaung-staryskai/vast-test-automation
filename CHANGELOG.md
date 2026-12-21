@@ -4,6 +4,35 @@ The app's version is in [`VERSION`](VERSION) and shows next to the title in the 
 Bump it with every change you push: **major** for changes that break existing sites or configs,
 **minor** for new features, **patch** for fixes and docs.
 
+## 2.1.11
+localports for the NFS mounts, asked for on 2.1.10: a machine with two data ports now uses both.
+- **Why:** mounts used nconnect and remoteports (every CNode), but each machine sent everything out of the one port
+  its route to the VIPs uses. A machine with two 200 Gb ports stopped at about one port's speed (about 22 GB/s).
+  The VAST NFS driver's `localports=` lists the machine's own data addresses, so the connections leave from all of
+  them.
+- **Mount settings:** each NFS mount (NFSv3, NFSv4.1) has a switch, "Use every data port of each machine
+  (localports)", saved as `localports: on` in its mount section. Works with TCP and RDMA.
+- **Data ports:** a new panel on Network and mounts lists each machine's data ports (`10.20.1.11~10.20.2.11`).
+  **Find data ports** reads them from the connected machines (read-only: cards that are up, with an address, not the
+  SSH address, at least as fast as the card the route to the VIPs uses) and fills only empty boxes; the user checks
+  and saves. Each machine keeps its own list in its clients entry.
+- **Mounts:** every mount (presets, tuning, plans) adds `localports=<that machine's ports>` when the switch is on and
+  the machine has ports set; the command preview and the mounts list show it.
+- **Environment check:** per machine, fails when localports is on without the VAST NFS driver, or names an address
+  the machine doesn't have; warns when no ports are set (and shows what it found), when only one port is named,
+  when ARP or the reverse-path filter isn't set for several ports over TCP, and when a machine has two or more data
+  ports while localports is off.
+- **Estimate and suggestions:** the clients' network estimate counts every port localports uses (one per machine
+  otherwise) and says when a second port goes unused; the suggestions propose localports when every machine has two
+  or more data ports and the driver, with the reason.
+- **Report:** the mount line says "every data port of each client (localports)".
+- **API:** `GET/PUT /api/v2/localports`, `POST /api/v2/localports/detect`; facts now carry each card's IPv4 addresses
+  and the ARP settings.
+- Manual (8 languages) and best-practices notes have the new row; new labels translated.
+- Tests: `tests/test_localports.py` (forms, detection, mount rendering, settings, report, advice, environment check
+  rows) and `tests/ui_localports.js` (switch, Find data ports, save, preview, each machine mounts with its own
+  ports, all put back). `tests/ui_smoke.js` waits until a screen is ready twice in a row.
+
 ## 2.1.10
 Three changes Alex asked for on 2.1.9: Check all and Install all on the Missing packages card, and "Show all goals"
 on the Compare runs chart.

@@ -32,6 +32,7 @@ from typing import Any, Awaitable, Callable
 
 from .config import TemplateError, render_section
 from . import advisor
+from . import localports as lpm
 from . import elbencho_s3 as s3parts
 from .ssh import BOLD, CYAN, DIM, GREEN, RED, RESET, YELLOW, crlf
 
@@ -256,7 +257,10 @@ def facts_script(port: int, mount_points: list[str], vip: str | None, s3_port: i
             lines.append(f"timeout 3 bash -c '</dev/tcp/'{v}'/{int(p)}' >/dev/null 2>&1 && echo \"@@WB|tcp|{int(p)}|ok\" "
                          f"|| echo \"@@WB|tcp|{int(p)}|fail\"")
     lines.append('for d in /sys/class/net/*; do n=${d##*/}; [ "$n" = lo ] && continue; [ -e "$d/device" ] || [ -e "$d/bonding" ] || continue; '
-                 'echo "@@WB|nic|$n|$(cat $d/operstate 2>/dev/null)|$(cat $d/speed 2>/dev/null)"; done')
+                 "A=$(ip -o -4 addr show dev \"$n\" 2>/dev/null | awk '{print $4}' | tr '\\n' ' '); "
+                 'echo "@@WB|nic|$n|$(cat $d/operstate 2>/dev/null)|$(cat $d/speed 2>/dev/null)|$A"; done')
+    lines.append('echo "@@WB|arp|$(sysctl -n net.ipv4.conf.all.arp_ignore 2>/dev/null)|$(sysctl -n net.ipv4.conf.all.arp_announce 2>/dev/null)'
+                 '|$(sysctl -n net.ipv4.conf.all.rp_filter 2>/dev/null)"')
     return "\n".join(lines)
 
 
@@ -272,7 +276,12 @@ def parse_facts(out: str) -> dict:
         elif k == "mp" and len(rest) >= 4:
             f["mps"][rest[0]] = {"source": rest[1].strip(), "exists": rest[2], "empty": rest[3] == "1"}
         elif k == "nic" and len(rest) >= 3:
-            f["nics"].append({"dev": rest[0], "state": rest[1], "speed": _int(rest[2])})
+            nic = {"dev": rest[0], "state": rest[1], "speed": _int(rest[2])}
+            if len(rest) > 3:
+                nic["addrs"] = [a for a in rest[3].split() if a]
+            f["nics"].append(nic)
+        elif k == "arp" and len(rest) >= 3:
+            f["sysctl"] = {"arp_ignore": _int(rest[0]), "arp_announce": _int(rest[1]), "rp_filter": _int(rest[2])}
         elif k == "route" and len(rest) >= 2:
             f["route"] = {"dev": rest[0], "speed": _int(rest[1]), "mtu": _int(rest[2]) if len(rest) > 2 else None}
         elif k == "tcp" and len(rest) >= 2:
@@ -867,6 +876,7 @@ class Workbench:
                 if re.search(r"remoteports|spread_", opts) and not f.get("vastnfs"):
                     self._row(n, f"{PROTOS[p]} mount", "fail", "the mount options use VAST multipath (remoteports / spread_*), "
                                                               "but the VAST NFS driver is not installed")
+                self._check_localports(n, p, x, f, opts)
         if len(set(versions.values())) > 1:
             self._row("Clients", "elbencho versions", "warn", "differ: " + "; ".join(f"{k} {v}" for k, v in versions.items()))
         for x in sessions:
@@ -970,15 +980,70 @@ class Workbench:
         else:
             self._row(G, "QoS", "ok", "no QoS policy on the view")
 
+    def _check_localports(self, n: str, p: str, x, f: dict, opts: str) -> None:
+        """2.1.11: localports= sends a mount's connections out of every data port of the machine."""
+        sec = self.d.cfg().get(MOUNT_SECTION[p]) or {}
+        item = f"{PROTOS[p]} data ports"
+        ports = lpm.data_ports(f.get("nics") or [], (f.get("route") or {}).get("dev"), x.client.get("host"))
+        if not lpm.enabled(sec):
+            if len(ports) >= 2 and f.get("vastnfs"):
+                self._row(n, item, "warn", f"{len(ports)} data ports ({', '.join(q['dev'] for q in ports)}), but the mount uses "
+                          "only one: turn on localports (Get ready › Network and mounts › Mount settings) to use them all")
+            return
+        spec = str(self.d.ctx_for(x, 0).get("client", {}).get("localports") or "").strip()
+        if not f.get("vastnfs"):
+            self._row(n, item, "fail", "localports is on, but the VAST NFS driver is not installed: install it "
+                      "(Machines › Missing packages) or turn localports off")
+            return
+        if not spec:
+            self._row(n, item, "warn", "localports is on, but this machine has no data ports set, so it mounts without "
+                      "localports: set them under Network and mounts › Data ports" + (f" (found: {lpm.suggest(f.get('nics') or [], (f.get('route') or {}).get('dev'), x.client.get('host'))})"
+                                                                                       if lpm.suggest(f.get("nics") or [], (f.get("route") or {}).get("dev"), x.client.get("host")) else ""))
+            return
+        try:
+            want = lpm.parse_spec(spec)
+        except ValueError as e:
+            self._row(n, item, "fail", f"localports={spec}: {e}")
+            return
+        have_ip = {a.split("/")[0]: q["dev"] for q in f.get("nics") or [] for a in q.get("addrs") or []}
+        have_dev = {q["dev"]: q for q in f.get("nics") or []}
+        known = any("addrs" in q for q in f.get("nics") or [])
+        missing = [w for w in want if (w not in have_ip if re.fullmatch(r"[\d.]+", w) else w not in have_dev)] if known else []
+        if missing:
+            self._row(n, item, "fail", f"localports={spec}: {', '.join(missing)} is not on this machine; the mount would "
+                      "fail - check the addresses under Network and mounts › Data ports")
+            return
+        if len(want) < 2:
+            self._row(n, item, "warn", f"localports={spec} names one port: it only helps with two or more data ports")
+        else:
+            self._row(n, item, "ok", f"localports={spec} ({len(want)} ports)")
+        if "proto=rdma" not in opts:
+            for note in lpm.tcp_notes(f.get("sysctl") or {}):
+                self._row(n, f"{PROTOS[p]} data ports (TCP)", "warn", note + "; TCP over several ports also needs "
+                          "policy-based (source) routing on the machine, see the VAST NFS driver guide")
+
     def _estimate(self) -> None:
         """What the hardware allows, against the targets (throughput only: there is no simple IOPS ceiling)."""
         s, G = self.settings, "Estimate"
-        speeds = [(f.get("route") or {}).get("speed") for f in self.facts.values()]
+        cfg = self.d.cfg()
+        lp_on = any(lpm.enabled(cfg.get(MOUNT_SECTION[p]) or {}) for p in enabled(s) if p in MOUNT_SECTION)
+        entry = {c.get("name"): c for c in cfg.get("clients") or [] if isinstance(c, dict)}
+        speeds, ports_used, more = [], 0, 0
+        for name, f in self.facts.items():
+            sp = (f.get("route") or {}).get("speed")
+            n_ports = max(1, lpm.count((entry.get(name) or {}).get("localports") or "")) if lp_on and f.get("vastnfs") else 1
+            n_data = len(lpm.data_ports(f.get("nics") or [], (f.get("route") or {}).get("dev"), (entry.get(name) or {}).get("host")))
+            if n_ports == 1 and n_data >= 2:
+                more += 1
+            speeds.append(sp * n_ports if sp else None)
+            ports_used += n_ports if sp else 0
         known = [x for x in speeds if x]
         client_gbs = sum(known) / 8 / 1000 if known else None      # Mb/s -> GB/s
         if client_gbs:
-            self._row(G, "Clients' network", "ok", f"{client_gbs:,.1f} GB/s ({len(known)} client data NIC(s)"
-                      f"{'' if len(known) == len(speeds) else f'; {len(speeds) - len(known)} unknown'})")
+            self._row(G, "Clients' network", "ok", f"{client_gbs:,.1f} GB/s ({ports_used} client data port(s) in use"
+                      f"{'' if len(known) == len(speeds) else f'; {len(speeds) - len(known)} unknown'})"
+                      + (f"; {more} machine(s) have a second data port the mount does not use: localports would add it"
+                         if more else ""))
         hw = self.cluster.get("hw") or {}
         nodes = hw.get("eboxes") or hw.get("cnodes")
         fe = (nodes or 0) * (hw.get("fe_ports") or 0) * (hw.get("fe_speed") or 0) / 8
@@ -1040,6 +1105,7 @@ class Workbench:
         ctx = {"tool": getattr(self, "tool", None) or "elbencho", "goals": goals, "round_seconds": s["round_seconds"], "facts": self.facts,
                "client_names": list(s.get("clients") or []),
                "cluster": self.cluster, "mount_opts": self.cluster.get("mount_opts") or {},
+               "localports": {p: lpm.enabled(self.d.cfg().get(sec) or {}) for p, sec in MOUNT_SECTION.items()},
                "read_ahead_kb": {p: s["protocols"][p].get("read_ahead_kb") for p in ("nfs3", "nfs4")},
                "vip_count": len(self.d.vip_ips() or []), "clients": len(s["clients"])}
         try:
