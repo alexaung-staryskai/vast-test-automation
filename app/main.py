@@ -15,7 +15,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import config, config_store, ipam, packages, results, sites
+from . import config, config_store, ipam, packages, results, sites, units
 from . import vperfcheck as vpc
 from .tenants import SecretVault, TenantStore, build_record
 from . import elbencho_s3 as es3
@@ -962,9 +962,25 @@ class VarsIn(BaseModel):
     vars: dict
 
 
+def _unit_var(key: str, value: object, original: object) -> object:
+    """A speed or size field (its default has a unit, like 500 MB/s or 10 TB): 0 means no limit and is kept as
+    "0 MB/s" or "0 TB"; another number needs its unit."""
+    kind = "speed" if units.to_mbps(original) is not None else "size" if units.to_bytes(original) is not None else ""
+    if not kind or not isinstance(value, (str, int, float)) or isinstance(value, bool):
+        return value
+    if units.is_zero(value):
+        return "0 MB/s" if kind == "speed" else "0 TB"
+    ok = units.to_mbps(value) is not None if kind == "speed" else units.to_bytes(value) is not None
+    if not ok:
+        raise HTTPException(400, f"{value!s}: add a unit, for example "
+                                 + ("500 MB/s or 2 GB/s (0 = no limit)" if kind == "speed" else "20 TB (0 = none)"))
+    return value
+
+
 @app.put("/api/vars")
 def put_vars(body: VarsIn) -> dict:
     for k, v in body.vars.items():
+        v = _unit_var(k, v, state.cfg["vars"].get(k, ""))
         state.vars[k] = coerce_var(v, state.cfg["vars"].get(k, ""))
     return {"vars": state.vars, "resolved_vars": _masked_vars(state.provisioner.effective_vars(state.cfg, state.vars))}
 

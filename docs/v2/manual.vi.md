@@ -227,6 +227,8 @@ bucket. Không động đến bất cứ thứ gì khác trên cluster. Mỗi si
 4. Trong **Giới hạn dung lượng và tốc độ** (Space and speed limits), bấm **Gỡ để kiểm thử** (Lift for testing) bên
    cạnh **Giới hạn tốc độ** (Speed limits).
 
+   Hoặc, trước khi bấm **Thiết lập vùng kiểm thử** (Set up test area), đặt **Giới hạn tốc độ đọc** (Read speed limit) và **Giới hạn tốc độ ghi** (Write speed limit) bằng 0 trong **Sửa tên** (Edit names). Khi đó không có giới hạn tốc độ nào được tạo, nên không cần gỡ hay đặt lại.
+
 **Vì sao phải gỡ giới hạn tốc độ.** Giới hạn tốc độ QoS (chất lượng dịch vụ) sẽ chặn mọi kết quả. Chính sách QoS
 còn có thể cho phép "burst" (tăng vọt) ngắn vượt giới hạn. Khi đó bài kiểm thử ngắn sẽ đo phần burst, không phải tốc
 độ ổn định. Hãy gỡ giới hạn khi kiểm thử. Ứng dụng lưu lại các giá trị. Bấm **Bật lại giới hạn** (Put limits back)

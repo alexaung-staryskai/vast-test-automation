@@ -44,7 +44,14 @@ def _quota_on(q: dict) -> bool:
 
 
 async def _qos_state(client, rec: dict) -> dict:
-    view_id, pol_id = _id(rec, "view"), _id(rec, "qos")
+    view_id = _id(rec, "view")
+    if not (rec.get("qos") or {}).get("id"):    # made with read and write 0: no QoS policy at all
+        view = await _get(client, f"/views/{view_id}/")
+        attached = view.get("qos_policy_id")
+        return {"enabled": attached is not None, "attached_policy_id": attached, "attached_policy": view.get("qos_policy"),
+                "name": None, "view_id": view_id, "policy_id": None, "no_policy": True,
+                "read_mbps": None, "write_mbps": None, "read_iops": None, "write_iops": None}
+    pol_id = _id(rec, "qos")
     view = await _get(client, f"/views/{view_id}/")
     pol = await _get(client, f"/qospolicies/{pol_id}/")
     st = pol.get("static_limits") or {}
@@ -92,6 +99,9 @@ async def set_enabled(client, rec: dict, kind: str, enabled: bool) -> tuple[dict
             await _patch(client, view_ep, {"qos_policy_id": None})
         else:
             pid = (entry.get("saved") or {}).get("qos_policy_id") or cur["policy_id"]
+            if not pid:
+                raise RuntimeError("This test area has no speed limit to put back: read and write were 0 (no limit) "
+                                   "when it was set up.")
             await _patch(client, view_ep, {"qos_policy_id": pid})
             entry.update(enabled_at=_now())
         after = await _qos_state(client, rec)

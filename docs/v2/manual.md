@@ -201,6 +201,8 @@ touched. There is one test area per site.
    stops and tells you.
 4. Under **Space and speed limits**, click **Lift for testing** next to **Speed limits**.
 
+   Or, before **Set up test area**, set **Read speed limit** and **Write speed limit** to 0 under **Edit names**. Then no speed limit is made at all, and there is nothing to lift or put back.
+
 **Why the speed limit must be lifted.** A QoS speed limit caps every result. A QoS policy can also allow a short
 "burst" above the limit. Then a short test measures the burst, not the steady speed. Lift the limit for testing. The
 app saves the values. Click **Put limits back** when you are done.

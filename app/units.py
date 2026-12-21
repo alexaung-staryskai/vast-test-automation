@@ -25,11 +25,24 @@ def to_bytes(value: Any) -> int | None:
     return round(float(m.group(1)) * SIZE_FACTOR[m.group(2).lower()]) if m else None
 
 
+def is_zero(value: Any) -> bool:
+    """0 typed without a unit ("0", 0, "0.0"): no limit, for a size or a speed alike."""
+    if isinstance(value, bool):
+        return False
+    if isinstance(value, (int, float)):
+        return value == 0
+    return isinstance(value, str) and re.fullmatch(r"\s*0+(?:\.0*)?\s*", value) is not None
+
+
 def derive(vars_: dict) -> dict:
     """Return vars plus <name>_mbps / <name>_bytes for every unit-valued var.
-    Use 0 for 'no soft limit' ("0 TB") or 'unlimited' QoS ("0 MB/s")."""
+    Use 0 for 'no soft limit' ("0 TB") or 'unlimited' QoS ("0 MB/s"); a bare 0 counts as both."""
     out = dict(vars_)
     for k, v in vars_.items():
+        if is_zero(v):
+            out[f"{k}_mbps"] = 0
+            out[f"{k}_bytes"] = 0
+            continue
         mbps = to_mbps(v)
         if mbps is not None:
             out[f"{k}_mbps"] = mbps

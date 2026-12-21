@@ -219,6 +219,19 @@ class Provisioner:
                     body.pop(key, None)
         result["request"] = {"method": method, "url": client.full_url(endpoint), "body": redact(body)}
 
+        # Speed limits all 0 = no limit: the VMS refuses a QoS policy whose limits are all 0, so none is made and
+        # the folder is created without one (see the view step below). Nothing to clean up either.
+        limits = body.get("static_limits") if isinstance(body, dict) and method == "POST" else None
+        if isinstance(limits, dict) and limits and all(v in (None, 0, "") for v in limits.values()):
+            self.outputs[sid] = {"id": None, "name": body.get("name"), "no_limit": True}
+            result["status"] = "passed"
+            result["detail"] = ("Read and write speed limits are 0 (no limit), so no speed limit (QoS policy) is made. "
+                                "The folder has no speed limit, which is best for testing.")
+            return
+        if isinstance(body, dict) and "qos_policy_id" in body and body["qos_policy_id"] is None:
+            body.pop("qos_policy_id")       # no speed limit was made (both limits 0)
+            result["request"]["body"] = redact(body)
+
         # Same-name object already there?
         field = step.get("exists_by")
         if field and isinstance(body, dict) and body.get(field) not in (None, ""):
@@ -312,6 +325,12 @@ class Provisioner:
                 out.append({"id": sid, "name": f"Cleanup: {step.get('name', sid)}", "status": "skipped",
                             "error": "object was reused, not created by this run - left in place"})
                 self.outputs.pop(sid, None)
+                continue
+            if isinstance(self.outputs.get(sid), dict) and self.outputs[sid].get("no_limit"):
+                out.append({"id": sid, "name": f"Cleanup: {step.get('name', sid)}", "status": "skipped",
+                            "error": "nothing to delete: no speed limit was made (read and write were 0)"})
+                self.outputs.pop(sid, None)
+                self.results.pop(sid, None)
                 continue
             item: dict = {"id": sid, "name": f"Cleanup: {step.get('name', sid)}"}
             try:

@@ -16,6 +16,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const dom = new JSDOM(html, { url: base + '/', runScripts: 'dangerously', resources: 'usable', pretendToBeVisual: true, virtualConsole: vc,
     beforeParse(w) {
       if (process.env.UI_LANG) w.localStorage.setItem('vtb.lang', process.env.UI_LANG);
+      w.localStorage.setItem('vtb.adv', '1');      // Advanced mode: its labels are checked too
+      w.__tMiss = new Set();
       w.fetch = (u, i) => fetch(new URL(u, base), i);
       w.HTMLDialogElement && (w.HTMLDialogElement.prototype.showModal = function () { this.open = true; });
       w.HTMLDialogElement && (w.HTMLDialogElement.prototype.close = function () { this.open = false; });
@@ -38,6 +40,23 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     const ok = !bad.length && !broken && text.length > 40;
     if (!ok) fails++;
     console.log((ok ? 'ok   ' : 'FAIL ') + r.padEnd(26) + (h1 ? h1.textContent.trim() : '(no title)') + (broken ? ' | ' + text.slice(0, 200) : '') + (bad.length ? ' | ' + bad.join(' | ').slice(0, 400) : ''));
+  }
+  // forms that open on a click: the test area names
+  if (!process.argv.slice(3).length) {
+    w.location.hash = '#/site/test-area'; await sleep(1500);
+    const en = w.document.querySelector('#editNames'); if (en) { en.click(); await sleep(800); }
+  }
+  // text from the screens' own code (not from the server) that the language file lacks
+  if (process.env.UI_LANG && process.env.UI_LANG !== 'en') {
+    const fs = require('fs'), path = require('path');
+    const dir = path.join(__dirname, '..', 'static', 'v2');
+    const src = ['core.js', 'widgets.js', ...fs.readdirSync(path.join(dir, 'screens')).map((f) => 'screens/' + f)]
+      .map((f) => fs.readFileSync(path.join(dir, f), 'utf8')).join('\n');
+    const lit = (s) => src.includes("'" + s.replace(/'/g, "\\'") + "'") || src.includes('"' + s + '"') || src.includes('`' + s + '`');
+    const miss = [...w.__tMiss].filter((s) => /[A-Za-z]{2}/.test(s) && lit(s)).sort();
+    if (process.env.T_MISS_OUT) fs.writeFileSync(process.env.T_MISS_OUT, JSON.stringify(miss, null, 1));
+    if (miss.length) { fails++; console.log('FAIL untranslated (' + miss.length + '): ' + miss.join(' | ').slice(0, 3000)); }
+    else console.log('ok   every text the screens wrote has a translation');
   }
   console.log(fails ? fails + ' screen(s) failed' : 'all screens ok');
   w.close(); process.exit(fails ? 1 : 0);

@@ -203,7 +203,7 @@
         { p: 'vip_pool.ping_check', l: 'Also ping free addresses from this laptop', type: 'bool' }])}</div>
       ${more('vip_pool', ['ranges', 'ip_count', 'subnet_cidr', 'gateway', 'vlan', 'role', 'auto_select', 'ping_check'])}`)}
     ${card('Admin role permissions', 'What the test area admin may do.', h`<div style="overflow-x:auto"><table class="st-perm"><thead><tr><th scope="col">${t('Area')}</th>${VERBS.map((x) => h`<th scope="col">${t({ view: 'View', create: 'Create', edit: 'Edit', delete: 'Delete' }[x])}</th>`)}</tr></thead>
-      <tbody>${AREAS.map((a) => h`<tr><th scope="row">${t(a[0].toUpperCase() + a.slice(1))}</th>${VERBS.map((x) => h`<td><input type="checkbox" data-perm="${x}_${a}" aria-label="${t(x)} ${t(a)}"${permSet.has(x + '_' + a) ? raw(' checked') : ''}></td>`)}</tr>`)}</tbody></table></div>
+      <tbody>${AREAS.map((a) => h`<tr><th scope="row">${((s) => s.charAt(0).toUpperCase() + s.slice(1))(t(a))}</th>${VERBS.map((x) => h`<td><input type="checkbox" data-perm="${x}_${a}" aria-label="${t(x)} ${t(a)}"${permSet.has(x + '_' + a) ? raw(' checked') : ''}></td>`)}</tr>`)}</tbody></table></div>
       <div style="margin-top:10px">${form([{ p: 'tenant_admin.user_type', l: 'Admin user type' }, { p: 'tenant_admin.password_length', l: 'Length of a made-up password', type: 'num' }])}</div>
       ${more('tenant_admin', ['role_permissions', 'user_type', 'password_length'])}`)}
     ${card('Setup steps', 'Run in this order by Set up test area. In Advanced mode you can edit the API call behind a step.', h`${form([

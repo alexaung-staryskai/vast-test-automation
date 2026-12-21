@@ -378,7 +378,7 @@
         <p class="small muted">${t('Changes apply to the next setup run at once. Names that contain the test area name follow it when it changes. Save as site default to keep them after a restart.')}</p>
         <p class="small muted adv-only">${t('${vars.tenant_name} in a name is replaced by the test area name.')}</p>
         <div class="form">${NAME_FIELDS.map(field)}</div>
-        <div style="margin-top:12px;display:flex;gap:10px;align-items:center"><button class="btn" id="saveNames">${t('Save as site default')}</button><span class="small muted" id="namesMsg" aria-live="polite"></span></div></div>`);
+        <div style="margin-top:12px;display:flex;gap:10px;align-items:center"><button class="btn" id="saveNames">${t('Save as site default')}</button><button class="btn" id="closeNames">${t('Close names')}</button><span class="small muted" id="namesMsg" aria-live="polite"></span></div></div>`);
       const setVar = async (k, val) => {
         try { const res = await V2.put('/api/vars', { vars: { [k]: val } }); S.cfg.vars = res.vars; S.cfg.resolved_vars = res.resolved_vars;
           V2.set($('#namesMsg'), t('Updated for this session. Not saved as default yet.')); drawObjects(); }
@@ -389,6 +389,8 @@
         const sel = V2.$$('[data-proto]', main).filter((x) => x.checked).map((x) => x.dataset.proto);
         if (!sel.length) { cb.checked = true; V2.toast(t('Pick at least one protocol.'), 'bad'); return; }
         setVar('view_protocols', JSON.stringify(sel)); }; });
+      /* Close at the end of the form too, so a long form needs no scroll back up; focus goes back to Edit names */
+      $('#closeNames').onclick = () => { editNames = false; drawObjects(); const b = $('#editNames'); if (b) b.focus(); };
       $('#saveNames').onclick = (e) => busy(e.currentTarget, t('Saving…'), async () => {
         const res = await V2.post('/api/vars/save');
         V2.set($('#namesMsg'), res.changed.length ? V2.plural(res.changed.length, 'Saved {0} value as this site\'s default.', 'Saved {0} values as this site\'s defaults.') : t('Nothing changed.'));
@@ -634,7 +636,7 @@
       const sText = s.error ? V2.errorHtml(s.error) : s.enabled ? t('On: {0}', dec(s.hard_limit)) : t('Off: no space limit');
       V2.set(box, h`<div class="h">${t('Space and speed limits')}</div>
         <div class="row">${dot(q.error ? 'bad' : q.enabled ? 'warn' : 'ok')}<b style="min-width:110px">${t('Speed limits')}</b><span style="flex:1">${qText}</span>
-          ${q.error ? '' : h`<button class="btn sm" data-lim="qos" data-on="${q.enabled ? '0' : '1'}">${q.enabled ? t('Lift for testing') : t('Put limits back')}</button>`}</div>
+          ${q.error || (q.no_policy && !q.enabled) ? '' : h`<button class="btn sm" data-lim="qos" data-on="${q.enabled ? '0' : '1'}">${q.enabled ? t('Lift for testing') : t('Put limits back')}</button>`}</div>
         <div class="row">${dot(s.error ? 'bad' : 'ok')}<b style="min-width:110px">${t('Space limit')}</b><span style="flex:1">${sText}</span>
           ${s.error ? '' : h`<button class="btn sm" data-lim="quota" data-on="${s.enabled ? '0' : '1'}">${s.enabled ? t('Lift') : t('Put back')}</button>`}</div>
         <p class="why" style="margin-top:10px">${t('A speed limit caps every result, so lift it while testing. The app keeps the values and can put them back when you are done.')}</p>`);

@@ -110,6 +110,10 @@ def list_(coll: str, req: Request):
 async def create(coll: str, req: Request):
     _auth(req)
     body = await req.json()
+    lim = body.get("static_limits") if coll == "qospolicies" and isinstance(body, dict) else None
+    if isinstance(lim, dict) and lim and all(not v for v in lim.values()):
+        # like the VMS: a QoS policy needs at least one limit
+        raise HTTPException(400, "static_limits: at least one limit must be set")
     obj = {"id": next(IDS), **body}
     if coll == "tenants":
         obj["local_provider_id"] = 1000 + obj["id"]

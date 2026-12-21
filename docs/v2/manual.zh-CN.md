@@ -187,6 +187,8 @@
 3. 点击**设置测试区**（Set up test area），然后点击**设置**（Set up）。应用会按顺序运行每个步骤。如果名称已被占用，该步骤会停止并告知您。
 4. 在**空间和速度限制**（Space and speed limits）下，点击**速度限制**（Speed limits）旁边的**测试时解除**（Lift for testing）。
 
+   或者，在**设置测试区**（Set up test area）之前，在**编辑名称**（Edit names）中把**读速度限制**（Read speed limit）和**写速度限制**（Write speed limit）设为 0。这样就完全不会创建速度限制，也无需解除或恢复。
+
 **为什么必须解除速度限制。** QoS 速度限制会限制所有结果。QoS 策略还可能允许短时“突发”（burst）超出限制，这时短时间的测试测到的是突发速度，而不是稳定速度。因此测试时请解除限制。应用会保存原值。测试完成后，点击**恢复限制**（Put limits back）。
 
 **正常的结果。** 显示**全部 N 个准备步骤已完成**（All N setup steps are done）。详情中显示租户、地址、文件夹、NFS 导出、挂载示例、S3 地址和存储桶。**速度限制**显示**关闭：文件夹无速度限制**（Off: no speed limit on the folder）。

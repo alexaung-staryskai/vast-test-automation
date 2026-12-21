@@ -227,6 +227,8 @@ Ada satu area uji per situs.
 4. Di bawah **Batas kapasitas dan kecepatan** (Space and speed limits), klik **Lepaskan untuk pengujian** (Lift for
    testing) di samping **Batas kecepatan** (Speed limits).
 
+   Atau, sebelum **Siapkan area uji** (Set up test area), isi **Batas kecepatan baca** (Read speed limit) dan **Batas kecepatan tulis** (Write speed limit) dengan 0 di **Ubah nama** (Edit names). Dengan begitu tidak ada batas kecepatan yang dibuat, jadi tidak ada yang perlu dilepas atau dipasang kembali.
+
 **Mengapa batas kecepatan harus dilepas.** Batas kecepatan QoS (Quality of Service, pembatasan kinerja) membatasi
 setiap hasil. Kebijakan QoS juga dapat mengizinkan "burst" singkat di atas batas. Akibatnya, uji yang singkat mengukur
 burst tersebut, bukan kecepatan yang stabil. Lepaskan batas untuk pengujian. Aplikasi menyimpan nilainya. Klik

@@ -320,6 +320,13 @@ const api = async (p) => (await fetch(new URL(p, base))).json();
   await waitFor(() => $$('#mountExTile .cmd').length, 4000);
   check('command card: mount examples are on command cards with their settings in words', $$('#mountExTile .cmd').length >= 2 && /NFS version/.test(text($('#mountExTile .cmd-keys'))),
     text($('#mountExTile')).slice(0, 160));
+  /* ---- 2.1.6: the names form has Close next to Save as site default */
+  $('#editNames').click(); await sleep(300);
+  const saveBtn = $('#saveNames'), closeBtn = $('#closeNames');
+  check('names: Close sits right of Save as site default', !!saveBtn && !!closeBtn && saveBtn.nextElementSibling === closeBtn && /Close names/.test(text(closeBtn)), closeBtn ? text(closeBtn) : 'no Close button');
+  if (closeBtn) { closeBtn.click(); await sleep(300); }
+  check('names: Close hides the form and puts focus back on Edit names', !$('#saveNames') && !!$('#editNames') && w.document.activeElement === $('#editNames')
+    && $('#editNames').getAttribute('aria-expanded') === 'false', w.document.activeElement ? w.document.activeElement.id : 'none');
   await go('/site/network');
   check('command card: the mount preview is a command card', !on.has('nfs3') && !on.has('nfs4') || $$('#settings .cmd').length >= 1, $$('#settings .cmd').length + ' cards');
   check('command card: no script errors', !errsSince(e0).length, errsSince(e0).join(' | ').slice(0, 300));

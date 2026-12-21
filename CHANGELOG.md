@@ -4,6 +4,25 @@ The app's version is in [`VERSION`](VERSION) and shows next to the title in the 
 Bump it with every change you push: **major** for changes that break existing sites or configs,
 **minor** for new features, **patch** for fixes and docs.
 
+## 2.1.6
+A fix and a change request reported on 2.1.5.
+- **Speed limit 0 = no limit.** On Test area › Edit names, a Read or Write speed limit of 0 made the setup step
+  "Create QoS policy" stop with "Unresolved reference ${vars.qos_read_limit_mbps}": a 0 typed without a unit gave no
+  MB/s value. Now a bare 0 means no limit for any speed or size field (the soft space limit too), and the field
+  keeps it as "0 MB/s" or "0 TB". When both speed limits are 0, no QoS policy is made at all (the VMS refuses one
+  whose limits are all 0), the folder is created without one, and clean up has nothing to delete for it. Speed
+  limits then reads "Off: no speed limit on the folder", with no button. One limit set and the other 0 still makes
+  the policy as before. A number with no unit, like 500, is refused with "add a unit, for example 500 MB/s".
+- **Close names** sits to the right of **Save as site default** at the bottom of the names form, so a long form
+  needs no scroll back up; focus goes back to Edit names.
+- **Translations:** a new check in `tests/ui_smoke.js` collects every text the screens write that a language file
+  lacks. It found 235 labels that were never translated (settings forms, the names form, the glossary, plan
+  starters, console menus, status words); they are now translated in all 7 languages. The permission table's rows
+  are translated too.
+- The manual (8 languages) says that 0 for both speed limits before setup means no speed limit at all.
+- The mock VMS refuses a QoS policy whose limits are all 0, like the VMS.
+- Tests: 7 unit tests, 2 click-through checks, and the translation check in all 7 languages.
+
 ## 2.1.5
 The manual, deck and screen translations, held since 2.1.0, now cover every change up to this version. No app
 behaviour changes.

@@ -12,6 +12,7 @@
   /* ---------- text ---------- */
   V2.lang = localStorage.getItem('vtb.lang') || 'en';
   V2.t = function (s, ...args) {
+    if (window.__tMiss && V2.lang !== 'en' && typeof s === 'string' && !(s in dict)) window.__tMiss.add(s);
     let out = (V2.lang !== 'en' && dict[s]) || s;
     args.forEach((a, i) => { out = out.split('{' + i + '}').join(a); });
     return out;
