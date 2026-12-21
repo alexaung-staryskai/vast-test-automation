@@ -220,21 +220,21 @@
           <table><thead><tr><th>${t('Goal')}</th><th>${t('Target')}</th><th>${t('Steady result')}</th><th>${t('Latency')}</th><th>${t('Best round')}</th><th>${t('Outcome')}</th><th>${t('Limited by')}</th><th></th></tr></thead><tbody>
           ${run.results.map((r) => h`<tr><td>${goalLabel(r)}</td><td>${V2.value(r.area, r.target)}</td><td><b>${V2.value(r.area, r.value)}</b>${r.steady_rounds >= 2 ? h` <span class="small muted">${V2.plural(r.steady_rounds, 'middle of {0} round', 'middle of {0} rounds')}${r.spread_pct != null ? ' · ' + t('spread {0} %', r.spread_pct) : ''}</span>` : r.steady_rounds === 1 ? h` <span class="small muted">${t('one round only')}</span>` : ''}${r.steady_rounds != null && r.repeat === false ? h` <span class="pill warn">${t('not confirmed yet')}</span>` : ''}</td>
             <td class="small">${r.lat && r.lat.avg != null ? h`${V2.fmt.lat(r.lat.avg)} <span class="muted">${t('average')}</span><br>${V2.fmt.lat(r.lat.p99)} <span class="muted">p99</span>` : '–'}</td>
-            <td>${r.best != null ? V2.value(r.area, r.best) : '–'}</td><td>${goalPill(r)}${r.error ? h`<div class="small" style="color:var(--red)">${V2.errorHtml(r.error)}</div>` : ''}</td><td class="small">${r.limit || ''}</td>
+            <td>${r.best != null ? V2.value(r.area, r.best) : '–'}</td><td>${goalPill(r)}${r.error ? h`<div class="small" style="color:var(--red)">${V2.errorHtml(r.error)}</div>` : ''}</td><td class="small">${V2.tmsg(r.limit || '')}</td>
             <td>${r.status === 'done' ? h`<a href="${goalLink(run, r)}">${t('Result')}</a>` : ''}</td></tr>`)}</tbody></table>
           <p class="small muted">${run.tool === 'fio' ? t('fio result: the timed fio run of each machine, added up over the machines.') : t('Steady result: the middle (median) of the rounds that used the best settings, so one lucky round does not decide the outcome.')}</p></section>` : ''}
         ${goalsStep.detail && !active ? h`<p class="small muted">${goalsStep.detail}</p>` : ''}`);
 
       // why lines and rounds
       const why = st.events.filter((e) => e.t >= started - 5 && /^Why · /.test(e.msg)).slice(-60).reverse();
-      V2.set($('#rwhy', main), why.length ? h`${why.map((e) => h`<div class="why"><span class="small muted mono">${timeOf(e.t)}</span> ${e.msg.replace(/^Why · /, '')}</div>`)}`
+      V2.set($('#rwhy', main), why.length ? h`${why.map((e) => h`<div class="why"><span class="small muted mono">${timeOf(e.t)}</span> ${V2.tmsg(e.msg.replace(/^Why · /, ''))}</div>`)}`
         : h`<div class="small muted">${run.tool === 'fio' ? t('fio goals run with fixed settings, so there are no tuning steps to explain.') : t('The reasons appear here as the tuner changes threads, queue depth and block size.')}</div>`);
       $('#rnrounds', main).textContent = rounds.length ? '· ' + rounds.length : '';
       V2.set($('#rrounds', main), rounds.length ? h`<table><thead><tr><th>#</th><th>${t('Protocol')}</th><th>${t('Area')}</th><th>${t('Threads')}</th><th>${t('Queue depth')}</th><th>${t('Block')}</th><th>${t('Result')}</th><th>${t('Latency average')}</th><th>p99</th><th>${t('vs goal')}</th><th>${t('Limited by')}</th></tr></thead><tbody>
         ${rounds.map((r) => { const pct = r.value != null && r.target ? Math.round(r.value / r.target * 100) : null; const c = r.cfg || {}; return h`<tr class="${r.kind === 'baseline' ? 'rd-base' : ''}"><td class="muted">${r.n}</td><td>${V2.protoLabel(r.proto)}${V2.roundMarks(r)}</td><td>${r.area === 'dataset' ? t('dataset (write)') : t(V2.areaLabel(r.area))}</td>
           <td>${c.threads}</td><td>${c.iodepth}</td><td>${c.block}${c.direct === false ? ' ' + t('buffered') : ''}</td><td><b>${r.status === 'running' ? t('running…') : r.value != null ? fmtMetric(metricOf(r.area), r.value) : t(r.status)}</b></td>
           <td>${r.lat ? V2.fmt.lat(r.lat.avg) : '–'}</td><td>${r.lat ? V2.fmt.lat(r.lat.p99) : '–'}</td>
-          <td>${pct != null ? h`<span style="color:${pct >= 100 ? 'var(--green)' : 'var(--amber)'}">${pct} %</span>` : ''}</td><td class="small">${r.limit || ''}${V2.portLine(r)}</td></tr>
+          <td>${pct != null ? h`<span style="color:${pct >= 100 ? 'var(--green)' : 'var(--amber)'}">${pct} %</span>` : ''}</td><td class="small">${V2.tmsg(r.limit || '')}${V2.portLine(r)}</td></tr>
           ${r.command ? h`<tr class="adv-only ${r.kind === 'baseline' ? 'rd-base' : ''}"><td></td><td colspan="10" style="border-top:0;padding-top:0">${V2.cmdCard(r.command, { keys: false })}</td></tr>` : ''}`; })}</tbody></table>${V2.roundLegend()}` : h`<div class="small muted">${t('No rounds yet.')}</div>`);
     };
     /* 2.1.15: the full log as text (with its times), to copy or save */
@@ -270,7 +270,7 @@
       const fresh = st.events.filter((e) => e.i > st.logLast && e.t >= started);
       if (!fresh.length) return;
       const atEnd = box.scrollHeight - box.scrollTop - box.clientHeight < 30;
-      box.textContent += fresh.map((e) => timeOf(e.t) + '  ' + e.msg).join('\n') + '\n';
+      box.textContent += fresh.map((e) => timeOf(e.t) + '  ' + V2.tmsg(e.msg)).join('\n') + '\n';
       st.logLast = fresh[fresh.length - 1].i;
       if (atEnd) box.scrollTop = box.scrollHeight;
     };
@@ -361,7 +361,7 @@
           <div style="margin-top:12px">${plan ? h`<button class="btn" data-act="use-mount" ${busyNow ? V2.raw('disabled') : ''}>${t('Use these in the plan')}</button> <a href="#/site/plan/${encodeURIComponent(plan.id)}/suggest">${t('All suggested settings for this plan')}</a>` : h`<span class="small muted">${t('Saved for this site: new plans start with these settings.')}</span> <a href="#/site/plans/new">${t('New plan')}</a>`}</div></section>` : ''}
         ${real.length ? h`<section class="tile" style="border-color:var(--amber)"><h2 class="h">${t('Goals against what the hardware allows')}</h2>
           ${real.map(([a, r]) => h`<div class="row"><span style="flex:1"><b>${t(V2.areaLabel(a))}</b>: ${t('goal {0}, realistic about {1}', V2.value(a, Math.max(...plan.goals.filter((g) => g.area === a).map((g) => +g.target))), V2.value(a, r.value))}
-            <div class="small muted">${t('Limited by the {0}.', r.limit || '–')} ${(r.caps || []).map((c) => c.name + ' ' + V2.fmt.gbs(c.gbs)).join(' · ')}</div></span></div>`)}
+            <div class="small muted">${t('Limited by the {0}.', V2.tmsg(r.limit) || '–')} ${(r.caps || []).map((c) => c.name + ' ' + V2.fmt.gbs(c.gbs)).join(' · ')}</div></span></div>`)}
           <p class="small muted">${t('Realistic = the lowest ceiling: the machines\' network cards, the cluster\'s front-end network, the expected performance and any QoS limit. To show the cluster\'s own limit, add machines.')}</p>
           <button class="btn" data-act="realistic">${t('Use realistic goals')}</button></section>` : ''}
         ${wb.plan && (wb.plan.steps || []).length && plan && plan.tool !== 'fio' ? h`<details class="tile"><summary class="h" style="cursor:pointer">${t('What the test will do')}</summary>

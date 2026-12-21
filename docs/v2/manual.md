@@ -1,6 +1,6 @@
 # VAST Test Bench 2: Tester Manual
 
-Version 2.1.5 ("Sites and plans"). Written 2026-12-17, updated 2026-12-21 for the changes up to 2.1.5.
+Version 2.1.18 ("Sites and plans"). Written 2026-12-17, updated 2026-12-21 for the changes up to 2.1.18.
 
 This manual follows the app from start to finish: open a site, get it ready, make a test plan, run it, read the
 results and hand over the report. Each step says **what it does**, **what you do** and **what good looks like**.
@@ -27,7 +27,7 @@ given in `code`, for example `#/site/plans`. You can type the route after the ap
 10. [Troubleshooting](#10-troubleshooting)
 11. [Glossary](#11-glossary)
 12. [Record sheet](#12-record-sheet)
-13. [Known limits of 2.1.5](#13-known-limits-of-215)
+13. [Known limits of 2.1.18](#13-known-limits-of-2118)
 
 ---
 
@@ -109,6 +109,8 @@ Plan about 1 to 2 hours for the first site. Have these ready:
 The first start takes 1 to 2 minutes. It installs what the app needs. Later starts take a few seconds.
 
 The app opens in your browser at **http://127.0.0.1:8080**. It only listens on your laptop. Nobody else can reach it.
+
+The version number is at the top of the left menu (for example **2.1.18**). Give it when you report a problem.
 
 ### 2.2 The All sites screen (`#/`)
 
@@ -228,8 +230,11 @@ installs what is missing.
 1. Click **+ Add machine**. Enter its name, address and how to sign in in the pop-up. Repeat for each machine.
    Each row has **Edit**, **Connect** or **Disconnect**, and **Delete**.
 2. Click **Connect all**.
-3. Look at the **Missing packages** card. Click **Install** for one machine, or **Install all missing**. This
-   installs elbencho, fio, iperf3 and the other tools. Nothing is installed without you asking.
+3. Look at the **Missing packages** card. It says **Not checked yet** until a check has run. Click **Check all** to
+   connect any machine that is not connected yet and check every machine at once. Then click **Install** for one
+   machine, or **Install all**: it lists what goes on which machine and asks before it installs. Each machine shows
+   its progress (waiting, running, done or failed). This installs elbencho, fio, iperf3 and the other tools.
+   Nothing is installed without you asking.
 4. The **VAST NFS driver** column shows if the driver is installed. A new driver is loaded only after the machine
    restarts. Unmount VAST before you remove or reinstall it.
 5. Click **Open consoles** (Advanced mode) if you want to watch the machines.
@@ -507,11 +512,23 @@ reconnect with what they showed before.
   shows the best round so far.
 - **Machines now**: what the machines send and what the cluster sees.
 - **Speed over time**: a chart of the machines and the cluster, with a mark for each round.
-- **Rounds**: a table with one row per round: protocol, area, threads, queue depth, block size, result and **vs goal**.
+- **Rounds**: a table with one row per round: protocol, area, threads, queue depth, block size, result, average
+  latency, p99 and **vs goal**. Under **Limited by**, each machine's data-port traffic in that round (red: a port that
+  carried almost nothing). Marks: **baseline** (the goal's first measurement, highlighted in amber),
+  **spread_reads + spread_writes** (the NFS mount had those options), **comparison** (a round of the with / without
+  spread_reads and spread_writes comparison) and **outlier** (left out of the steady figure). A legend sits under
+  the table.
 - **Why the tuner did what it did**: one line per step, with its reason.
 - **Commands**: each command (elbencho, fio, vperfcheck, iperf3, mount) is on a card, one option group per line, with
   the main settings in plain words (for example "16 threads per machine"). **Show as one line** shows it as typed;
-  **Copy the command** always copies the one-line command.
+  **Copy the command** always copies the one-line command. **Show all as one line** and **Show all as multiline**
+  switch every card at once; the choice is kept.
+- **Full log**: every line of the run with its time. **Copy** puts the whole log on the clipboard; **Export to .txt**
+  saves it as `vast-test-bench-log-<site>-<plan>-<run id>.txt`.
+
+**The wait before reads.** Before reads that follow writes, the run waits for the cluster to settle (see 4.4). **Time**
+shows **waiting for the cluster to settle before reads**, with the cluster's current figures from VMS. The log says
+how long it waited and what it saw.
 
 **The Why lines.** The tuner changes one setting at a time and keeps it only if it helps. Each line says what it
 tried and what happened:
@@ -527,8 +544,8 @@ tried and what happened:
 the extra load. Example:
 
 ```
-threads 32 -> 64: 31.2 GB/s, +8.1 % against the best - kept (a change must be at least 3 % better)
-queue depth 4 -> 8: 31.9 GB/s, +2.2 % against the best - dropped (less than 3 % better)
+threads 32 → 64: 31.2 GB/s, +8.1 % - kept (at least 3 % better)
+queue depth 4 → 8: 31.9 GB/s, 2.2 % better but under the 3 % bar - dropped
 ```
 
 When the time of the goal is nearly used up, the tuner repeats the best settings. Those rounds make the steady figure.
@@ -585,6 +602,10 @@ best single round, not a steady figure. Give the goal more minutes and run it ag
 | More than 10 % | A lot | Something else may have used the cluster or the network. Find out, then run the goal again. |
 | "–" or "0.0 %" with one round | Not measured | One round has no spread. Give the goal more minutes. |
 
+From 2.1.17 the tuner checks this itself: rounds that vary more than 10 % get up to 2 more rounds, a round more than
+20 % from the others is left out and marked **outlier**, and a goal whose rounds still vary more than 10 % shows
+**met, not consistent** instead of **met**.
+
 ### 6.3 Met or missed, and "Limited by"
 
 A goal is **met** when the steady figure reaches the target. Otherwise it is **missed** (**below goal**).
@@ -594,19 +615,22 @@ The **Goal result** screen (`#/site/goal/...`) says **What held it back**:
 | Limited by | In plain words | What to do next |
 |---|---|---|
 | Client network | The machines' network cards are full | Add machines, or use faster cards |
+| A machine's data port (measured) | One data port of a machine ran at its line speed, measured on the machine. "… carried almost nothing" means the machine used one port only. | Turn on localports, press **Apply local ports** and **Set ARP on all** on Network and mounts › Data ports, then run again |
 | Client CPU | The machines ran out of CPU before the cluster was busy | Add machines; try RDMA |
 | QoS limit | A speed limit on the folder capped the result | Lift the speed limit on **Test area**. It shows only when the result is close to the limit. |
-| Cluster | The cluster reached about its expected figure | This is the cluster's figure; report it |
+| Probably the cluster (an estimate) | The result is about the cluster's expected figure from the Performance report settings. It is not measured on the cluster. | Check the expected figure with the VAST sizer; look at the CNodes' load in VMS |
 | Nothing full yet | Nothing was full: machine CPU, network, QoS and cluster | More threads or more machines may give a higher figure; accept the remount proposal |
 
 ### 6.4 Repeat a goal and compare
 
 - On the **Goal result** screen, click **Run this goal again**. It runs only that goal, with the plan's settings.
 - On **Results**, **Compare runs** shows the runs of a goal side by side. The figure should hold from run to run.
+  **Show all goals** (the first choice) shows every goal in one view: one group per goal, one bar per run, each with
+  its own dashed goal line. Throughput goals share one scale; IOPS goals have their own panel.
 - **To repeat this exactly** shows the tool, the best settings found and the full **Command**. Click **Copy command**
   to run the same test by hand.
 
-Note: in 2.1.5, "Run this goal again" tunes again from the start. It can pick other best settings. Compare the
+Note: "Run this goal again" tunes again from the start. It can pick other best settings. Compare the
 steady figures, not the settings.
 
 ### 6.5 Latency
@@ -794,7 +818,7 @@ Fill in one sheet per site and plan. Keep it with the report.
 
 ---
 
-## 13. Known limits of 2.1.5
+## 13. Known limits of 2.1.18
 
 These limits are still open. Each one is tracked in the project's Notion. Check the CHANGELOG for what a later
 version fixed.
@@ -802,9 +826,9 @@ version fixed.
 - **One test plan runs at a time.** The classic screens also refuse to start a test while a plan runs.
 - **iperf3 measures the speed between the machines only.** The network path check runs iperf3 (4 streams, 5
   seconds) between the machines. It does not yet measure the data network from each machine to a CNode address.
-- **Some messages are in English in every language.** The screens are translated into all 8 languages, but messages
-  that come from the app itself (advice reasons, **Why** lines and check details) are still in English. The
-  translations still need a review by native speakers.
+- **A few messages stay in English.** From 2.1.18 the run log, the **Why** lines and the common check details show in
+  your language. Commands, machine, port and file names stay as they are, and rarer messages from the app (some
+  advice reasons and check details) are still in English. The translations still need a review by native speakers.
 - **The site clean-up stops if you reload its page.** Removing the test area from the cluster runs only while the
   **Clean up** page is open. Tests, checks and vperfcheck keep running.
 - **The deck shows drawings of the screens**, not screenshots.

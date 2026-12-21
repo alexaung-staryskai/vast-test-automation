@@ -4,6 +4,26 @@ The app's version is in [`VERSION`](VERSION) and shows next to the title in the 
 Bump it with every change you push: **major** for changes that break existing sites or configs,
 **minor** for new features, **patch** for fixes and docs.
 
+## 2.1.18
+The manual and the translations are up to date again, as Alex asked: every label and message in all 8 languages,
+and the app's own run-log messages now show in the user's language.
+
+- **Labels and messages:** the 70 held strings (2.1.14 to 2.1.17) and the new message templates are translated into
+  Indonesian, Japanese, Korean, Thai, Vietnamese, Simplified and Traditional Chinese. The held 2.1.14 language patch
+  is applied.
+- **The app's own messages in your language:** the run log (Full log), the Why lines, what limited a round and the
+  goal summaries come from the app in English. `static/v2/messages.js` now translates each known part (about 110
+  patterns: rounds, round reasons, limits, steady figures, waits, mounts, spread comparisons, the cluster's live
+  figures, clean-up). Names, commands, ports and figures stay as they are; a rare message no pattern knows stays in
+  English. Copy and Export to .txt take the log as shown.
+- **Manual (8 languages):** brought up to 2.1.18: version in the left menu, Check all and Install all, Show all goals,
+  the Rounds table (latency, data-port traffic, baseline / spread / comparison / outlier marks), the Full log, the
+  wait before reads, consistency and outliers, the new "Limited by" rows (a data port measured at line speed; the
+  cluster as an estimate), latency, Files in the dataset, Apply local ports, known limits. Fixed: the 3 % rule example
+  now matches the app's wording, and the 6.2 spread table is whole again.
+- Tests: `tests/ui_messages.js` (every part of a typical run log has a pattern; every template is a key; every
+  language has every key with the same placeholders). The language smoke tests run in all 8 languages again.
+
 ## 2.1.17
 Tuner fixes from a live run (writes faster than reads, a round far off the others, one data port per machine), an
 automatic wait for the cluster to settle before reads, the dataset's number of files, and **Apply local ports**.

@@ -125,7 +125,7 @@
     if (!run) return '';
     const step = (run.steps || []).find((x) => x.status === 'running');
     const last = (run.log || []).slice(-1)[0];
-    return last && last.msg ? t('Now: {0}', last.msg) : step ? t('Now: {0}', t(step.name)) : '';
+    return last && last.msg ? t('Now: {0}', V2.tmsg(last.msg)) : step ? t('Now: {0}', t(step.name)) : '';
   }
   /* main is the same element on every screen: listeners must go when the screen changes */
   function on(el, type, fn) { el.addEventListener(type, fn); V2.onLeave(() => el.removeEventListener(type, fn)); }

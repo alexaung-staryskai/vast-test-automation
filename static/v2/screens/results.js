@@ -163,7 +163,11 @@ tr.rs-steady td:first-child{box-shadow:inset 3px 0 0 var(--cyan)}
     if (/network/i.test(l)) return t("The test machines' network links were full ({0}). Add machines or use faster links to measure more.", l.replace(/^[^(]*\(/, '').replace(/\)$/, ''));
     if (/^cluster/i.test(l)) return t('The cluster itself was the limit: it reached about its expected figure ({0}).', l.replace(/^cluster\s*/i, '').replace(/[()]/g, ''));
     if (/nothing saturated/i.test(l)) return t('Nothing was full yet (machine CPU, network, QoS, cluster). More threads or more machines may give a higher figure.');
-    return l;
+    /* 2.1.17: a data port measured at its line speed, and the cluster estimate */
+    if (/data port .*measured/.test(l)) return t('A data port ran at its line speed, measured on the machine: {0}.', V2.tmsg(l))
+      + (/carried almost nothing/.test(l) ? ' ' + t('The machine used one port only: on Network and mounts › Data ports, press Apply local ports and Set ARP on all, then run again.') : '');
+    if (/^probably the cluster/i.test(l)) return t('Probably the cluster: the result is about its expected figure ({0}). This is an estimate from the Performance report settings, not a measurement.', (/at (\d+) %/.exec(l) || [])[1] ? (/at (\d+) %/.exec(l)[1] + ' %') : '–');
+    return V2.tmsg(l);
   }
 
   /* All plan runs, newest first: [{plan:{id,name,tool,settings,goals}|null, run}]. The runner's last run is added
@@ -634,7 +638,7 @@ tr.rs-steady td:first-child{box-shadow:inset 3px 0 0 var(--cyan)}
           ${r.status === 'done' && r.best != null && r.value != null && r.best !== r.value ? h`<p class="small muted">${t('The best single round reached {0}; one lucky round is not a fair figure, so the steady figure is reported.', fmtV(r.area, r.best, u))}</p>` : ''}</section>
         <section class="tile"><div class="h">${t('What held it back')}</div>
           <p style="margin:0">${r.limit ? limitText(r.limit) : r.status === 'done' ? t('fio does not report what limited the run. Look at the cluster and machine graphs in Logs for that time.') : t('Not known: the goal was not measured.')}</p>
-          ${r.limit ? h`<p class="small muted mono adv-only">${t('Tuner diagnosis: {0}', r.limit)}</p>` : ''}</section>
+          ${r.limit ? h`<p class="small muted mono adv-only">${t('Tuner diagnosis: {0}', V2.tmsg(r.limit))}</p>` : ''}</section>
         <section class="tile"><div class="h">${t('Latency')}</div><div id="grLat" class="muted">${t('Loading…')}</div></section>
       </div>
       <section class="tile" aria-labelledby="grWhyH"><h2 id="grWhyH" style="margin-bottom:10px">${t('Why the tuner changed each setting')}</h2><div id="grWhy" class="muted">${t('Loading…')}</div></section>
@@ -690,7 +694,7 @@ tr.rs-steady td:first-child{box-shadow:inset 3px 0 0 var(--cyan)}
     }
     /* why lines */
     const why = V2.$('#grWhy', main);
-    V2.set(why, rd.whys.length ? h`<div class="rs-why">${rd.whys.map((w) => h`<div class="why"><b>${t('After round {0}:', w.n)}</b> ${w.msg}</div>`)}</div>
+    V2.set(why, rd.whys.length ? h`<div class="rs-why">${rd.whys.map((w) => h`<div class="why"><b>${t('After round {0}:', w.n)}</b> ${V2.tmsg(w.msg)}</div>`)}</div>
         <p class="small muted">${t('A setting is kept only when it gives at least 3% more; smaller gains are not worth the extra load.')}</p>`
       : h`<p style="margin:0" class="muted">${run.tool === 'fio' ? t('fio does not tune, so there are no reasons to show.')
         : t('The tuner keeps its reasons only for its latest run. Run the goal again to see them here.')}</p>`);

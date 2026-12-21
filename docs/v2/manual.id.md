@@ -1,6 +1,6 @@
 # VAST Test Bench 2: Manual Penguji
 
-Versi 2.1.5 ("Situs dan rencana"). Ditulis 2026-12-17, diperbarui 2026-12-21 untuk perubahan hingga 2.1.5.
+Versi 2.1.18 ("Situs dan rencana"). Ditulis 2026-12-17, diperbarui 2026-12-21 untuk perubahan hingga 2.1.18.
 
 Manual ini mengikuti aplikasi dari awal hingga akhir: membuka situs, menyiapkannya, membuat rencana uji, menjalankannya,
 membaca hasil, dan menyerahkan laporan. Setiap langkah menjelaskan **apa fungsinya**, **apa yang Anda lakukan**, dan
@@ -33,7 +33,7 @@ tersebut setelah alamat aplikasi untuk langsung membuka layarnya.
 10. [Pemecahan masalah](#10-pemecahan-masalah)
 11. [Glosarium](#11-glosarium)
 12. [Lembar catatan](#12-lembar-catatan)
-13. [Batasan yang diketahui pada 2.1.5](#13-batasan-yang-diketahui-pada-215)
+13. [Batasan yang diketahui pada 2.1.18](#13-known-limits-of-2118)
 
 ---
 
@@ -123,6 +123,8 @@ beberapa detik.
 
 Aplikasi terbuka di browser Anda di **http://127.0.0.1:8080**. Aplikasi hanya mendengarkan di laptop Anda. Tidak ada
 orang lain yang dapat menjangkaunya.
+
+Nomor versi ada di bagian atas menu kiri (misalnya **2.1.18**). Sebutkan nomor ini saat Anda melaporkan masalah.
 
 ### 2.2 Layar Semua situs (All sites) (`#/`)
 
@@ -258,9 +260,12 @@ lunaknya, dan memasang yang kurang.
    setiap mesin. Setiap baris memiliki **Ubah** (Edit), **Sambungkan** (Connect) atau **Putuskan** (Disconnect), dan
    **Hapus** (Delete).
 2. Klik **Sambungkan semua** (Connect all).
-3. Lihat kartu **Paket yang tidak ada** (Missing packages). Klik **Pasang** (Install) untuk satu mesin, atau **Pasang
-   semua yang tidak ada** (Install all missing). Ini memasang elbencho, fio, iperf3, dan alat lainnya. Tidak ada yang
-   dipasang tanpa permintaan Anda.
+3. Lihat kartu **Paket yang tidak ada** (Missing packages). Kartu ini menampilkan **Belum diperiksa** (Not checked
+   yet) sampai pemeriksaan dijalankan. Klik **Periksa semua** (Check all) untuk menyambungkan mesin yang belum
+   tersambung dan memeriksa semua mesin sekaligus. Lalu klik **Pasang** (Install) untuk satu mesin, atau **Instal
+   semua** (Install all): aplikasi mencantumkan apa yang dipasang di mesin mana dan bertanya dulu sebelum memasang.
+   Setiap mesin menampilkan kemajuannya (menunggu, berjalan, selesai, atau gagal). Ini memasang elbencho, fio, iperf3,
+   dan alat lainnya. Tidak ada yang dipasang tanpa permintaan Anda.
 4. Kolom **Driver NFS VAST** (VAST NFS driver) menunjukkan apakah driver sudah terpasang. Driver baru hanya dimuat
    setelah mesin dinyalakan ulang. Lepas mount VAST sebelum Anda menghapus atau memasangnya ulang.
 5. Klik **Buka konsol** (Open consoles) (Mode lanjutan) jika Anda ingin memantau mesin.
@@ -310,7 +315,7 @@ Pengaturan mount dalam bahasa sederhana:
 | S3 | Akses objek melalui HTTP. Tidak ada yang perlu di-mount. | |
 | **Jalur per mesin (nconnect)** (Paths per machine (nconnect)) | Berapa banyak koneksi TCP yang dipakai satu mount. Satu koneksi membawa sekitar 2,5 GB/s, jadi kartu jaringan yang cepat memerlukan beberapa koneksi. | 8 per kartu 100 Gb. Klien Linux mengizinkan paling banyak 16; driver NFS VAST mengizinkan hingga 64. |
 | Multipath (**remoteports**, **Pakai semua VIP** (Use all VIPs)) | Dengan driver NFS VAST, satu mount memakai setiap alamat dalam pool, sehingga setiap CNode ikut bekerja. Tanpa driver, satu mount hanya berkomunikasi dengan satu CNode. | Aktif, bila setiap mesin memiliki driver NFS VAST |
-| Setiap port data (**localports**) | Dengan driver NFS VAST, mount mengirim koneksinya lewat setiap port data mesin yang didaftarkan. Tanpa itu, mesin hanya memakai satu port, sehingga mesin dengan dua port 200 Gb berhenti di kecepatan satu port (sekitar 22 GB/s). Port data tiap mesin ditemukan tepat sebelum mount (ip -br addr, ibdev2netdev, ip route get) dan ditampilkan di konsolnya; untuk mengaturnya sendiri, pakai Jaringan dan mount › Port data, nilai yang disimpan yang dipakai. Mesin juga memerlukan pengaturan ARP untuk beberapa port (TCP maupun RDMA), dan dengan TCP juga routing berbasis sumber. | Aktif, bila setiap mesin memiliki dua port data atau lebih dan driver NFS VAST |
+| Setiap port data (**localports**) | Dengan driver NFS VAST, mount mengirim koneksinya lewat setiap port data mesin yang didaftarkan. Tanpa itu, mesin hanya memakai satu port, sehingga mesin dengan dua port 200 Gb berhenti di kecepatan satu port (sekitar 22 GB/s). Port data tiap mesin ditemukan tepat sebelum mount (ip -br addr, ibdev2netdev, ip route get) dan ditampilkan di konsolnya; log run menampilkan perintah mount akhir tiap mesin; agar port tetap, pakai Jaringan dan mount › Port data: **Temukan port data** (Find data ports) mengisi kotak tiap mesin dan **Simpan port data** (Save data ports) menyimpannya (**Terapkan port lokal** (Apply local ports) melakukan keduanya dalam satu klik), dan nilai yang disimpan yang dipakai (kosongkan kotak lalu simpan untuk kembali menemukannya di setiap mount). Mesin juga memerlukan pengaturan ARP untuk beberapa port (TCP maupun RDMA): **Atur ARP** (Set ARP) di Port data menampilkan perintah sysctl yang persis dan menjalankannya setelah Anda mengonfirmasi, dan **Hapus ARP** (Remove ARP) mengembalikan nilai lama. Dengan TCP, mesin juga memerlukan routing berbasis sumber. Pada RDMA, yang dicantumkan adalah nama antarmuka tiap mesin (mis. ens3f0np0~ens3f1np1, kartu dengan port RDMA Up); nconnect minimal 16 per port. | Aktif, bila setiap mesin memiliki dua port data atau lebih dan driver NFS VAST |
 | **spread_reads, spread_writes** | Memungkinkan baca dan tulis pada satu file memakai semua koneksi. Hanya untuk NFSv3. | Aktif untuk NFSv3 dengan driver |
 | **Read-ahead (KB)** | Seberapa banyak mesin membaca lebih awal untuk file besar. Hanya baca ber-buffer yang memakainya. | 4096 atau lebih; aplikasi memakai 16384 |
 
@@ -388,7 +393,7 @@ Selama rencana berjalan, tombol bertuliskan **Berjalan…** (Running…) dan mem
 | Angka stabil dan sebaran | Ya | Ya: 3 putaran berwaktu |
 | NFSv3, NFSv4 | Ya | Ya |
 | S3 | Ya | Tidak |
-| Latensi | Tidak pada putaran penyetelan | Ya |
+| Latensi | Ya: rata-rata dan p50 hingga p99.9 per putaran dan per sasaran (sejak 2.1.15) | Ya: rata-rata |
 | Dalam laporan | Ya | Ya (angka dari proses berwaktu) |
 
 Pilih elbencho kecuali pelanggan meminta fio. Sasaran S3 selalu memerlukan elbencho.
@@ -402,6 +407,25 @@ putaran yang didapatnya.
 Sasaran throughput memerlukan sekitar 10 hingga 12 putaran: satu baseline, 1 hingga 3 langkah thread, 1 hingga 3
 langkah kedalaman antrean, 3 ukuran blok, 1 putaran ber-buffer, dan minimal 2 putaran dengan pengaturan terbaik untuk
 angka stabil.
+
+Di tabel Putaran (Proses langsung, dan halaman hasil tiap sasaran), putaran baseline disorot dengan warna kuning
+kecokelatan (amber). Tanda biru **spread_reads + spread_writes** menunjukkan putaran yang mount NFS-nya memakai opsi
+itu, dan tanda **perbandingan** (comparison) menunjukkan putaran dari perbandingan dengan / tanpa spread_reads dan
+spread_writes.
+
+Sejak 2.1.17, penyetel memeriksa apakah putaran dengan pengaturan yang dipertahankan saling sesuai. Bila selisihnya
+lebih dari 10 %, penyetel menjalankan hingga 2 putaran lagi dengan pengaturan yang sama. Dengan 4 putaran atau lebih,
+putaran yang berjarak lebih dari 20 % dari nilai tengah putaran lainnya tidak dihitung dalam angka stabil dan ditandai
+**pencilan** (outlier). Sasaran yang putarannya masih bervariasi lebih dari 10 % menampilkan **tercapai, tidak
+konsisten** (met, not consistent). Setiap putaran juga menampilkan lalu lintas port data tiap mesin di bawah Dibatasi
+oleh, diukur di mesin; port yang hampir tidak membawa lalu lintas ditampilkan merah dan disebut di log.
+
+Sebelum baca yang menyusul tulis, run menunggu klaster tenang: minimal 30 dtk per TB yang ditulis (klaster memindahkan
+tulisan baru ke flash di latar belakang), lalu sampai VMS menunjukkan klaster hampir menganggur, paling lama selama
+**Waktu tunggu terlama agar klaster tenang sebelum baca** (Longest wait for the cluster to settle before reads) milik
+rencana (default 600 dtk, di bawah **Pengaturan lain** (More settings)). Proses langsung menampilkan waktu tunggu itu
+dan angka klaster saat ini. **File dalam dataset** (Files in the dataset) di kartu Pengaturan elbencho mengatur berapa
+banyak file yang dipakai dataset Otomatis (0 = otomatis).
 
 **Waktu minimum yang disarankan per sasaran:**
 
@@ -422,6 +446,8 @@ terakhir. **Manual** menjalankan setiap target dengan nilai Anda apa adanya, tan
 **--direct**, **--rand**, jumlah dan nama file (file1, file2 …), dan **--blockvarpct** (100 = data acak baru di setiap
 blok, agar kompresi dan deduplikasi tidak memperkecil tulisan). Kartu menampilkan total data (100 file × 40 GiB =
 3,91 TiB), memeriksanya terhadap batas kapasitas, dan menampilkan perintah tulis dan baca akhir.
+
+Dalam mode Otomatis pun, setiap tulis memakai `--blockvarpct 100`, dan log run menampilkan perintah mount tiap mesin (dengan `localports=` bila aktif).
 
 **Bandingkan dengan dan tanpa spread_reads dan spread_writes** (NFSv3, perlu driver VAST NFS): setelah target NFSv3,
 aplikasi me-mount ulang dengan pengaturan sebaliknya dan menjalankan pengaturan terbaik tiap target 3 kali lagi. Hasil
@@ -547,12 +573,23 @@ kembali ke sana. Konsol juga tetap terbuka, dan tersambung lagi dengan isi yang 
 - **Mesin saat ini** (Machines now): apa yang dikirim mesin dan apa yang dilihat klaster.
 - **Kecepatan dari waktu ke waktu** (Speed over time): grafik mesin dan klaster, dengan tanda untuk setiap putaran.
 - **Putaran** (Rounds): tabel dengan satu baris per putaran: protokol, area, thread, kedalaman antrean, ukuran blok,
-  hasil, dan **vs sasaran** (vs goal).
+  hasil, latensi rata-rata, p99, dan **vs sasaran** (vs goal). Di bawah **Dibatasi oleh** (Limited by), lalu lintas
+  port data tiap mesin pada putaran itu (merah: port yang hampir tidak membawa lalu lintas). Tanda: **baseline**
+  (pengukuran pertama sasaran, disorot kuning kecokelatan), **spread_reads + spread_writes** (mount NFS memakai opsi
+  itu), **perbandingan** (comparison; satu putaran dari perbandingan dengan / tanpa spread_reads dan spread_writes),
+  dan **pencilan** (outlier; tidak dihitung dalam angka stabil). Keterangan tanda ada di bawah tabel.
 - **Mengapa penyetel melakukan hal itu** (Why the tuner did what it did): satu baris per langkah, beserta alasannya.
 - **Perintah** (Commands): setiap perintah (elbencho, fio, vperfcheck, iperf3, mount) ada di sebuah kartu, satu
   kelompok opsi per baris, dengan pengaturan utama dalam bahasa sederhana (misalnya "16 thread per mesin").
   **Tampilkan dalam satu baris** (Show as one line) menampilkannya seperti diketik; **Salin perintah** (Copy the
-  command) selalu menyalin perintah satu baris.
+  command) selalu menyalin perintah satu baris. **Tampilkan semua dalam satu baris** (Show all as one line) dan
+  **Tampilkan semua per baris** (Show all as multiline) mengubah semua kartu sekaligus; pilihannya disimpan.
+- **Log lengkap** (Full log): setiap baris run beserta waktunya. **Salin** (Copy) menyalin seluruh log ke clipboard;
+  **Ekspor ke .txt** (Export to .txt) menyimpannya sebagai `vast-test-bench-log-<site>-<plan>-<run id>.txt`.
+
+**Waktu tunggu sebelum baca.** Sebelum baca yang menyusul tulis, run menunggu klaster tenang (lihat 4.4). **Waktu**
+(Time) menampilkan **menunggu klaster tenang sebelum baca** (waiting for the cluster to settle before reads), beserta
+angka klaster saat ini dari VMS. Log mencatat berapa lama run menunggu dan apa yang dilihatnya.
 
 **Baris Alasan.** Penyetel mengubah satu pengaturan pada satu waktu dan hanya mempertahankannya jika membantu. Setiap
 baris menjelaskan apa yang dicoba dan apa hasilnya:
@@ -565,12 +602,12 @@ baris menjelaskan apa yang dicoba dan apa hasilnya:
 | Putaran ber-buffer | Satu putaran baca tanpa direct I/O, agar read-ahead mesin dapat membantu (hanya throughput baca). |
 
 **Aturan 3 %.** Sebuah perubahan hanya dipertahankan jika minimal 3 % lebih baik daripada yang terbaik sejauh ini.
-Kenaikan yang lebih kecil tidak sebanding dengan beban tambahannya. Contoh (baris log aplikasi tetap dalam bahasa
-Inggris):
+Kenaikan yang lebih kecil tidak sebanding dengan beban tambahannya. Contoh (dalam bahasa Inggris; aplikasi menampilkan baris ini dalam bahasa
+Anda):
 
 ```
-threads 32 -> 64: 31.2 GB/s, +8.1 % against the best - kept (a change must be at least 3 % better)
-queue depth 4 -> 8: 31.9 GB/s, +2.2 % against the best - dropped (less than 3 % better)
+threads 32 → 64: 31.2 GB/s, +8.1 % - kept (at least 3 % better)
+queue depth 4 → 8: 31.9 GB/s, 2.2 % better but under the 3 % bar - dropped
 ```
 
 Artinya: menaikkan thread dari 32 ke 64 memberi +8,1 % sehingga dipertahankan; menaikkan kedalaman antrean dari 4 ke 8
@@ -635,6 +672,11 @@ pengaturan terbaik.
 | Lebih dari 10 % | Besar | Mungkin ada pihak lain yang memakai klaster atau jaringan. Cari tahu, lalu jalankan sasaran lagi. |
 | "–" atau "0.0 %" dengan satu putaran | Tidak diukur | Satu putaran tidak memiliki sebaran. Beri sasaran lebih banyak menit. |
 
+Sejak 2.1.17, penyetel memeriksanya sendiri: putaran yang bervariasi lebih dari 10 % mendapat hingga 2 putaran lagi,
+putaran yang berjarak lebih dari 20 % dari yang lain tidak dihitung dan ditandai **pencilan** (outlier), dan sasaran
+yang putarannya masih bervariasi lebih dari 10 % menampilkan **tercapai, tidak konsisten** (met, not consistent),
+bukan **tercapai** (met).
+
 ### 6.3 Tercapai atau tidak, dan "Dibatasi oleh"
 
 Sasaran **tercapai** (met) bila angka stabil mencapai target. Jika tidak, sasaran **tidak tercapai** (missed) (**di
@@ -645,9 +687,10 @@ Layar **Hasil sasaran** (Goal result) (`#/site/goal/...`) menjelaskan **Apa yang
 | Dibatasi oleh (Limited by) | Dalam bahasa sederhana | Langkah berikutnya |
 |---|---|---|
 | Jaringan klien (Client network) | Kartu jaringan mesin sudah penuh | Tambahkan mesin, atau gunakan kartu yang lebih cepat |
+| Port data sebuah mesin (diukur) (A machine's data port (measured)) | Satu port data sebuah mesin berjalan pada kecepatan penuhnya, diukur di mesin. "… hampir tidak membawa lalu lintas" (… carried almost nothing) berarti mesin hanya memakai satu port. | Aktifkan localports, tekan **Terapkan port lokal** (Apply local ports) dan **Atur ARP di semua** (Set ARP on all) di Jaringan dan mount › Port data, lalu jalankan lagi |
 | CPU klien (Client CPU) | CPU mesin habis sebelum klaster sibuk | Tambahkan mesin; coba RDMA |
 | Batas QoS (QoS limit) | Batas kecepatan pada folder membatasi hasil | Lepaskan batas kecepatan di **Area uji**. Label ini hanya muncul bila hasilnya dekat dengan batas. |
-| Klaster (Cluster) | Klaster mencapai kurang lebih angka yang diharapkan | Ini adalah angka klaster; laporkan |
+| Kemungkinan klaster (perkiraan) (Probably the cluster (an estimate)) | Hasilnya kurang lebih sama dengan angka klaster yang diharapkan dari pengaturan Laporan performa (Performance report). Angka ini tidak diukur di klaster. | Periksa angka yang diharapkan dengan sizer VAST; lihat beban CNode di VMS |
 | Belum ada yang penuh (Nothing full yet) | Tidak ada yang penuh: CPU mesin, jaringan, QoS, dan klaster | Lebih banyak thread atau mesin mungkin memberi angka lebih tinggi; terima usulan mount ulang |
 
 ### 6.4 Mengulang sasaran dan membandingkan
@@ -655,18 +698,28 @@ Layar **Hasil sasaran** (Goal result) (`#/site/goal/...`) menjelaskan **Apa yang
 - Di layar **Hasil sasaran**, klik **Jalankan sasaran ini lagi** (Run this goal again). Hanya sasaran itu yang
   dijalankan, dengan pengaturan rencana.
 - Di **Hasil**, **Bandingkan proses** (Compare runs) menampilkan proses-proses sebuah sasaran secara berdampingan.
-  Angkanya seharusnya konsisten dari proses ke proses.
+  Angkanya seharusnya konsisten dari proses ke proses. **Tampilkan semua target** (Show all goals) (pilihan pertama)
+  menampilkan setiap sasaran dalam satu tampilan: satu kelompok per sasaran, satu batang per proses, masing-masing
+  dengan garis sasaran putus-putusnya sendiri. Sasaran throughput memakai satu skala bersama; sasaran IOPS memiliki
+  panelnya sendiri.
 - **Untuk mengulanginya persis** (To repeat this exactly) menampilkan alat, pengaturan terbaik yang ditemukan, dan
   **Perintah** (Command) lengkapnya. Klik **Salin perintah** (Copy command) untuk menjalankan uji yang sama secara
   manual.
 
-Catatan: di 2.1.5, "Jalankan sasaran ini lagi" menyetel ulang dari awal. Hasilnya bisa memilih pengaturan terbaik yang
+Catatan: "Jalankan sasaran ini lagi" menyetel ulang dari awal. Hasilnya bisa memilih pengaturan terbaik yang
 lain. Bandingkan angka stabilnya, bukan pengaturannya.
 
 ### 6.5 Latensi
 
-Sasaran fio melaporkan latensi rata-rata. Putaran penyetelan elbencho tidak mencatat latensi di 2.1.5. Untuk latensi,
-gunakan rencana fio atau profil **lat** dari vperfcheck.
+Sejak 2.1.15, setiap baca dan tulis elbencho berjalan dengan `--lat --latpercent --latpercent9s 1`. Setiap putaran
+menyimpan latensi rata-ratanya dan persentilnya (p1, p50, p75, p99, p99.9). Latensi sebuah sasaran adalah nilai tengah
+putaran dengan pengaturan terbaik, yaitu putaran yang sama dengan angka stabilnya. Proses langsung menampilkan
+rata-rata dan p99 per sasaran dan per putaran; halaman hasil sasaran menampilkan rata-rata, p50, p99, p99.9, dan yang
+tertinggi. p99 berarti 99 dari 100 baca atau tulis selesai setidaknya secepat ini. Sasaran fio melaporkan latensi
+rata-rata. elbencho versi lama tanpa `--latpercent9s` berjalan tanpa angka latensi, dan log run memberitahukannya.
+
+Kartu **Log lengkap** (Full log) di Proses langsung memiliki **Salin** (Copy) dan **Ekspor ke .txt** (Export to .txt)
+untuk seluruh log beserta waktunya.
 
 ### 6.6 Mengunduh angka
 
@@ -779,6 +832,8 @@ membaca perintah dan output-nya di kanan. Log yang gagal diberi tanda dan terbuk
 log ini** (Find in this log), **Lipat baris panjang** (Wrap long lines), **Salin** (Copy), dan **Unduh** (Download).
 Tombol panah atas dan bawah berpindah di dalam daftar.
 
+**Setiap perintah di mesin** (bagian bawah Log) mencantumkan setiap perintah yang dijalankan aplikasi atau seseorang di mesin: putaran uji, mount, deteksi port, layanan elbencho, pemeriksaan, tombol, dan baris yang diketik di konsol. Setiap baris menunjukkan waktu, mesin, siapa atau apa yang memulainya (dengan protokol, target, dan putaran), kode keluar, lama waktu, dan keluarannya bila dibuka. Saring per mesin, cari, atau centang **Hanya yang gagal**. Baris yang diketik di prompt kata sandi dicatat tanpa teksnya. Kartu perintah punya **Tampilkan semua dalam satu baris** dan **Tampilkan semua per baris**; pilihannya disimpan.
+
 ---
 
 ## 11. Glosarium
@@ -850,17 +905,18 @@ Isi satu lembar per situs dan rencana. Simpan bersama laporan.
 
 ---
 
-## 13. Batasan yang diketahui pada 2.1.5
+<a id="13-known-limits-of-2118"></a>
+## 13. Batasan yang diketahui pada 2.1.18
 
 Batasan berikut masih terbuka. Masing-masing dicatat di Notion proyek. Lihat CHANGELOG untuk perbaikan di versi
 berikutnya.
 
-- **Putaran elbencho tidak melaporkan latensi.** Gunakan sasaran fio bila Anda perlu angka latensi.
 - **Hanya satu rencana uji berjalan dalam satu waktu.** Layar klasik juga menolak memulai uji selama rencana berjalan.
 - **iperf3 hanya mengukur kecepatan antar mesin.** Pemeriksaan jalur jaringan menjalankan iperf3 (4 aliran, 5 detik)
   antar mesin. Pemeriksaan ini belum mengukur jaringan data dari setiap mesin ke alamat CNode.
-- **Sebagian pesan berbahasa Inggris di semua bahasa.** Layar sudah diterjemahkan ke 8 bahasa, tetapi pesan dari
-  aplikasi sendiri (alasan saran, baris **Alasan** dan detail pemeriksaan) masih berbahasa Inggris. Terjemahan masih
+- **Beberapa pesan tetap berbahasa Inggris.** Sejak 2.1.18, log run, baris **Alasan** (Why), dan detail pemeriksaan
+  yang umum ditampilkan dalam bahasa Anda. Perintah serta nama mesin, port, dan file tetap apa adanya, dan pesan
+  aplikasi yang lebih jarang (sebagian alasan saran dan detail pemeriksaan) masih berbahasa Inggris. Terjemahan masih
   perlu ditinjau penutur asli.
 - **Pembersihan situs berhenti jika Anda memuat ulang halamannya.** Penghapusan area uji dari klaster hanya berjalan
   selama halaman **Bersihkan** (Clean up) terbuka. Uji, pemeriksaan, dan vperfcheck tetap berjalan.

@@ -1,6 +1,6 @@
 # VAST Test Bench 2: Hướng dẫn cho người kiểm thử
 
-Phiên bản 2.1.5 ("Sites and plans"). Soạn ngày 2026-12-17, cập nhật ngày 2026-12-21 cho các thay đổi đến 2.1.5.
+Phiên bản 2.1.18 ("Sites and plans"). Soạn ngày 2026-12-17, cập nhật ngày 2026-12-21 cho các thay đổi đến 2.1.18.
 
 Tài liệu này đi theo ứng dụng từ đầu đến cuối: mở một site, chuẩn bị, tạo kế hoạch kiểm thử, chạy, đọc kết quả và
 bàn giao báo cáo. Mỗi bước nêu rõ **việc bước đó làm**, **việc bạn làm** và **thế nào là đạt**.
@@ -30,7 +30,7 @@ màn hình được ghi dạng `code`, ví dụ `#/site/plans`. Bạn có thể 
 10. [Xử lý sự cố](#10-troubleshooting)
 11. [Thuật ngữ](#11-glossary)
 12. [Phiếu ghi chép](#12-record-sheet)
-13. [Giới hạn đã biết của 2.1.5](#13-known-limits-of-215)
+13. [Giới hạn đã biết của 2.1.18](#13-known-limits-of-2118)
 
 ---
 
@@ -124,6 +124,8 @@ Lần khởi động đầu tiên mất 1 đến 2 phút để cài những gì 
 
 Ứng dụng mở trong trình duyệt tại **http://127.0.0.1:8080**. Ứng dụng chỉ lắng nghe trên laptop của bạn. Không ai
 khác truy cập được.
+
+Số phiên bản nằm ở đầu menu bên trái (ví dụ **2.1.18**). Hãy cho biết số này khi bạn báo lỗi.
 
 ### 2.2 Màn hình Tất cả site (`#/`)
 
@@ -256,9 +258,11 @@ còn thiếu.
 1. Bấm **+ Thêm máy** (+ Add machine). Nhập tên, địa chỉ và cách đăng nhập trong cửa sổ bật lên. Lặp lại cho từng
    máy. Mỗi hàng có **Sửa** (Edit), **Kết nối** (Connect) hoặc **Ngắt kết nối** (Disconnect), và **Xóa** (Delete).
 2. Bấm **Kết nối tất cả** (Connect all).
-3. Xem thẻ **Gói còn thiếu** (Missing packages). Bấm **Cài đặt** (Install) cho một máy, hoặc **Cài tất cả gói còn
-   thiếu** (Install all missing). Thao tác này cài elbencho, fio, iperf3 và các công cụ khác. Ứng dụng không cài gì
-   nếu bạn không yêu cầu.
+3. Xem thẻ **Gói còn thiếu** (Missing packages). Thẻ hiện **Chưa kiểm tra** (Not checked yet) cho đến khi có một lần
+   kiểm tra chạy. Bấm **Kiểm tra tất cả** (Check all) để kết nối mọi máy chưa kết nối và kiểm tra mọi máy cùng lúc.
+   Sau đó bấm **Cài đặt** (Install) cho một máy, hoặc **Cài đặt tất cả** (Install all): ứng dụng liệt kê gói nào sẽ
+   cài trên máy nào và hỏi bạn trước khi cài. Mỗi máy hiện tiến độ của nó (đang chờ, đang chạy, xong hoặc thất bại).
+   Thao tác này cài elbencho, fio, iperf3 và các công cụ khác. Ứng dụng không cài gì nếu bạn không yêu cầu.
 4. Cột **Driver VAST NFS** (VAST NFS driver) cho biết driver đã được cài hay chưa. Driver mới chỉ được nạp sau khi
    máy khởi động lại. Hãy unmount VAST trước khi gỡ hoặc cài lại driver.
 5. Bấm **Mở console** (Open consoles) (Chế độ nâng cao) nếu bạn muốn theo dõi các máy.
@@ -306,7 +310,7 @@ Giải thích cài đặt mount bằng lời đơn giản:
 | S3 | Truy cập đối tượng qua HTTP. Không cần mount. | |
 | **Số đường truyền mỗi máy (nconnect)** (Paths per machine) | Số kết nối TCP mà một mount sử dụng. Một kết nối mang khoảng 2.5 GB/s, nên card mạng nhanh cần nhiều kết nối. | 8 cho mỗi card 100 Gb. Linux client cho phép tối đa 16; driver VAST NFS cho phép tới 64. |
 | Multipath (**remoteports**, **Dùng mọi VIP** / Use all VIPs) | Với driver VAST NFS, một mount dùng mọi địa chỉ của pool, nên mọi CNode đều làm việc. Không có driver, một mount chỉ giao tiếp với một CNode. | Bật, khi mọi máy đều có driver VAST NFS |
-| Mọi cổng dữ liệu (**localports**) | Với driver VAST NFS, mount gửi các kết nối qua từng cổng dữ liệu đã liệt kê của máy. Nếu không, máy chỉ dùng một cổng, nên máy có hai cổng 200 Gb dừng ở tốc độ một cổng (khoảng 22 GB/s). Cổng dữ liệu của từng máy được tìm ngay trước khi mount (ip -br addr, ibdev2netdev, ip route get) và hiện trong console; để tự đặt, dùng Mạng và mount › Cổng dữ liệu, giá trị đã lưu được ưu tiên. Máy còn cần cấu hình ARP cho nhiều cổng (cả TCP và RDMA), và với TCP còn cần định tuyến theo nguồn. | Bật, khi mọi máy có từ hai cổng dữ liệu trở lên và có driver VAST NFS |
+| Mọi cổng dữ liệu (**localports**) | Với driver VAST NFS, mount gửi các kết nối qua từng cổng dữ liệu đã liệt kê của máy. Nếu không, máy chỉ dùng một cổng, nên máy có hai cổng 200 Gb dừng ở tốc độ một cổng (khoảng 22 GB/s). Cổng dữ liệu của từng máy được tìm ngay trước khi mount (ip -br addr, ibdev2netdev, ip route get) và hiện trong console; nhật ký chạy hiện lệnh mount cuối cùng của từng máy; để cố định các cổng, dùng Mạng và mount › Cổng dữ liệu: **Tìm cổng dữ liệu** (Find data ports) điền vào ô của từng máy và **Lưu cổng dữ liệu** (Save data ports) giữ lại các cổng đó (**Áp dụng cổng cục bộ** (Apply local ports) làm cả hai trong một lần bấm), và giá trị đã lưu được ưu tiên (xóa trống ô rồi lưu để quay lại tìm cổng ở mỗi lần mount). Máy còn cần cấu hình ARP cho nhiều cổng (cả TCP và RDMA): **Đặt ARP** (Set ARP) ở Cổng dữ liệu hiện chính xác các lệnh sysctl và chạy chúng sau khi bạn xác nhận, còn **Gỡ ARP** (Remove ARP) khôi phục các giá trị cũ. Với TCP, máy còn cần định tuyến theo nguồn. Với RDMA, danh sách là tên giao diện của từng máy (vd. ens3f0np0~ens3f1np1, các card có cổng RDMA Up); nconnect ít nhất 16 mỗi cổng. | Bật, khi mọi máy có từ hai cổng dữ liệu trở lên và có driver VAST NFS |
 | **spread_reads, spread_writes** | Cho phép thao tác đọc và ghi của một tệp dùng mọi kết nối. Chỉ NFSv3. | Bật cho NFSv3 khi có driver |
 | **Đọc trước (KB)** (Read-ahead) | Lượng dữ liệu máy đọc trước với tệp lớn. Chỉ đọc qua bộ đệm (buffered) mới dùng. | 4096 trở lên; ứng dụng dùng 16384 |
 
@@ -385,7 +389,7 @@ Trong khi kế hoạch chạy, nút hiển thị **Đang chạy…** (Running…
 | Số liệu ổn định và độ dao động | Có | Có: 3 vòng định giờ |
 | NFSv3, NFSv4 | Có | Có |
 | S3 | Có | Không |
-| Độ trễ | Không đo trong các vòng tinh chỉnh | Có |
+| Độ trễ | Có: trung bình và từ p50 đến p99.9 cho mỗi vòng và mỗi mục tiêu (từ 2.1.15) | Có: trung bình |
 | Trong báo cáo | Có | Có (số liệu của lần chạy định giờ) |
 
 Hãy chọn elbencho trừ khi khách hàng yêu cầu fio. Mục tiêu S3 luôn cần elbencho.
@@ -398,6 +402,24 @@ length (seconds)), mặc định 60 s. Số phút của mục tiêu chia cho đ�
 Một mục tiêu thông lượng cần khoảng 10 đến 12 vòng: một vòng mốc cơ sở, 1 đến 3 bước thay đổi số luồng, 1 đến 3 bước
 thay đổi độ sâu hàng đợi, 3 kích thước khối, 1 vòng đọc qua bộ đệm và ít nhất 2 vòng với cài đặt tốt nhất để có số
 liệu ổn định.
+
+Trong các bảng **Vòng** (Rounds) (ở Chạy trực tiếp và ở trang kết quả của từng mục tiêu), vòng mốc cơ sở được tô màu
+hổ phách. Nhãn xanh **spread_reads + spread_writes** đánh dấu các vòng mà mount NFS có các tùy chọn đó, và nhãn **so
+sánh** (comparison) đánh dấu các vòng của phép so sánh có / không có spread_reads và spread_writes.
+
+Từ 2.1.17, bộ tinh chỉnh kiểm tra xem các vòng với cài đặt đã giữ có khớp nhau không. Khi chúng chênh nhau hơn 10 %,
+bộ tinh chỉnh chạy thêm tối đa 2 vòng cùng cài đặt. Khi có từ 4 vòng trở lên, một vòng lệch hơn 20 % so với giá trị
+giữa của các vòng còn lại sẽ không được tính vào số liệu ổn định và được đánh dấu **ngoại lai** (outlier). Mục tiêu
+có các vòng vẫn dao động hơn 10 % sẽ hiện **đạt, chưa nhất quán** (met, not consistent). Mỗi vòng cũng hiện lưu lượng
+của từng cổng dữ liệu trên mỗi máy dưới **Bị giới hạn bởi** (Limited by), đo trên máy; cổng gần như không có lưu lượng
+được tô đỏ và được nêu tên trong nhật ký.
+
+Trước các phép đọc diễn ra sau khi ghi, lần chạy chờ cluster ổn định: ít nhất 30 s cho mỗi TB đã ghi (cluster chuyển
+dữ liệu mới ghi sang flash ở chế độ nền), rồi chờ đến khi VMS cho thấy cluster gần như rảnh, tối đa bằng **Thời gian
+chờ tối đa để cluster ổn định trước khi đọc** (Longest wait for the cluster to settle before reads) của kế hoạch (mặc
+định 600 s, trong **Thêm cài đặt** / More settings). Chạy trực tiếp hiện thời gian chờ và số liệu hiện tại của cluster.
+**Số tệp trong bộ dữ liệu** (Files in the dataset) trong thẻ cài đặt elbencho đặt số tệp mà bộ dữ liệu Tự động dùng
+(0 = tự động).
 
 **Thời gian tối thiểu khuyên dùng cho mỗi mục tiêu:**
 
@@ -417,6 +439,8 @@ chạy mọi mục tiêu đúng với giá trị bạn nhập, không tinh chỉ
 thước khối), **--threads** (mỗi máy: 256 trên 2 máy là 512 luồng), **--direct**, **--rand**, số tệp và tên tệp (file1,
 file2 …), và **--blockvarpct** (100 = dữ liệu ngẫu nhiên mới ở mọi khối, để nén và khử trùng lặp không làm nhỏ dữ liệu
 ghi). Thẻ hiện tổng dữ liệu (100 tệp × 40 GiB = 3,91 TiB), kiểm tra với giới hạn dung lượng và hiện lệnh ghi, đọc cuối cùng.
+
+Ở chế độ Tự động cũng vậy, mọi lần ghi đều có `--blockvarpct 100`, và nhật ký chạy hiện lệnh mount của từng máy (có `localports=` khi bật).
 
 **So sánh có và không có spread_reads và spread_writes** (NFSv3, cần driver VAST NFS): sau các mục tiêu NFSv3, ứng dụng
 mount lại với cài đặt còn lại và chạy cài đặt tốt nhất của mỗi mục tiêu thêm 3 lần. Kết quả mục tiêu hiện hai con số cạnh
@@ -540,12 +564,24 @@ cũng vẫn mở, và kết nối lại với nội dung đã hiển thị trư�
   cùng cài đặt, ô này hiển thị vòng tốt nhất đến hiện tại.
 - **Máy hiện tại** (Machines now): lưu lượng các máy gửi đi và lưu lượng cluster ghi nhận.
 - **Tốc độ theo thời gian** (Speed over time): biểu đồ của các máy và cluster, có vạch đánh dấu cho mỗi vòng.
-- **Vòng** (Rounds): bảng mỗi vòng một hàng: giao thức, vùng đo, số luồng, độ sâu hàng đợi, kích thước khối, kết quả
-  và **so với mục tiêu** (vs goal).
+- **Vòng** (Rounds): bảng mỗi vòng một hàng: giao thức, vùng đo, số luồng, độ sâu hàng đợi, kích thước khối, kết quả,
+  độ trễ trung bình, p99 và **so với mục tiêu** (vs goal). Dưới **Bị giới hạn bởi** (Limited by) là lưu lượng của
+  từng cổng dữ liệu trên mỗi máy trong vòng đó (màu đỏ: cổng gần như không có lưu lượng). Các nhãn: **mốc cơ sở**
+  (baseline, lần đo đầu tiên của mục tiêu, tô màu hổ phách), **spread_reads + spread_writes** (mount NFS có các tùy
+  chọn đó), **so sánh** (comparison, một vòng của phép so sánh có / không có spread_reads và spread_writes) và **ngoại
+  lai** (outlier, không tính vào số liệu ổn định). Chú giải nằm dưới bảng.
 - **Vì sao bộ tinh chỉnh làm như vậy** (Why the tuner did what it did): mỗi bước một dòng, kèm lý do.
 - **Lệnh** (Commands): mỗi lệnh (elbencho, fio, vperfcheck, iperf3, mount) nằm trên một thẻ, mỗi dòng một nhóm tùy
   chọn, kèm các cài đặt chính bằng lời đơn giản (ví dụ "16 luồng mỗi máy"). **Hiện trên một dòng** (Show as one line)
-  hiển thị lệnh đúng như khi gõ; **Sao chép lệnh** (Copy the command) luôn sao chép lệnh trên một dòng.
+  hiển thị lệnh đúng như khi gõ; **Sao chép lệnh** (Copy the command) luôn sao chép lệnh trên một dòng. **Hiện tất cả
+  thành một dòng** (Show all as one line) và **Hiện tất cả nhiều dòng** (Show all as multiline) chuyển mọi thẻ cùng
+  lúc; lựa chọn được giữ lại.
+- **Nhật ký đầy đủ** (Full log): mọi dòng của lần chạy kèm thời gian. **Sao chép** (Copy) đưa toàn bộ nhật ký vào bộ
+  nhớ tạm; **Xuất ra .txt** (Export to .txt) lưu nhật ký thành `vast-test-bench-log-<site>-<plan>-<run id>.txt`.
+
+**Thời gian chờ trước khi đọc.** Trước các phép đọc diễn ra sau khi ghi, lần chạy chờ cluster ổn định (xem 4.4). Ô
+**Thời gian** (Time) hiện **đang chờ cluster ổn định trước khi đọc** (waiting for the cluster to settle before reads),
+kèm số liệu hiện tại của cluster từ VMS. Nhật ký cho biết đã chờ bao lâu và đã thấy gì.
 
 **Các dòng Lý do.** Bộ tinh chỉnh thay đổi từng cài đặt một và chỉ giữ lại nếu có ích. Mỗi dòng cho biết nó đã thử gì
 và kết quả ra sao:
@@ -558,11 +594,11 @@ và kết quả ra sao:
 | Vòng đọc qua bộ đệm | Một vòng đọc không dùng direct I/O, để tính năng đọc trước của máy hỗ trợ (chỉ với thông lượng đọc). |
 
 **Quy tắc 3 %.** Một thay đổi chỉ được giữ nếu tốt hơn ít nhất 3 % so với kết quả tốt nhất hiện có. Mức tăng nhỏ hơn
-không đáng với tải thêm. Ví dụ (nhật ký của ứng dụng hiển thị bằng tiếng Anh):
+không đáng với tải thêm. Ví dụ (bản tiếng Anh; ứng dụng hiển thị các dòng này bằng ngôn ngữ bạn chọn):
 
 ```
-threads 32 -> 64: 31.2 GB/s, +8.1 % against the best - kept (a change must be at least 3 % better)
-queue depth 4 -> 8: 31.9 GB/s, +2.2 % against the best - dropped (less than 3 % better)
+threads 32 → 64: 31.2 GB/s, +8.1 % - kept (at least 3 % better)
+queue depth 4 → 8: 31.9 GB/s, 2.2 % better but under the 3 % bar - dropped
 ```
 
 Nghĩa là: tăng số luồng từ 32 lên 64 cho 31.2 GB/s, tốt hơn 8.1 % nên được giữ; tăng độ sâu hàng đợi từ 4 lên 8 chỉ
@@ -627,6 +663,10 @@ cài đặt tốt nhất.
 | Trên 10 % | Lớn | Có thể có tác vụ khác đã dùng cluster hoặc mạng. Tìm nguyên nhân, rồi chạy lại mục tiêu. |
 | "–" hoặc "0.0 %" với một vòng | Chưa đo | Một vòng không có độ dao động. Hãy cho mục tiêu thêm thời gian. |
 
+Từ 2.1.17, bộ tinh chỉnh tự kiểm tra điều này: các vòng dao động hơn 10 % được chạy thêm tối đa 2 vòng, một vòng lệch
+hơn 20 % so với các vòng khác sẽ không được tính và được đánh dấu **ngoại lai** (outlier), và mục tiêu có các vòng vẫn
+dao động hơn 10 % sẽ hiện **đạt, chưa nhất quán** (met, not consistent) thay vì **đạt** (met).
+
 ### 6.3 Đạt hay không đạt, và "Bị giới hạn bởi"
 
 Mục tiêu **đạt** (met) khi số liệu ổn định chạm mức đích. Ngược lại là **không đạt** (missed, hiển thị **dưới mục
@@ -637,9 +677,10 @@ Màn hình **Kết quả mục tiêu** (Goal result) (`#/site/goal/...`) cho bi�
 | Bị giới hạn bởi (Limited by) | Diễn giải | Việc làm tiếp |
 |---|---|---|
 | Mạng máy khách (Client network) | Card mạng của các máy đã đầy | Thêm máy, hoặc dùng card nhanh hơn |
+| Cổng dữ liệu của một máy (đo được) | Một cổng dữ liệu của một máy đã chạy hết tốc độ đường truyền, đo trên máy. "… gần như không có lưu lượng" (carried almost nothing) nghĩa là máy chỉ dùng một cổng. | Bật localports, bấm **Áp dụng cổng cục bộ** (Apply local ports) và **Đặt ARP trên tất cả** (Set ARP on all) ở Mạng và mount › Cổng dữ liệu, rồi chạy lại |
 | CPU máy khách (Client CPU) | Các máy cạn CPU trước khi cluster bận | Thêm máy; thử RDMA |
 | Giới hạn QoS (QoS limit) | Giới hạn tốc độ trên thư mục đã chặn kết quả | Gỡ giới hạn tốc độ ở màn hình **Vùng kiểm thử**. Nhãn này chỉ hiện khi kết quả gần chạm giới hạn. |
-| Cluster | Cluster đạt xấp xỉ số liệu kỳ vọng | Đây là con số của cluster; hãy báo cáo |
+| Có lẽ là cluster (ước tính) (Probably the cluster (an estimate)) | Kết quả xấp xỉ số liệu kỳ vọng của cluster lấy từ cài đặt Báo cáo hiệu năng (Performance report). Đây không phải số đo trên cluster. | Kiểm tra số liệu kỳ vọng bằng VAST sizer; xem tải của các CNode trong VMS |
 | Chưa có gì bị dùng hết (Nothing full yet) | Chưa có gì đầy: CPU máy, mạng, QoS và cluster | Thêm luồng hoặc thêm máy có thể cho con số cao hơn; chấp nhận đề xuất mount lại |
 
 ### 6.4 Lặp lại một mục tiêu và so sánh
@@ -647,17 +688,26 @@ Màn hình **Kết quả mục tiêu** (Goal result) (`#/site/goal/...`) cho bi�
 - Trên màn hình **Kết quả mục tiêu**, bấm **Chạy lại mục tiêu này** (Run this goal again). Chỉ chạy mục tiêu đó, với
   cài đặt của kế hoạch.
 - Trên **Kết quả**, **So sánh các lần chạy** (Compare runs) hiển thị các lần chạy của một mục tiêu cạnh nhau. Con số
-  nên giữ vững qua các lần chạy.
+  nên giữ vững qua các lần chạy. **Hiện tất cả mục tiêu** (Show all goals, lựa chọn đầu tiên) hiện mọi mục tiêu trong
+  một khung nhìn: mỗi mục tiêu một nhóm, mỗi lần chạy một cột, mỗi nhóm có đường mục tiêu nét đứt riêng. Các mục tiêu
+  thông lượng dùng chung một thang đo; mục tiêu IOPS có khung riêng.
 - **Để lặp lại chính xác** (To repeat this exactly) hiển thị công cụ, cài đặt tốt nhất tìm được và toàn bộ **Lệnh**
   (Command). Bấm **Sao chép lệnh** (Copy command) để chạy thủ công cùng bài kiểm thử.
 
-Lưu ý: trong 2.1.5, "Chạy lại mục tiêu này" tinh chỉnh lại từ đầu, nên có thể chọn cài đặt tốt nhất khác. Hãy so sánh
+Lưu ý: "Chạy lại mục tiêu này" tinh chỉnh lại từ đầu, nên có thể chọn cài đặt tốt nhất khác. Hãy so sánh
 số liệu ổn định, không so sánh cài đặt.
 
 ### 6.5 Độ trễ
 
-Mục tiêu fio báo cáo độ trễ trung bình. Các vòng tinh chỉnh elbencho không ghi lại độ trễ trong 2.1.5. Để đo độ trễ,
-hãy dùng kế hoạch fio hoặc các hồ sơ **lat** của vperfcheck.
+Từ 2.1.15, mọi lần đọc và ghi của elbencho đều chạy với `--lat --latpercent --latpercent9s 1`. Mỗi vòng giữ độ trễ
+trung bình và các phân vị của nó (p1, p50, p75, p99, p99.9). Độ trễ của một mục tiêu là giá trị giữa của các vòng với
+cài đặt tốt nhất, cũng chính là các vòng tạo nên số liệu ổn định. Chạy trực tiếp hiện độ trễ trung bình và p99 cho mỗi
+mục tiêu và mỗi vòng; trang kết quả của mục tiêu hiện trung bình, p50, p99, p99.9 và giá trị cao nhất. p99 nghĩa là 99
+trên 100 lần đọc hoặc ghi hoàn tất ít nhất nhanh như vậy. Mục tiêu fio báo cáo độ trễ trung bình. elbencho cũ không có
+`--latpercent9s` sẽ chạy không có số liệu độ trễ, và nhật ký chạy sẽ báo điều đó.
+
+Thẻ **Nhật ký đầy đủ** (Full log) của Chạy trực tiếp có **Sao chép** (Copy) và **Xuất ra .txt** (Export to .txt) cho toàn
+bộ nhật ký kèm thời gian.
 
 ### 6.6 Tải số liệu xuống
 
@@ -777,6 +827,8 @@ Danh sách đầy đủ các quy tắc, kèm nguồn, có trong
 này** (Find in this log), **Ngắt dòng dài** (Wrap long lines), **Sao chép** và **Tải xuống** (Download). Phím mũi tên
 lên và xuống di chuyển trong danh sách.
 
+**Mọi lệnh trên các máy** (cuối trang Nhật ký) liệt kê mỗi lệnh mà ứng dụng hoặc một người đã chạy trên máy: các vòng kiểm thử, mount, dò cổng, dịch vụ elbencho, kiểm tra, các nút và dòng gõ trong console. Mỗi dòng hiện thời gian, máy, ai hoặc cái gì bắt đầu (kèm giao thức, mục tiêu và vòng), mã thoát, thời gian và đầu ra khi mở. Lọc theo máy, tìm kiếm hoặc tích **Chỉ lệnh lỗi**. Dòng gõ tại lời nhắc mật khẩu được ghi mà không có nội dung. Thẻ lệnh có **Hiện tất cả thành một dòng** và **Hiện tất cả nhiều dòng**; lựa chọn được giữ lại.
+
 ---
 
 <a id="11-glossary"></a>
@@ -848,20 +900,20 @@ lên và xuống di chuyển trong danh sách.
 
 ---
 
-<a id="13-known-limits-of-215"></a>
+<a id="13-known-limits-of-2118"></a>
 
-## 13. Giới hạn đã biết của 2.1.5
+## 13. Giới hạn đã biết của 2.1.18
 
 Các giới hạn dưới đây vẫn còn. Mỗi giới hạn được theo dõi trong Notion của dự án. Xem CHANGELOG để biết phiên bản sau
 đã sửa gì.
 
-- **Các vòng elbencho không báo độ trễ.** Hãy dùng mục tiêu fio khi bạn cần số liệu độ trễ.
 - **Mỗi lần chỉ chạy một kế hoạch kiểm thử.** Màn hình cổ điển cũng từ chối bắt đầu kiểm thử khi một kế hoạch đang chạy.
 - **iperf3 chỉ đo tốc độ giữa các máy.** Kiểm tra đường mạng chạy iperf3 (4 luồng dữ liệu, 5 giây) giữa các máy. Bước
   này chưa đo mạng dữ liệu từ mỗi máy tới một địa chỉ CNode.
-- **Một số thông báo bằng tiếng Anh ở mọi ngôn ngữ.** Các màn hình đã được dịch sang cả 8 ngôn ngữ, nhưng thông báo do
-  chính ứng dụng tạo ra (lý do gợi ý, dòng **Tại sao** và chi tiết kiểm tra) vẫn bằng tiếng Anh. Bản dịch vẫn cần
-  người bản ngữ rà soát.
+- **Một vài thông báo vẫn bằng tiếng Anh.** Từ 2.1.18, nhật ký chạy, các dòng **Lý do** (Why) và các chi tiết kiểm tra
+  thường gặp hiển thị bằng ngôn ngữ của bạn. Lệnh, tên máy, tên cổng và tên tệp được giữ nguyên, còn các thông báo ít
+  gặp hơn của ứng dụng (một số lý do gợi ý và chi tiết kiểm tra) vẫn bằng tiếng Anh. Bản dịch vẫn cần người bản ngữ
+  rà soát.
 - **Việc dọn dẹp site sẽ dừng nếu bạn tải lại trang của nó.** Việc gỡ vùng kiểm thử khỏi cluster chỉ chạy khi trang
   **Dọn dẹp** (Clean up) đang mở. Bài kiểm thử, lần kiểm tra và vperfcheck vẫn chạy tiếp.
 - **Bản trình bày (deck) hiển thị hình vẽ các màn hình**, không phải ảnh chụp màn hình.
