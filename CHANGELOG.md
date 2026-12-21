@@ -4,6 +4,21 @@ The app's version is in [`VERSION`](VERSION) and shows next to the title in the 
 Bump it with every change you push: **major** for changes that break existing sites or configs,
 **minor** for new features, **patch** for fixes and docs.
 
+## 2.1.5
+The manual, deck and screen translations, held since 2.1.0, now cover every change up to this version. No app
+behaviour changes.
+- **Screen translations:** about 240 labels added since 2.0.0 are translated into Indonesian, Japanese, Korean,
+  Thai, Vietnamese, Simplified Chinese and Traditional Chinese (2,119 labels in each language, all covered). The
+  check-row name "S3 upload part size" and the running indicator's labels are translated too.
+- **Manual (8 languages):** a "What changed in 2.1" list; the address pool steps (one network, pick on the map,
+  Allow this network), Mount examples and S3 sign-in; Machines (pop-up, Missing packages, Install all missing);
+  Checks for this site and the TCP or RDMA transport; the Run plan button and its reasons; fio's 3 timed rounds;
+  the S3 upload part size; runs, checks and consoles that keep going through a reload; command cards; two-pane
+  Logs; and a new list of known limits for 2.1.5.
+- **Deck (8 languages):** the matching slides are updated and all 8 decks are rebuilt.
+- **firsttest.md** points version 2 users to the manual.
+- The translations still need a review by native speakers.
+
 ## 2.1.4
 Fix for an S3 run that stopped before it started, reported on 2.1.3.
 - **S3 writes stayed within the 10,000-part limit only for small objects.** The S3 dataset is written as large

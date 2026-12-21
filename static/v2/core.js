@@ -75,7 +75,7 @@
   /* Environment check rows come from the app in English. Fixed item names and the most common short
      details are translated here; longer advice keeps its English wording. */
   const CHK_ITEMS = ['Console', 'sudo', 'CPU', 'Memory', 'Data NIC', 'Connection', 'Cluster', 'VIP pool', 'View', 'S3 keys',
-    'S3 bucket', 'Quota', 'QoS', "Clients' network", 'Cluster front-end network', 'Read dataset', 'Duplicates', 'Check',
+    'S3 bucket', 'Quota', 'QoS', "Clients' network", 'Cluster front-end network', 'Read dataset', 'S3 upload part size', 'Duplicates', 'Check',
     'elbencho versions'];
   V2.chkItem = (it) => {
     if (!it) return it;

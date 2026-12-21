@@ -227,7 +227,7 @@
       "title": "Test area: tenant, addresses and limits",
       "steps": [
         "Click Check names are free.",
-        "Show the address map › Pick a free block for me (at least 5).",
+        "Type the network, Show the address map, click the first and last free address (at least 5).",
         "Click Set up test area, then Set up.",
         "Speed limits › Lift for testing."
       ],
@@ -256,7 +256,7 @@
         ]
       },
       "good": "All setup steps are done. Speed limits: Off.",
-      "notes": "The test area is a walled-off space just for testing: its own tenant, logins, address pool, folder and bucket. Nothing else on the cluster is touched. Put limits back when you are done."
+      "notes": "The test area is a walled-off space just for testing: its own tenant, logins, address pool, folder and bucket. Nothing else on the cluster is touched. Put limits back when you are done. A network outside the allowed ranges shows every address as Not allowed; Allow this network adds it after asking. Mount examples and S3 sign-in show what to copy for a manual mount."
     },
     {
       "id": "machines",
@@ -264,9 +264,9 @@
       "section": "1 · Get ready",
       "title": "Machines: connect and install",
       "steps": [
-        "Add a machine: name, address, how to sign in.",
-        "Click Connect all, then Install missing software.",
-        "VAST NFS driver: restart the machine after you install it.",
+        "+ Add machine: name, address, how to sign in.",
+        "Click Connect all.",
+        "Missing packages › Install all missing.",
         "The first machine is the coordinator. One machine = one host."
       ],
       "screen": {
@@ -278,13 +278,13 @@
         ],
         "buttons": [
           {
-            "text": "Add a machine"
+            "text": "+ Add machine"
           },
           {
             "text": "Connect all"
           },
           {
-            "text": "Install missing software",
+            "text": "Install all missing",
             "primary": true
           }
         ]
@@ -297,7 +297,7 @@
       "layout": "table",
       "section": "1 · Get ready",
       "title": "Network and mounts in plain words",
-      "subtitle": "Network and mounts › Mount, then Check",
+      "subtitle": "Network and mounts › Run all checks, then Mount and Check",
       "header": [
         "Setting",
         "In plain words",
@@ -328,10 +328,15 @@
           "Read-ahead (KB)",
           "How much a machine reads ahead. Buffered reads only.",
           "4096 or more"
+        ],
+        [
+          "Transport: TCP or RDMA",
+          "RDMA needs RDMA cards and the VAST NFS driver. Port 20049.",
+          "TCP first, then compare"
         ]
       ],
       "good": "Mounted on N of N, spread over every test address.",
-      "notes": "Suggestions on this screen come from VAST's guides. Click Use this, then Save mount settings, then Mount again."
+      "notes": "Checks for this site runs the environment check and a network path check (path MTU, iperf3 between the machines) without a plan. Suggestions come from VAST's guides: Use this, Save mount settings, then Mount again."
     },
     {
       "id": "plans",
@@ -342,7 +347,7 @@
         "Test plans › New plan.",
         "Start from: pick a ready-made plan.",
         "Name, tool and machines: keep Environment check ticked.",
-        "Goals: a target from the sizer for each goal. Click Create plan."
+        "Goals: a target from the sizer for each goal. Create plan, then Run plan."
       ],
       "screen": {
         "route": "#/site/plans/new",
@@ -361,7 +366,7 @@
         ]
       },
       "good": "The plan page shows its steps, goals and estimated time.",
-      "notes": "Only one test plan runs at a time. Plan templates in the All sites menu start the same ready-made plans in any site."
+      "notes": "Run plan sits next to Save at the bottom of the plan. When the plan can't run yet, the line under it says why. Only one test plan runs at a time."
     },
     {
       "id": "goals",
@@ -424,12 +429,12 @@
         [
           "Tuning",
           "Threads, queue depth, block size, round by round",
-          "None: one fixed run per goal"
+          "No tuning: fixed settings per goal"
         ],
         [
           "Steady figure and spread",
           "Yes",
-          "No"
+          "Yes: 3 timed rounds"
         ],
         [
           "Protocols",
@@ -522,7 +527,7 @@
         ],
         [
           "Tool missing",
-          "Machines › Install missing software"
+          "Machines › Missing packages › Install all missing"
         ],
         [
           "Mount point in use",
@@ -541,7 +546,7 @@
           "Set up the test area again"
         ]
       ],
-      "notes": "The check also shows mount settings for these machines (Use these in the plan) and goals against what the hardware allows (Use realistic goals)."
+      "notes": "The check also shows mount settings for these machines (Use these in the plan) and goals against what the hardware allows (Use realistic goals). A progress bar shows each step and machine. S3 plans show the upload part size (at most 10,000 parts per object). Run it without a plan from Network and mounts › Checks for this site."
     },
     {
       "id": "vperfcheck",
@@ -581,7 +586,7 @@
         ]
       },
       "good": "Its figures tell a cluster problem apart from a low elbencho or fio figure.",
-      "notes": "Run it once per site before the first plan, and again after you add machines. SSH trust uses its own key; nothing else is changed."
+      "notes": "Run it once per site before the first plan, and again after you add machines. SSH trust uses its own key; nothing else is changed. Pre-check and the setup steps keep running if you reload the page or open another screen."
     },
     {
       "id": "live",
@@ -650,7 +655,7 @@
           "primary": true
         }
       ],
-      "notes": "You can close the page; the run carries on. If a goal is below target and nothing is full, the tuner may offer to mount again with more connections: Approve and remount, or Skip."
+      "notes": "You can close or reload the page, or open another screen: the run carries on, and the side menu shows it with a link back. Commands are on cards, one option group per line. If a goal is below target and nothing is full, the tuner may offer to mount again with more connections: Approve and remount, or Skip."
     },
     {
       "id": "why",
@@ -1050,34 +1055,32 @@
       "id": "limits",
       "layout": "columns",
       "section": "Help",
-      "title": "Known limits of 2.0.0",
+      "title": "Known limits of 2.1.5",
       "columns": [
         {
           "title": "Figures",
           "items": [
-            "fio runs each goal once: no spread",
             "elbencho rounds report no latency",
-            "S3 write IOPS is not tested"
-          ]
-        },
-        {
-          "title": "Checks and settings",
-          "items": [
-            "Network check does not run iperf3",
-            "Settings backups: restore by hand",
             "One plan at a time"
           ]
         },
         {
-          "title": "Languages",
+          "title": "Checks",
+          "items": [
+            "iperf3 runs only between the machines",
+            "Clean up stops if its page is reloaded"
+          ]
+        },
+        {
+          "title": "Languages and deck",
           "items": [
             "Some app messages are in English",
-            "Some messages name classic screens",
-            "Translations need a native review"
+            "Translations need a native review",
+            "Drawings, not screenshots"
           ]
         }
       ],
-      "footnote": "The full list is in the manual, section 13. Each one is a GitHub issue.",
+      "footnote": "The full list is in the manual, section 13.",
       "notes": "Check the CHANGELOG for what a later version fixed."
     }
   ]

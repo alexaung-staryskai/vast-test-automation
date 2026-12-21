@@ -1,6 +1,6 @@
 # VAST Test Bench 2: Tester Manual
 
-Version 2.0.0 ("Sites and plans"). Written 2026-12-17.
+Version 2.1.5 ("Sites and plans"). Written 2026-12-17, updated 2026-12-21 for the changes up to 2.1.5.
 
 This manual follows the app from start to finish: open a site, get it ready, make a test plan, run it, read the
 results and hand over the report. Each step says **what it does**, **what you do** and **what good looks like**.
@@ -27,7 +27,7 @@ given in `code`, for example `#/site/plans`. You can type the route after the ap
 10. [Troubleshooting](#10-troubleshooting)
 11. [Glossary](#11-glossary)
 12. [Record sheet](#12-record-sheet)
-13. [Known limits of 2.0.0](#13-known-limits-of-200)
+13. [Known limits of 2.1.5](#13-known-limits-of-215)
 
 ---
 
@@ -57,6 +57,19 @@ and makes a report. The tests are the same at every site, so results can be comp
 - Every suggestion comes with a reason (**Why**) and a source (**Sources**).
 - The consoles and raw settings are still there. Turn on **Advanced mode** at the bottom of the side menu.
 - The version 1 screens are still at `/classic`, with every feature. Use them only when no test plan is running.
+
+**What changed in 2.1.**
+
+- **Machines**, **Network and mounts** and the address pool card are easier to use (see 3.2 to 3.4).
+- **Checks for this site** runs the environment check and a network path check without a test plan (see 3.4).
+- Checks show a progress bar with each step and each machine.
+- The plan screen has a **Run plan** button next to **Save**, with a line that says why a plan can't run yet (see 4.2).
+- Tests, checks and consoles keep running when you reload the page or open another screen. The side menu shows what
+  is running, with a link back to it (see 5.3).
+- Commands (elbencho, fio, vperfcheck, iperf3, mount) are shown on a card, one option group per line (see 5.3).
+- **Logs** has two panes: the list of logs on the left, the log you picked on the right (see 10).
+- fio goals run 3 rounds and report a steady figure with its spread (see 5.4).
+- S3 tests pick an upload part size that S3 accepts for the size of the test objects (see 5.1).
 
 ---
 
@@ -172,8 +185,18 @@ touched. There is one test area per site.
 **What you do.**
 
 1. Click **Check names are free**. If a name is taken, change the test area name, or click **Edit names**.
-2. Choose the addresses: click **Show the address map**, then **Pick a free block for me**, or click a free address to
-   start the block there. Use at least 5 addresses. Rule of thumb: at least one address per machine, plus one.
+2. Choose the addresses in **Choose the address pool (VIP pool)**:
+   - Type the **Network (first three parts of the address)**, for example `192.0.2`.
+   - Click **Show the address map**. Free addresses are green.
+   - Click the first address of the range, then the last one. **Start address** and **End address** fill in.
+     Or click **Pick a free block** to let the app choose.
+   - Click **Use this range** under the map.
+
+   Use at least 5 addresses. Rule of thumb: at least one address per machine, plus one.
+
+   **A network outside the allowed ranges.** The map still opens, and every address shows as **Not allowed**.
+   Click **Allow this network** to add that network (.1 to .254) to **Site settings › Test area › Ranges the pool
+   may use**. Use it only if these addresses are free for testing. The old settings are kept as a backup.
 3. Click **Set up test area**, then **Set up**. The app runs every step in order. If a name is already taken, the step
    stops and tells you.
 4. Under **Space and speed limits**, click **Lift for testing** next to **Speed limits**.
@@ -186,6 +209,10 @@ app saves the values. Click **Put limits back** when you are done.
 NFS export, a mount example, the S3 address and the bucket. **Speed limits** says **Off: no speed limit on the folder**.
 
 - **Show logins** shows the test area's admin password and S3 keys. Keep them private.
+- **Mount examples** shows a mount command for each NFS version that is on, over TCP and over RDMA, each with
+  **Copy**. Use them to mount one machine by hand.
+- **S3 sign-in** shows the S3 address, the bucket and the access key. The secret key is hidden; **Show** shows it
+  for 30 seconds.
 - **Export setup record** saves a record of what was made.
 - NFSv4 goals need NFS4 turned on for the folder: **Edit names › Protocols** before setup.
 
@@ -196,9 +223,11 @@ installs what is missing.
 
 **What you do.**
 
-1. Click **Add a machine**. Enter its name, address and how to sign in. Repeat for each machine.
+1. Click **+ Add machine**. Enter its name, address and how to sign in in the pop-up. Repeat for each machine.
+   Each row has **Edit**, **Connect** or **Disconnect**, and **Delete**.
 2. Click **Connect all**.
-3. Click **Install missing software**. This installs elbencho, fio and the other tools.
+3. Look at the **Missing packages** card. Click **Install** for one machine, or **Install all missing**. This
+   installs elbencho, fio, iperf3 and the other tools. Nothing is installed without you asking.
 4. The **VAST NFS driver** column shows if the driver is installed. A new driver is loaded only after the machine
    restarts. Unmount VAST before you remove or reinstall it.
 5. Click **Open consoles** (Advanced mode) if you want to watch the machines.
@@ -221,10 +250,19 @@ machine. It shows the mount settings and suggests better ones.
 
 **What you do.**
 
-1. Look at **Network checks**. They come from the last environment check. If none has run, click **Run the
-   environment check**.
+1. Under **Checks for this site**, click **Run all checks**. No test plan is needed. The checks only read; they
+   change nothing on the machines or the cluster:
+   - **Environment check**: each machine's network card, MTU, software, and whether it reaches the address pool.
+   - **Network path**: the largest packet that reaches the cluster (path MTU, with tracepath) and the speed between
+     the machines (iperf3, 5 seconds each).
+
+   A progress bar shows each step and each machine while the checks run. Their suggestions are saved for new plans.
 2. Look at **Mount settings** and **Suggestions**. Click **Use this** on a suggestion, then **Save mount settings**.
-3. Click **Mount** for NFSv3 (and NFSv4 if you test it). Then click **Check**.
+   Only the protocols that are on for the test area are shown.
+3. For each NFS version, pick the **Transport**: **TCP**, or **RDMA** with its port (20049 by default). RDMA is a
+   transport, not a protocol, and needs RDMA cards and the VAST NFS driver; the checks show **RDMA ready** per
+   machine. Get a TCP result first, then compare.
+4. Click **Mount** for NFSv3 (and NFSv4 if you test it). Then click **Check**.
 
 The mount settings in plain words:
 
@@ -286,13 +324,23 @@ is refused with a clear message.
 
 You can also start from **Plan templates** (`#/templates`) in the side menu of All sites. Click **Use in this site**.
 
+**Run the plan from the plan screen.** The bar at the bottom shows **Estimated total time**, **Suggested settings**,
+**Save** and **Run plan**. **Run plan** saves your changes first, then starts the run and opens the live run. When the
+plan can't run yet, the button is grey and one line under it says why, with a link where it helps. For example:
+
+- **Tick at least one machine under Machines.**
+- **The last environment check found problems.** Fix them, or tick **Environment check** so the plan checks first.
+- Another plan or a check is running on this site. Only one test runs at a time.
+
+While the plan runs, the button says **Running…** and opens the live run.
+
 ### 4.3 elbencho or fio
 
 | | elbencho (recommended) | fio |
 |---|---|---|
 | How it runs | All machines run as one test, from the coordinator | Each machine runs a fixed fio job at the same time; the results are added up |
-| Tuning | Tunes itself round by round: threads, queue depth, block size | No tuning: one fixed run per goal |
-| Steady figure and spread | Yes | No: one run, no spread |
+| Tuning | Tunes itself round by round: threads, queue depth, block size | No tuning: fixed settings per goal |
+| Steady figure and spread | Yes | Yes: 3 timed rounds |
 | NFSv3, NFSv4 | Yes | Yes |
 | S3 | Yes | No |
 | Latency | Not in tuning rounds | Yes |
@@ -366,7 +414,7 @@ the cluster, so the numbers are fair and the run can be repeated. It only reads.
 | Blocker | Fix |
 |---|---|
 | A machine is not connected | **Machines › Connect all** |
-| A tool is missing (elbencho, fio) | **Machines › Install missing software** |
+| A tool is missing (elbencho, fio) | **Machines › Missing packages › Install all missing** |
 | The mount point is in use or not empty | **Network and mounts › Unmount**, or pick another mount point in the plan's **More settings** |
 | nconnect over 16 without the VAST NFS driver | Lower **Paths per machine (nconnect)** to 16, or install the driver |
 | Two machines are the same host | Remove the duplicate on **Machines** |
@@ -379,6 +427,10 @@ The check also shows:
 - **Goals against what the hardware allows**: the realistic figure for each goal and what limits it. Click **Use
   realistic goals** to lower the targets.
 - **What the test will do** and **After the plan**: what is written and what is put back.
+- **S3 upload part size** (S3 plans): the size of the test objects and the part size the S3 writes use. S3 allows at
+  most 10,000 parts per object, so large objects need large parts; the app picks the size for you.
+
+You can also run the environment check without a plan: **Network and mounts › Checks for this site**.
 
 ### 5.2 vperfcheck: VAST's health check (`#/site/vperfcheck`)
 
@@ -400,9 +452,15 @@ low elbencho or fio figure can be told apart from a cluster problem.
 6. Click **Run vperfcheck**. The coordinator's console shows each step.
 7. **Results package for VAST support** downloads a `.tar.gz` if VAST support asks for it.
 
+The setup steps, **Pre-check** and the run keep going on the app if you reload the page or open another screen. Come
+back to this screen to see every step so far.
+
 ### 5.3 The live run (`#/site/run`)
 
-**What it does.** It shows the run as it happens. You can close the page; the run carries on.
+**What it does.** It shows the run as it happens. You can close the page, reload it or open another screen; the run
+carries on. When you come back, the live run shows everything so far: the chart, the goal and round, the time and
+the log. The side menu shows what is running on every screen, with a link back to it. Consoles stay open too, and
+reconnect with what they showed before.
 
 **What you see:**
 
@@ -415,6 +473,9 @@ low elbencho or fio figure can be told apart from a cluster problem.
 - **Speed over time**: a chart of the machines and the cluster, with a mark for each round.
 - **Rounds**: a table with one row per round: protocol, area, threads, queue depth, block size, result and **vs goal**.
 - **Why the tuner did what it did**: one line per step, with its reason.
+- **Commands**: each command (elbencho, fio, vperfcheck, iperf3, mount) is on a card, one option group per line, with
+  the main settings in plain words (for example "16 threads per machine"). **Show as one line** shows it as typed;
+  **Copy the command** always copies the one-line command.
 
 **The Why lines.** The tuner changes one setting at a time and keeps it only if it helps. Each line says what it
 tried and what happened:
@@ -452,9 +513,9 @@ nothing, it is skipped after the time shown.
 
 ### 5.4 fio runs
 
-A fio goal runs once, for the full minutes of the goal, on every machine at the same time. The result is added up over
-the machines when the run ends. There are no tuning rounds and no Why lines. The screen shows little until the goal
-ends. Open **Watch a machine** to see fio working.
+A fio goal runs 3 timed rounds with fixed settings, on every machine at the same time. Each round is added up over
+the machines. The goal's figure is the middle of the 3 rounds, with the spread. There is no tuning and there are no
+Why lines. Open **Watch a machine** to see fio working.
 
 fio uses the site's mount (from **Network and mounts**). Mount the test folder there before you run a fio plan.
 
@@ -509,12 +570,12 @@ The **Goal result** screen (`#/site/goal/...`) says **What held it back**:
 - **To repeat this exactly** shows the tool, the best settings found and the full **Command**. Click **Copy command**
   to run the same test by hand.
 
-Note: in 2.0.0, "Run this goal again" tunes again from the start. It can pick other best settings. Compare the
+Note: in 2.1.5, "Run this goal again" tunes again from the start. It can pick other best settings. Compare the
 steady figures, not the settings.
 
 ### 6.5 Latency
 
-fio goals report the average latency. elbencho tuning rounds do not record latency in 2.0.0. For latency, use a fio
+fio goals report the average latency. elbencho tuning rounds do not record latency in 2.1.5. For latency, use a fio
 plan or the vperfcheck **lat** profiles.
 
 ### 6.6 Download the figures
@@ -615,6 +676,12 @@ The full list of rules, with their sources, is in
 | A low result, Limited by: Nothing full yet | Too few connections or threads | Apply the suggested settings; accept the remount proposal; give the goal more minutes |
 | "Only one round used the best settings" | The goal time was too short | Give the goal more minutes (12 for throughput) |
 | A new test cannot start: changes left on the machines | The app stopped in the middle of a test | **Overview › Put machines back** |
+| S3 goals end "not measured": "multi-part upload would exceed 10,000 parts" | 2.1.3 or older used too small a block size for large S3 objects | Use 2.1.4 or newer; it picks the part size itself. In the **Elbencho S3 Write** preset, use a block size of at least the object size ÷ 10,000 |
+| **Run plan** is grey | The plan can't run yet | Read the line under the button; it says why and links to the fix |
+
+**Logs.** **Logs** (`#/site/logs`) lists everything the app did on this site. Pick a log on the left to read its
+commands and output on the right. Failed logs are marked and open at the error. Use **Find in this log**, **Wrap
+long lines**, **Copy** and **Download**. The up and down arrow keys move through the list.
 
 ---
 
@@ -683,21 +750,18 @@ Fill in one sheet per site and plan. Keep it with the report.
 
 ---
 
-## 13. Known limits of 2.0.0
+## 13. Known limits of 2.1.5
 
-The council test of 2026-12-17 found about 40 problems, and 2.0.0 fixes them. These limits are still open. Each one is
-tracked as a GitHub issue and in the project's Notion. Check the CHANGELOG for what a later version fixed.
+These limits are still open. Each one is tracked in the project's Notion. Check the CHANGELOG for what a later
+version fixed.
 
-- **fio runs each goal once.** A fio goal has no confirmation rounds, so it shows no spread. Use elbencho for the
-  headline figure, or run the fio goal again to check it.
 - **elbencho rounds report no latency.** Use a fio goal when you need latency figures.
-- **S3 write IOPS is not tested.** The app refuses this goal.
 - **One test plan runs at a time.** The classic screens also refuse to start a test while a plan runs.
-- **The network check does not measure bandwidth.** It tells you to run iperf3 from each machine to a CNode address,
-  but it does not run it for you.
-- **Settings backups cannot be restored from the screens.** Restore a backup by hand from the site folder.
-- **Some messages point to the classic screens**, for example "Tenants tab → QoS switch". In version 2 this is
-  **Test area › Speed limits**.
+- **iperf3 measures the speed between the machines only.** The network path check runs iperf3 (4 streams, 5
+  seconds) between the machines. It does not yet measure the data network from each machine to a CNode address.
 - **Some messages are in English in every language.** The screens are translated into all 8 languages, but messages
   that come from the app itself (advice reasons, **Why** lines and check details) are still in English. The
   translations still need a review by native speakers.
+- **The site clean-up stops if you reload its page.** Removing the test area from the cluster runs only while the
+  **Clean up** page is open. Tests, checks and vperfcheck keep running.
+- **The deck shows drawings of the screens**, not screenshots.

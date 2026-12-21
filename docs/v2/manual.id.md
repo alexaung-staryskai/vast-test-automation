@@ -1,6 +1,6 @@
 # VAST Test Bench 2: Manual Penguji
 
-Versi 2.0.0 ("Situs dan rencana"). Ditulis 2026-12-17.
+Versi 2.1.5 ("Situs dan rencana"). Ditulis 2026-12-17, diperbarui 2026-12-21 untuk perubahan hingga 2.1.5.
 
 Manual ini mengikuti aplikasi dari awal hingga akhir: membuka situs, menyiapkannya, membuat rencana uji, menjalankannya,
 membaca hasil, dan menyerahkan laporan. Setiap langkah menjelaskan **apa fungsinya**, **apa yang Anda lakukan**, dan
@@ -33,7 +33,7 @@ tersebut setelah alamat aplikasi untuk langsung membuka layarnya.
 10. [Pemecahan masalah](#10-pemecahan-masalah)
 11. [Glosarium](#11-glosarium)
 12. [Lembar catatan](#12-lembar-catatan)
-13. [Batasan yang diketahui pada 2.0.0](#13-batasan-yang-diketahui-pada-200)
+13. [Batasan yang diketahui pada 2.1.5](#13-batasan-yang-diketahui-pada-215)
 
 ---
 
@@ -65,6 +65,22 @@ standar, dan membuat laporan. Ujinya sama di setiap situs, sehingga hasilnya dap
 - Konsol dan pengaturan mentah masih tersedia. Aktifkan **Mode lanjutan** (Advanced mode) di bagian bawah menu samping.
 - Layar versi 1 masih ada di `/classic`, lengkap dengan semua fiturnya. Gunakan hanya bila tidak ada rencana uji yang
   sedang berjalan.
+
+**Apa yang berubah di 2.1.**
+
+- **Mesin**, **Jaringan dan mount**, dan kartu pool alamat lebih mudah dipakai (lihat 3.2 sampai 3.4).
+- **Pemeriksaan untuk situs ini** (Checks for this site) menjalankan pemeriksaan lingkungan dan pemeriksaan jalur
+  jaringan tanpa rencana uji (lihat 3.4).
+- Pemeriksaan menampilkan bilah kemajuan untuk setiap langkah dan setiap mesin.
+- Layar rencana memiliki tombol **Jalankan rencana** (Run plan) di samping **Simpan** (Save), dengan satu baris yang
+  menjelaskan mengapa rencana belum dapat dijalankan (lihat 4.2).
+- Uji, pemeriksaan, dan konsol tetap berjalan saat Anda memuat ulang halaman atau membuka layar lain. Menu samping
+  menampilkan apa yang sedang berjalan, dengan tautan untuk kembali ke sana (lihat 5.3).
+- Perintah (elbencho, fio, vperfcheck, iperf3, mount) ditampilkan pada sebuah kartu, satu kelompok opsi per baris
+  (lihat 5.3).
+- **Log** (Logs) memiliki dua panel: daftar log di kiri, log yang Anda pilih di kanan (lihat 10).
+- Sasaran fio menjalankan 3 putaran dan melaporkan angka stabil beserta sebarannya (lihat 5.4).
+- Uji S3 memilih ukuran part unggahan yang diterima S3 sesuai ukuran objek uji (lihat 5.1).
 
 ---
 
@@ -192,9 +208,20 @@ Ada satu area uji per situs.
 
 1. Klik **Periksa nama masih tersedia** (Check names are free). Jika sebuah nama sudah dipakai, ubah nama area uji,
    atau klik **Ubah nama** (Edit names).
-2. Pilih alamat: klik **Tampilkan peta alamat** (Show the address map), lalu **Pilihkan blok yang tersedia untuk saya**
-   (Pick a free block for me), atau klik alamat yang tersedia untuk memulai blok dari sana. Gunakan minimal 5 alamat.
-   Patokan praktis: minimal satu alamat per mesin, ditambah satu.
+2. Pilih alamat di **Pilih pool alamat (VIP pool)** (Choose the address pool (VIP pool)):
+   - Ketik **Jaringan (tiga bagian pertama alamat)** (Network (first three parts of the address)), misalnya `192.0.2`.
+   - Klik **Tampilkan peta alamat** (Show the address map). Alamat yang tersedia berwarna hijau.
+   - Klik alamat pertama rentang, lalu alamat terakhir. **Alamat awal** (Start address) dan **Alamat akhir** (End
+     address) terisi sendiri. Atau klik **Pilih blok yang tersedia** (Pick a free block) agar aplikasi yang memilih.
+   - Klik **Pakai rentang ini** (Use this range) di bawah peta.
+
+   Gunakan minimal 5 alamat. Patokan praktis: minimal satu alamat per mesin, ditambah satu.
+
+   **Jaringan di luar rentang yang diizinkan.** Peta tetap terbuka, dan setiap alamat tampil sebagai **Tidak
+   diizinkan** (Not allowed). Klik **Izinkan jaringan ini** (Allow this network) untuk menambahkan jaringan itu (.1
+   sampai .254) ke **Pengaturan situs › Area uji › Rentang yang boleh dipakai pool** (Site settings › Test area ›
+   Ranges the pool may use). Gunakan hanya jika alamat-alamat ini bebas dipakai untuk pengujian. Pengaturan lama
+   disimpan sebagai cadangan.
 3. Klik **Siapkan area uji** (Set up test area), lalu **Siapkan** (Set up). Aplikasi menjalankan setiap langkah
    secara berurutan. Jika sebuah nama sudah dipakai, langkah itu berhenti dan memberi tahu Anda.
 4. Di bawah **Batas kapasitas dan kecepatan** (Space and speed limits), klik **Lepaskan untuk pengujian** (Lift for
@@ -210,6 +237,10 @@ menampilkan tenant, alamat, folder, ekspor NFS, contoh mount, alamat S3, dan buc
 **Mati: tanpa batas kecepatan pada folder** (Off: no speed limit on the folder).
 
 - **Tampilkan login** (Show logins) menampilkan kata sandi admin dan kunci S3 area uji. Jaga kerahasiaannya.
+- **Contoh mount** (Mount examples) menampilkan perintah mount untuk setiap versi NFS yang aktif, lewat TCP dan lewat
+  RDMA, masing-masing dengan **Salin** (Copy). Gunakan untuk me-mount satu mesin secara manual.
+- **Login S3** (S3 sign-in) menampilkan alamat S3, bucket, dan access key. Secret key disembunyikan; **Tampilkan**
+  (Show) menampilkannya selama 30 detik.
 - **Ekspor catatan penyiapan** (Export setup record) menyimpan catatan tentang apa yang telah dibuat.
 - Sasaran NFSv4 memerlukan NFS4 diaktifkan untuk folder: **Ubah nama › Protokol** (Edit names › Protocols) sebelum
   penyiapan.
@@ -221,9 +252,13 @@ lunaknya, dan memasang yang kurang.
 
 **Apa yang Anda lakukan.**
 
-1. Klik **Tambah mesin** (Add a machine). Masukkan nama, alamat, dan cara masuknya. Ulangi untuk setiap mesin.
+1. Klik **+ Tambah mesin** (+ Add machine). Masukkan nama, alamat, dan cara masuknya di jendela pop-up. Ulangi untuk
+   setiap mesin. Setiap baris memiliki **Ubah** (Edit), **Sambungkan** (Connect) atau **Putuskan** (Disconnect), dan
+   **Hapus** (Delete).
 2. Klik **Sambungkan semua** (Connect all).
-3. Klik **Pasang perangkat lunak yang kurang** (Install missing software). Ini memasang elbencho, fio, dan alat lainnya.
+3. Lihat kartu **Paket yang tidak ada** (Missing packages). Klik **Pasang** (Install) untuk satu mesin, atau **Pasang
+   semua yang tidak ada** (Install all missing). Ini memasang elbencho, fio, iperf3, dan alat lainnya. Tidak ada yang
+   dipasang tanpa permintaan Anda.
 4. Kolom **Driver NFS VAST** (VAST NFS driver) menunjukkan apakah driver sudah terpasang. Driver baru hanya dimuat
    setelah mesin dinyalakan ulang. Lepas mount VAST sebelum Anda menghapus atau memasangnya ulang.
 5. Klik **Buka konsol** (Open consoles) (Mode lanjutan) jika Anda ingin memantau mesin.
@@ -248,11 +283,22 @@ menampilkan pengaturan mount dan menyarankan pengaturan yang lebih baik.
 
 **Apa yang Anda lakukan.**
 
-1. Lihat **Pemeriksaan jaringan** (Network checks). Datanya berasal dari pemeriksaan lingkungan terakhir. Jika belum
-   pernah dijalankan, klik **Jalankan pemeriksaan lingkungan** (Run the environment check).
+1. Di bawah **Pemeriksaan untuk situs ini** (Checks for this site), klik **Jalankan semua pemeriksaan** (Run all
+   checks). Tidak perlu rencana uji. Pemeriksaan hanya membaca; tidak ada yang diubah di mesin atau di klaster:
+   - **Pemeriksaan lingkungan** (Environment check): kartu jaringan, MTU, perangkat lunak setiap mesin, dan apakah mesin
+     dapat menjangkau pool alamat.
+   - **Jalur jaringan** (Network path): paket terbesar yang sampai ke klaster (path MTU, dengan tracepath) dan
+     kecepatan antar mesin (iperf3, masing-masing 5 detik).
+
+   Bilah kemajuan menampilkan setiap langkah dan setiap mesin selama pemeriksaan berjalan. Sarannya disimpan untuk
+   rencana baru.
 2. Lihat **Pengaturan mount** (Mount settings) dan **Saran** (Suggestions). Klik **Pakai ini** (Use this) pada sebuah
-   saran, lalu **Simpan pengaturan mount** (Save mount settings).
-3. Klik **Mount** untuk NFSv3 (dan NFSv4 jika Anda mengujinya). Lalu klik **Periksa** (Check).
+   saran, lalu **Simpan pengaturan mount** (Save mount settings). Hanya protokol yang aktif untuk area uji yang
+   ditampilkan.
+3. Untuk setiap versi NFS, pilih **Transport**: **TCP**, atau **RDMA** dengan port-nya (default 20049). RDMA adalah
+   transport, bukan protokol, dan memerlukan kartu RDMA serta driver NFS VAST; pemeriksaan menampilkan **RDMA siap**
+   (RDMA ready) per mesin. Dapatkan hasil TCP terlebih dahulu, lalu bandingkan.
+4. Klik **Mount** untuk NFSv3 (dan NFSv4 jika Anda mengujinya). Lalu klik **Periksa** (Check).
 
 Pengaturan mount dalam bahasa sederhana:
 
@@ -317,13 +363,26 @@ Rencana tanpa target ditolak dengan pesan yang jelas.
 Anda juga dapat memulai dari **Templat rencana** (Plan templates) (`#/templates`) di menu samping Semua situs. Klik
 **Pakai di situs ini** (Use in this site).
 
+**Menjalankan rencana dari layar rencana.** Bilah di bagian bawah menampilkan **Perkiraan total waktu** (Estimated
+total time), **Pengaturan yang disarankan** (Suggested settings), **Simpan** (Save), dan **Jalankan rencana** (Run plan).
+**Jalankan rencana** menyimpan perubahan Anda terlebih dahulu, lalu memulai proses dan membuka proses langsung. Bila
+rencana belum dapat dijalankan, tombolnya berwarna abu-abu dan satu baris di bawahnya menjelaskan alasannya, dengan
+tautan bila membantu. Contohnya:
+
+- **Centang minimal satu mesin di bawah Mesin.** (Tick at least one machine under Machines.)
+- **Pemeriksaan lingkungan terakhir menemukan masalah.** (The last environment check found problems.) Perbaiki, atau
+  centang **Pemeriksaan lingkungan** agar rencana memeriksa terlebih dahulu.
+- Rencana lain atau sebuah pemeriksaan sedang berjalan di situs ini. Hanya satu uji yang berjalan pada satu waktu.
+
+Selama rencana berjalan, tombol bertuliskan **Berjalan…** (Running…) dan membuka proses langsung.
+
 ### 4.3 elbencho atau fio
 
 | | elbencho (disarankan) | fio |
 |---|---|---|
 | Cara berjalan | Semua mesin berjalan sebagai satu uji, dari koordinator | Setiap mesin menjalankan job fio yang tetap secara bersamaan; hasilnya dijumlahkan |
-| Penyetelan | Menyetel dirinya sendiri putaran demi putaran: thread, kedalaman antrean, ukuran blok | Tanpa penyetelan: satu proses tetap per sasaran |
-| Angka stabil dan sebaran | Ya | Tidak: satu proses, tanpa sebaran |
+| Penyetelan | Menyetel dirinya sendiri putaran demi putaran: thread, kedalaman antrean, ukuran blok | Tanpa penyetelan: pengaturan tetap per sasaran |
+| Angka stabil dan sebaran | Ya | Ya: 3 putaran berwaktu |
 | NFSv3, NFSv4 | Ya | Ya |
 | S3 | Ya | Tidak |
 | Latensi | Tidak pada putaran penyetelan | Ya |
@@ -405,7 +464,7 @@ kapasitas, dan klaster, agar angkanya adil dan proses dapat diulang. Hanya memba
 | Penghambat | Perbaikan |
 |---|---|
 | Sebuah mesin tidak tersambung | **Mesin › Sambungkan semua** |
-| Sebuah alat tidak ada (elbencho, fio) | **Mesin › Pasang perangkat lunak yang kurang** |
+| Sebuah alat tidak ada (elbencho, fio) | **Mesin › Paket yang tidak ada › Pasang semua yang tidak ada** |
 | Titik mount sedang dipakai atau tidak kosong | **Jaringan dan mount › Lepas mount** (Unmount), atau pilih titik mount lain di **Pengaturan lain** (More settings) pada rencana |
 | nconnect di atas 16 tanpa driver NFS VAST | Turunkan **Jalur per mesin (nconnect)** menjadi 16, atau pasang driver |
 | Dua mesin adalah host yang sama | Hapus duplikatnya di **Mesin** |
@@ -420,6 +479,11 @@ Pemeriksaan ini juga menampilkan:
   setiap sasaran dan apa yang membatasinya. Klik **Pakai sasaran yang realistis** untuk menurunkan target.
 - **Apa yang akan dilakukan uji** (What the test will do) dan **Setelah rencana** (After the plan): apa yang ditulis
   dan apa yang dikembalikan.
+- **Ukuran part unggahan S3** (S3 upload part size) (rencana S3): ukuran objek uji dan ukuran part yang dipakai saat
+  menulis S3. S3 mengizinkan paling banyak 10.000 part per objek, jadi objek besar memerlukan part yang besar; aplikasi
+  memilih ukurannya untuk Anda.
+
+Anda juga dapat menjalankan pemeriksaan lingkungan tanpa rencana: **Jaringan dan mount › Pemeriksaan untuk situs ini**.
 
 ### 5.2 vperfcheck: pemeriksaan kesehatan VAST (`#/site/vperfcheck`)
 
@@ -444,9 +508,15 @@ VAST**.
 7. **Paket hasil untuk dukungan VAST** (Results package for VAST support) mengunduh `.tar.gz` bila tim dukungan VAST
    memintanya.
 
+Langkah penyiapan, **Pemeriksaan awal**, dan prosesnya tetap berjalan di aplikasi meskipun Anda memuat ulang halaman
+atau membuka layar lain. Kembali ke layar ini untuk melihat setiap langkah sejauh ini.
+
 ### 5.3 Proses langsung (`#/site/run`)
 
-**Apa fungsinya.** Menampilkan proses saat sedang berlangsung. Anda dapat menutup halaman; proses tetap berjalan.
+**Apa fungsinya.** Menampilkan proses saat sedang berlangsung. Anda dapat menutup halaman, memuat ulang, atau membuka
+layar lain; proses tetap berjalan. Saat Anda kembali, proses langsung menampilkan semuanya sejauh ini: grafik, sasaran
+dan putaran, waktu, serta log. Menu samping menampilkan apa yang sedang berjalan di setiap layar, dengan tautan untuk
+kembali ke sana. Konsol juga tetap terbuka, dan tersambung lagi dengan isi yang ditampilkan sebelumnya.
 
 **Yang Anda lihat:**
 
@@ -461,6 +531,10 @@ VAST**.
 - **Putaran** (Rounds): tabel dengan satu baris per putaran: protokol, area, thread, kedalaman antrean, ukuran blok,
   hasil, dan **vs sasaran** (vs goal).
 - **Mengapa penyetel melakukan hal itu** (Why the tuner did what it did): satu baris per langkah, beserta alasannya.
+- **Perintah** (Commands): setiap perintah (elbencho, fio, vperfcheck, iperf3, mount) ada di sebuah kartu, satu
+  kelompok opsi per baris, dengan pengaturan utama dalam bahasa sederhana (misalnya "16 thread per mesin").
+  **Tampilkan dalam satu baris** (Show as one line) menampilkannya seperti diketik; **Salin perintah** (Copy the
+  command) selalu menyalin perintah satu baris.
 
 **Baris Alasan.** Penyetel mengubah satu pengaturan pada satu waktu dan hanya mempertahankannya jika membantu. Setiap
 baris menjelaskan apa yang dicoba dan apa hasilnya:
@@ -505,9 +579,9 @@ angka stabil dari 2 putaran atau lebih.
 
 ### 5.4 Proses fio
 
-Sasaran fio berjalan sekali, selama seluruh menit sasaran, di setiap mesin secara bersamaan. Hasilnya dijumlahkan dari
-semua mesin saat proses berakhir. Tidak ada putaran penyetelan dan tidak ada baris Alasan. Layar hanya menampilkan
-sedikit informasi sampai sasaran selesai. Buka **Pantau mesin** (Watch a machine) untuk melihat fio bekerja.
+Sasaran fio menjalankan 3 putaran berwaktu dengan pengaturan tetap, di setiap mesin secara bersamaan. Setiap putaran
+dijumlahkan dari semua mesin. Angka sasaran adalah nilai tengah dari 3 putaran, beserta sebarannya. Tidak ada
+penyetelan dan tidak ada baris Alasan. Buka **Pantau mesin** (Watch a machine) untuk melihat fio bekerja.
 
 fio memakai mount situs (dari **Jaringan dan mount**). Mount folder uji di sana sebelum Anda menjalankan rencana fio.
 
@@ -568,12 +642,12 @@ Layar **Hasil sasaran** (Goal result) (`#/site/goal/...`) menjelaskan **Apa yang
   **Perintah** (Command) lengkapnya. Klik **Salin perintah** (Copy command) untuk menjalankan uji yang sama secara
   manual.
 
-Catatan: di 2.0.0, "Jalankan sasaran ini lagi" menyetel ulang dari awal. Hasilnya bisa memilih pengaturan terbaik yang
+Catatan: di 2.1.5, "Jalankan sasaran ini lagi" menyetel ulang dari awal. Hasilnya bisa memilih pengaturan terbaik yang
 lain. Bandingkan angka stabilnya, bukan pengaturannya.
 
 ### 6.5 Latensi
 
-Sasaran fio melaporkan latensi rata-rata. Putaran penyetelan elbencho tidak mencatat latensi di 2.0.0. Untuk latensi,
+Sasaran fio melaporkan latensi rata-rata. Putaran penyetelan elbencho tidak mencatat latensi di 2.1.5. Untuk latensi,
 gunakan rencana fio atau profil **lat** dari vperfcheck.
 
 ### 6.6 Mengunduh angka
@@ -679,6 +753,13 @@ Daftar lengkap aturan beserta sumbernya ada di
 | Hasil rendah, Dibatasi oleh: Belum ada yang penuh | Koneksi atau thread terlalu sedikit | Terapkan pengaturan yang disarankan; terima usulan mount ulang; beri sasaran lebih banyak menit |
 | "Hanya satu putaran yang memakai pengaturan terbaik" | Waktu sasaran terlalu singkat | Beri sasaran lebih banyak menit (12 untuk throughput) |
 | Uji baru tidak dapat dimulai: ada perubahan tersisa di mesin | Aplikasi berhenti di tengah uji | **Ikhtisar › Kembalikan mesin** |
+| Sasaran S3 berakhir "tidak diukur": "multi-part upload would exceed 10,000 parts" | Versi 2.1.3 atau lebih lama memakai ukuran blok yang terlalu kecil untuk objek S3 besar | Gunakan 2.1.4 atau lebih baru; aplikasi memilih ukuran part sendiri. Pada preset **Elbencho S3 Write**, gunakan ukuran blok minimal ukuran objek ÷ 10.000 |
+| **Jalankan rencana** berwarna abu-abu | Rencana belum dapat dijalankan | Baca baris di bawah tombol; baris itu menjelaskan alasannya dan memberi tautan ke perbaikannya |
+
+**Log.** **Log** (`#/site/logs`) mencantumkan semua yang dilakukan aplikasi di situs ini. Pilih log di kiri untuk
+membaca perintah dan output-nya di kanan. Log yang gagal diberi tanda dan terbuka di bagian kesalahan. Gunakan **Cari di
+log ini** (Find in this log), **Lipat baris panjang** (Wrap long lines), **Salin** (Copy), dan **Unduh** (Download).
+Tombol panah atas dan bawah berpindah di dalam daftar.
 
 ---
 
@@ -751,21 +832,18 @@ Isi satu lembar per situs dan rencana. Simpan bersama laporan.
 
 ---
 
-## 13. Batasan yang diketahui pada 2.0.0
+## 13. Batasan yang diketahui pada 2.1.5
 
-Uji dewan ahli pada 2026-12-17 menemukan sekitar 40 masalah, dan 2.0.0 memperbaikinya. Batasan berikut masih terbuka.
-Masing-masing dicatat sebagai issue GitHub dan di Notion proyek. Lihat CHANGELOG untuk perbaikan di versi berikutnya.
+Batasan berikut masih terbuka. Masing-masing dicatat di Notion proyek. Lihat CHANGELOG untuk perbaikan di versi
+berikutnya.
 
-- **fio menjalankan setiap sasaran sekali.** Sasaran fio tidak punya putaran konfirmasi, jadi tidak menampilkan
-  sebaran. Gunakan elbencho untuk angka utama, atau jalankan lagi sasaran fio untuk memeriksanya.
 - **Putaran elbencho tidak melaporkan latensi.** Gunakan sasaran fio bila Anda perlu angka latensi.
-- **IOPS tulis S3 tidak diuji.** Aplikasi menolak sasaran ini.
 - **Hanya satu rencana uji berjalan dalam satu waktu.** Layar klasik juga menolak memulai uji selama rencana berjalan.
-- **Pemeriksaan jaringan tidak mengukur bandwidth.** Pemeriksaan ini meminta Anda menjalankan iperf3 dari setiap mesin
-  ke alamat CNode, tetapi tidak menjalankannya untuk Anda.
-- **Cadangan pengaturan tidak bisa dipulihkan dari layar.** Pulihkan cadangan secara manual dari folder situs.
-- **Sebagian pesan masih menunjuk ke layar klasik**, misalnya "Tenants tab → QoS switch". Di versi 2 ini adalah
-  **Area uji › Batas kecepatan**.
+- **iperf3 hanya mengukur kecepatan antar mesin.** Pemeriksaan jalur jaringan menjalankan iperf3 (4 aliran, 5 detik)
+  antar mesin. Pemeriksaan ini belum mengukur jaringan data dari setiap mesin ke alamat CNode.
 - **Sebagian pesan berbahasa Inggris di semua bahasa.** Layar sudah diterjemahkan ke 8 bahasa, tetapi pesan dari
-  aplikasi sendiri (alasan saran, baris **Mengapa** dan detail pemeriksaan) masih berbahasa Inggris. Terjemahan masih
+  aplikasi sendiri (alasan saran, baris **Alasan** dan detail pemeriksaan) masih berbahasa Inggris. Terjemahan masih
   perlu ditinjau penutur asli.
+- **Pembersihan situs berhenti jika Anda memuat ulang halamannya.** Penghapusan area uji dari klaster hanya berjalan
+  selama halaman **Bersihkan** (Clean up) terbuka. Uji, pemeriksaan, dan vperfcheck tetap berjalan.
+- **Deck menampilkan gambar layar**, bukan tangkapan layar.

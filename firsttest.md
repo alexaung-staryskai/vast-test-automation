@@ -1,5 +1,44 @@
 # First test: a runbook for new users of VAST Test Bench
 
+> **Using VAST Test Bench 2 (the new screens)?** Follow the short path below, then read the full
+> [Tester Manual](docs/v2/manual.md) for each screen. The rest of this runbook, from "This runbook takes you
+> through", describes the classic screens, which stay at `/classic` with the same settings.
+
+## First test with VAST Test Bench 2
+
+The same test as below, on the new screens. Each step names the screen and what you should see.
+
+1. **Start the app and open a site.** Run `./run.sh` (Windows: `run.bat`). On **All sites**, click **+ New site**,
+   give it a name and open it.
+2. **Get ready › Cluster.** Enter the VMS address and pick how you sign in: an API token, or a user name and
+   password. Only the fields for the method you pick are shown. Click **Test connection**; you should see the cluster
+   name and version.
+3. **Get ready › Test area.** Type the network of the test addresses (the first three parts, for example
+   `192.0.2`), open its map, then click the first and the last free address of your range. Start and End fill in.
+   If the network is refused, add it first under **Site settings › Test area › Ranges the pool may use**. Pick the
+   protocols (NFSv3, NFSv4.1, S3) and run the setup steps. When they are done, the screen shows a **Mount examples**
+   card (for each NFS version that is on, one over TCP and one over RDMA, each with Copy) and an **S3 sign-in** card (the secret key is hidden
+   until you click Show).
+4. **Get ready › Machines.** Click **+ Add machine** and fill in the pop-up for each client. Use **Connect all**.
+   The **Missing packages** card shows what each machine still needs; click **Install all missing**.
+5. **Get ready › Network and mounts.** In **Mount settings**, choose TCP or RDMA for each NFS version that is on
+   (RDMA uses port 20049 unless your cluster uses another). Check the **Mount command preview**. Then click
+   **Run all checks**: the environment check and the network path check (path MTU and iperf3 speed between the
+   machines) run without a test plan. Fix anything marked red; the suggestions are saved for new plans.
+6. **Test plans › + New plan.** Pick elbencho or fio, add goals (for example read and write throughput) and save.
+   Each goal reports the median of at least 3 rounds and its spread.
+7. **Run the plan**, watch the live screen, then open **Results** and **Report** to download the PowerPoint or Word
+   report.
+8. **Clean up.** The plan puts the machines back as it found them. On **Network and mounts**, **Unmount all**
+   removes any mounts you made by hand; **Machines › Disconnect all** closes the consoles.
+
+Settings backups: every save keeps the earlier file in `config-backups`. To go back, open
+**Site settings › Text (YAML)** (Advanced mode) and click **Restore** next to a backup.
+
+---
+
+## Classic screens
+
 This runbook takes you through one complete test with the app, from an empty laptop to a performance report. At
 the end you will have:
 

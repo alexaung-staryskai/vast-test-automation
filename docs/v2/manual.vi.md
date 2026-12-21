@@ -1,6 +1,6 @@
 # VAST Test Bench 2: Hướng dẫn cho người kiểm thử
 
-Phiên bản 2.0.0 ("Sites and plans"). Soạn ngày 2026-12-17.
+Phiên bản 2.1.5 ("Sites and plans"). Soạn ngày 2026-12-17, cập nhật ngày 2026-12-21 cho các thay đổi đến 2.1.5.
 
 Tài liệu này đi theo ứng dụng từ đầu đến cuối: mở một site, chuẩn bị, tạo kế hoạch kiểm thử, chạy, đọc kết quả và
 bàn giao báo cáo. Mỗi bước nêu rõ **việc bước đó làm**, **việc bạn làm** và **thế nào là đạt**.
@@ -30,7 +30,7 @@ màn hình được ghi dạng `code`, ví dụ `#/site/plans`. Bạn có thể 
 10. [Xử lý sự cố](#10-troubleshooting)
 11. [Thuật ngữ](#11-glossary)
 12. [Phiếu ghi chép](#12-record-sheet)
-13. [Giới hạn đã biết của 2.0.0](#13-known-limits-of-200)
+13. [Giới hạn đã biết của 2.1.5](#13-known-limits-of-215)
 
 ---
 
@@ -63,6 +63,22 @@ hiệu năng chuẩn và tạo báo cáo. Các bài kiểm thử giống nhau �
 - Console và cài đặt thô vẫn còn. Hãy bật **Chế độ nâng cao** (Advanced mode) ở cuối menu bên.
 - Các màn hình của phiên bản 1 vẫn có tại `/classic`, đầy đủ tính năng. Chỉ dùng khi không có kế hoạch kiểm thử nào
   đang chạy.
+
+**Những gì thay đổi trong 2.1.**
+
+- **Máy**, **Mạng và mount** và thẻ nhóm địa chỉ dễ dùng hơn (xem 3.2 đến 3.4).
+- **Kiểm tra cho site này** (Checks for this site) chạy kiểm tra môi trường và kiểm tra đường mạng mà không cần kế
+  hoạch kiểm thử (xem 3.4).
+- Các bước kiểm tra hiển thị thanh tiến độ với từng bước và từng máy.
+- Màn hình kế hoạch có nút **Chạy kế hoạch** (Run plan) cạnh nút **Lưu** (Save), kèm một dòng cho biết vì sao kế hoạch
+  chưa chạy được (xem 4.2).
+- Bài kiểm thử, lần kiểm tra và console vẫn chạy tiếp khi bạn tải lại trang hoặc mở màn hình khác. Menu bên hiển thị
+  những gì đang chạy, kèm liên kết để quay lại (xem 5.3).
+- Các lệnh (elbencho, fio, vperfcheck, iperf3, mount) hiển thị trên một thẻ, mỗi dòng một nhóm tùy chọn (xem 5.3).
+- **Nhật ký** (Logs) có hai khung: danh sách nhật ký bên trái, nhật ký bạn chọn bên phải (xem 10).
+- Mục tiêu fio chạy 3 vòng và báo số liệu ổn định kèm độ dao động (xem 5.4).
+- Bài kiểm thử S3 chọn kích thước phần tải lên (upload part size) mà S3 chấp nhận cho kích thước của đối tượng kiểm
+  thử (xem 5.1).
 
 ---
 
@@ -193,9 +209,19 @@ bucket. Không động đến bất cứ thứ gì khác trên cluster. Mỗi si
 
 1. Bấm **Kiểm tra tên còn trống** (Check names are free). Nếu một tên đã được dùng, hãy đổi tên vùng kiểm thử, hoặc
    bấm **Sửa tên** (Edit names).
-2. Chọn địa chỉ: bấm **Hiện bản đồ địa chỉ** (Show the address map), rồi **Chọn giúp tôi một khối trống** (Pick a
-   free block for me), hoặc bấm vào một địa chỉ trống để bắt đầu khối tại đó. Dùng ít nhất 5 địa chỉ. Quy tắc chung:
-   ít nhất mỗi máy một địa chỉ, cộng thêm một.
+2. Chọn địa chỉ trong **Chọn nhóm địa chỉ (VIP pool)** (Choose the address pool):
+   - Nhập **Mạng (ba phần đầu của địa chỉ)** (Network (first three parts of the address)), ví dụ `192.0.2`.
+   - Bấm **Hiện bản đồ địa chỉ** (Show the address map). Địa chỉ trống có màu xanh lá.
+   - Bấm vào địa chỉ đầu tiên của dải, rồi địa chỉ cuối cùng. **Địa chỉ đầu** (Start address) và **Địa chỉ cuối**
+     (End address) được điền tự động. Hoặc bấm **Chọn một khối trống** (Pick a free block) để ứng dụng tự chọn.
+   - Bấm **Dùng dải này** (Use this range) bên dưới bản đồ.
+
+   Dùng ít nhất 5 địa chỉ. Quy tắc chung: ít nhất mỗi máy một địa chỉ, cộng thêm một.
+
+   **Mạng nằm ngoài các dải được phép.** Bản đồ vẫn mở, và mọi địa chỉ hiển thị **Không được phép** (Not allowed).
+   Bấm **Cho phép mạng này** (Allow this network) để thêm mạng đó (.1 đến .254) vào
+   **Cài đặt site › Vùng kiểm thử › Các dải mà pool có thể dùng**. Chỉ dùng khi các địa chỉ này còn trống để kiểm
+   thử. Cài đặt cũ được giữ làm bản sao lưu.
 3. Bấm **Thiết lập vùng kiểm thử** (Set up test area), rồi **Thiết lập** (Set up). Ứng dụng chạy từng bước theo thứ
    tự. Nếu một tên đã được dùng, bước đó sẽ dừng và báo cho bạn.
 4. Trong **Giới hạn dung lượng và tốc độ** (Space and speed limits), bấm **Gỡ để kiểm thử** (Lift for testing) bên
@@ -211,6 +237,10 @@ chỉ, thư mục, NFS export, ví dụ mount, địa chỉ S3 và bucket. **Gi�
 độ trên thư mục** (Off: no speed limit on the folder).
 
 - **Hiện thông tin đăng nhập** (Show logins) hiển thị mật khẩu quản trị và khóa S3 của vùng kiểm thử. Hãy giữ bí mật.
+- **Ví dụ mount** (Mount examples) hiển thị một lệnh mount cho mỗi phiên bản NFS đang bật, qua TCP và qua RDMA, mỗi
+  lệnh có nút **Sao chép** (Copy). Dùng các lệnh này để mount thủ công một máy.
+- **Đăng nhập S3** (S3 sign-in) hiển thị địa chỉ S3, bucket và access key. Secret key được ẩn; **Hiện** (Show) hiển
+  thị nó trong 30 giây.
 - **Xuất hồ sơ thiết lập** (Export setup record) lưu hồ sơ những gì đã được tạo.
 - Mục tiêu NFSv4 cần bật NFS4 cho thư mục: **Sửa tên › Giao thức** (Edit names › Protocols) trước khi thiết lập.
 
@@ -221,9 +251,12 @@ còn thiếu.
 
 **Việc bạn làm.**
 
-1. Bấm **Thêm máy** (Add a machine). Nhập tên, địa chỉ và cách đăng nhập. Lặp lại cho từng máy.
+1. Bấm **+ Thêm máy** (+ Add machine). Nhập tên, địa chỉ và cách đăng nhập trong cửa sổ bật lên. Lặp lại cho từng
+   máy. Mỗi hàng có **Sửa** (Edit), **Kết nối** (Connect) hoặc **Ngắt kết nối** (Disconnect), và **Xóa** (Delete).
 2. Bấm **Kết nối tất cả** (Connect all).
-3. Bấm **Cài phần mềm còn thiếu** (Install missing software). Thao tác này cài elbencho, fio và các công cụ khác.
+3. Xem thẻ **Gói còn thiếu** (Missing packages). Bấm **Cài đặt** (Install) cho một máy, hoặc **Cài tất cả gói còn
+   thiếu** (Install all missing). Thao tác này cài elbencho, fio, iperf3 và các công cụ khác. Ứng dụng không cài gì
+   nếu bạn không yêu cầu.
 4. Cột **Driver VAST NFS** (VAST NFS driver) cho biết driver đã được cài hay chưa. Driver mới chỉ được nạp sau khi
    máy khởi động lại. Hãy unmount VAST trước khi gỡ hoặc cài lại driver.
 5. Bấm **Mở console** (Open consoles) (Chế độ nâng cao) nếu bạn muốn theo dõi các máy.
@@ -247,11 +280,21 @@ xem lý do.
 
 **Việc bạn làm.**
 
-1. Xem **Kiểm tra mạng** (Network checks). Các kết quả này lấy từ lần kiểm tra môi trường gần nhất. Nếu chưa chạy
-   lần nào, bấm **Chạy kiểm tra môi trường** (Run the environment check).
+1. Trong **Kiểm tra cho site này** (Checks for this site), bấm **Chạy tất cả kiểm tra** (Run all checks). Không cần
+   kế hoạch kiểm thử. Các bước kiểm tra chỉ đọc; không thay đổi gì trên các máy hay cluster:
+   - **Kiểm tra môi trường** (Environment check): card mạng, MTU, phần mềm của từng máy, và máy có tới được nhóm địa
+     chỉ hay không.
+   - **Đường mạng** (Network path): gói tin lớn nhất tới được cluster (path MTU, dùng tracepath) và tốc độ giữa các
+     máy (iperf3, mỗi lần 5 giây).
+
+   Thanh tiến độ hiển thị từng bước và từng máy trong khi kiểm tra chạy. Các đề xuất từ những bước kiểm tra này được
+   lưu cho kế hoạch mới.
 2. Xem **Cài đặt mount** (Mount settings) và **Đề xuất** (Suggestions). Bấm **Dùng** (Use this) trên một đề xuất, rồi
-   **Lưu cài đặt mount** (Save mount settings).
-3. Bấm **Mount** cho NFSv3 (và NFSv4 nếu bạn kiểm thử). Sau đó bấm **Kiểm tra** (Check).
+   **Lưu cài đặt mount** (Save mount settings). Chỉ các giao thức đang bật cho vùng kiểm thử mới được hiển thị.
+3. Với mỗi phiên bản NFS, chọn **Truyền tải** (Transport): **TCP**, hoặc **RDMA** kèm cổng (mặc định 20049). RDMA là
+   cách truyền tải, không phải giao thức. RDMA cần card RDMA và driver VAST NFS; các bước kiểm tra hiển thị **RDMA sẵn
+   sàng** (RDMA ready) cho từng máy. Hãy lấy kết quả TCP trước, rồi so sánh.
+4. Bấm **Mount** cho NFSv3 (và NFSv4 nếu bạn kiểm thử). Sau đó bấm **Kiểm tra** (Check).
 
 Giải thích cài đặt mount bằng lời đơn giản:
 
@@ -318,13 +361,25 @@ cáo**, mục **Số liệu kỳ vọng** / Expected figures), mức đích thô
 Bạn cũng có thể bắt đầu từ **Mẫu kế hoạch** (Plan templates) (`#/templates`) trong menu bên của Tất cả site. Bấm
 **Dùng trong site này** (Use in this site).
 
+**Chạy kế hoạch từ màn hình kế hoạch.** Thanh ở dưới cùng hiển thị **Tổng thời gian ước tính** (Estimated total
+time), **Cài đặt đề xuất**, **Lưu** và **Chạy kế hoạch**. **Chạy kế hoạch** lưu thay đổi của bạn trước, rồi bắt đầu
+lần chạy và mở màn hình chạy trực tiếp. Khi kế hoạch chưa chạy được, nút có màu xám và một dòng bên dưới cho biết lý
+do, kèm liên kết khi cần. Ví dụ:
+
+- **Hãy đánh dấu ít nhất một máy trong mục Máy.**
+- **Lần kiểm tra môi trường gần nhất phát hiện vấn đề.** Hãy khắc phục, hoặc đánh dấu **Kiểm tra môi trường** để kế
+  hoạch kiểm tra trước.
+- Một kế hoạch khác hoặc một lần kiểm tra đang chạy trên site này. Mỗi lần chỉ chạy một bài kiểm thử.
+
+Trong khi kế hoạch chạy, nút hiển thị **Đang chạy…** (Running…) và mở màn hình chạy trực tiếp.
+
 ### 4.3 elbencho hay fio
 
 | | elbencho (khuyên dùng) | fio |
 |---|---|---|
 | Cách chạy | Mọi máy chạy như một bài kiểm thử, từ máy điều phối | Mỗi máy chạy cùng lúc một job fio cố định; kết quả được cộng dồn |
-| Tinh chỉnh | Tự tinh chỉnh qua từng vòng: số luồng, độ sâu hàng đợi, kích thước khối | Không tinh chỉnh: một lần chạy cố định cho mỗi mục tiêu |
-| Số liệu ổn định và độ dao động | Có | Không: một lần chạy, không có độ dao động |
+| Tinh chỉnh | Tự tinh chỉnh qua từng vòng: số luồng, độ sâu hàng đợi, kích thước khối | Không tinh chỉnh: cài đặt cố định cho mỗi mục tiêu |
+| Số liệu ổn định và độ dao động | Có | Có: 3 vòng định giờ |
 | NFSv3, NFSv4 | Có | Có |
 | S3 | Có | Không |
 | Độ trễ | Không đo trong các vòng tinh chỉnh | Có |
@@ -405,7 +460,7 @@ số liệu công bằng và lần chạy có thể lặp lại. Chỉ đọc. K
 | Lỗi chặn | Cách sửa |
 |---|---|
 | Một máy chưa kết nối | **Máy › Kết nối tất cả** |
-| Thiếu công cụ (elbencho, fio) | **Máy › Cài phần mềm còn thiếu** |
+| Thiếu công cụ (elbencho, fio) | **Máy › Gói còn thiếu › Cài tất cả gói còn thiếu** |
 | Điểm mount đang được dùng hoặc không trống | **Mạng và mount › Unmount**, hoặc chọn điểm mount khác trong **Thêm cài đặt** (More settings) của kế hoạch |
 | nconnect trên 16 khi không có driver VAST NFS | Giảm **Số đường truyền mỗi máy (nconnect)** xuống 16, hoặc cài driver |
 | Hai máy là cùng một host | Gỡ máy trùng ở màn hình **Máy** |
@@ -420,6 +475,11 @@ Màn hình kiểm tra còn hiển thị:
   tiêu và yếu tố giới hạn nó. Bấm **Dùng mục tiêu thực tế** để hạ mức đích.
 - **Bài kiểm thử sẽ làm gì** (What the test will do) và **Sau kế hoạch** (After the plan): những gì được ghi và những
   gì được khôi phục.
+- **Kích thước phần tải lên S3** (S3 upload part size) (kế hoạch S3): kích thước của đối tượng kiểm thử và kích thước
+  phần mà các lần ghi S3 dùng. S3 cho phép tối đa 10,000 phần cho mỗi đối tượng, nên đối tượng lớn cần phần lớn; ứng
+  dụng tự chọn kích thước cho bạn.
+
+Bạn cũng có thể chạy kiểm tra môi trường mà không cần kế hoạch: **Mạng và mount › Kiểm tra cho site này**.
 
 ### 5.2 vperfcheck: kiểm tra sức khỏe của VAST (`#/site/vperfcheck`)
 
@@ -443,9 +503,15 @@ sức khỏe VAST (vperfcheck)** trong kế hoạch, hoặc mở màn hình từ
 7. **Gói kết quả cho bộ phận hỗ trợ VAST** (Results package for VAST support) tải xuống tệp `.tar.gz` nếu bộ phận hỗ
    trợ VAST yêu cầu.
 
+Các bước thiết lập, **Kiểm tra trước** và lần chạy vẫn tiếp tục trong ứng dụng nếu bạn tải lại trang hoặc mở màn hình
+khác. Quay lại màn hình này để xem mọi bước cho đến lúc đó.
+
 ### 5.3 Chạy trực tiếp (`#/site/run`)
 
-**Việc nó làm.** Hiển thị lần chạy theo thời gian thực. Bạn có thể đóng trang; lần chạy vẫn tiếp tục.
+**Việc nó làm.** Hiển thị lần chạy theo thời gian thực. Bạn có thể đóng trang, tải lại trang hoặc mở màn hình khác;
+lần chạy vẫn tiếp tục. Khi bạn quay lại, màn hình chạy trực tiếp hiển thị mọi thứ đến lúc đó: biểu đồ, mục tiêu và
+vòng, thời gian và nhật ký. Menu bên hiển thị những gì đang chạy trên mọi màn hình, kèm liên kết để quay lại. Console
+cũng vẫn mở, và kết nối lại với nội dung đã hiển thị trước đó.
 
 **Những gì bạn thấy:**
 
@@ -460,6 +526,9 @@ sức khỏe VAST (vperfcheck)** trong kế hoạch, hoặc mở màn hình từ
 - **Vòng** (Rounds): bảng mỗi vòng một hàng: giao thức, vùng đo, số luồng, độ sâu hàng đợi, kích thước khối, kết quả
   và **so với mục tiêu** (vs goal).
 - **Vì sao bộ tinh chỉnh làm như vậy** (Why the tuner did what it did): mỗi bước một dòng, kèm lý do.
+- **Lệnh** (Commands): mỗi lệnh (elbencho, fio, vperfcheck, iperf3, mount) nằm trên một thẻ, mỗi dòng một nhóm tùy
+  chọn, kèm các cài đặt chính bằng lời đơn giản (ví dụ "16 luồng mỗi máy"). **Hiện trên một dòng** (Show as one line)
+  hiển thị lệnh đúng như khi gõ; **Sao chép lệnh** (Copy the command) luôn sao chép lệnh trên một dòng.
 
 **Các dòng Lý do.** Bộ tinh chỉnh thay đổi từng cài đặt một và chỉ giữ lại nếu có ích. Mỗi dòng cho biết nó đã thử gì
 và kết quả ra sao:
@@ -501,9 +570,9 @@ trở lên.
 
 ### 5.4 Lần chạy fio
 
-Mục tiêu fio chạy một lần, trong toàn bộ số phút của mục tiêu, trên mọi máy cùng lúc. Kết quả được cộng dồn trên các
-máy khi lần chạy kết thúc. Không có vòng tinh chỉnh và không có dòng Lý do. Màn hình hiển thị rất ít cho đến khi mục
-tiêu kết thúc. Mở **Theo dõi một máy** (Watch a machine) để xem fio hoạt động.
+Mục tiêu fio chạy 3 vòng định giờ với cài đặt cố định, trên mọi máy cùng lúc. Kết quả của mỗi vòng được cộng dồn
+trên các máy. Số liệu của mục tiêu là giá trị giữa của 3 vòng, kèm độ dao động. Không có tinh chỉnh và không có dòng
+Lý do. Mở **Theo dõi một máy** (Watch a machine) để xem fio hoạt động.
 
 fio dùng mount của site (từ **Mạng và mount**). Hãy mount thư mục kiểm thử ở đó trước khi chạy kế hoạch fio.
 
@@ -565,12 +634,12 @@ Màn hình **Kết quả mục tiêu** (Goal result) (`#/site/goal/...`) cho bi�
 - **Để lặp lại chính xác** (To repeat this exactly) hiển thị công cụ, cài đặt tốt nhất tìm được và toàn bộ **Lệnh**
   (Command). Bấm **Sao chép lệnh** (Copy command) để chạy thủ công cùng bài kiểm thử.
 
-Lưu ý: trong 2.0.0, "Chạy lại mục tiêu này" tinh chỉnh lại từ đầu, nên có thể chọn cài đặt tốt nhất khác. Hãy so sánh
+Lưu ý: trong 2.1.5, "Chạy lại mục tiêu này" tinh chỉnh lại từ đầu, nên có thể chọn cài đặt tốt nhất khác. Hãy so sánh
 số liệu ổn định, không so sánh cài đặt.
 
 ### 6.5 Độ trễ
 
-Mục tiêu fio báo cáo độ trễ trung bình. Các vòng tinh chỉnh elbencho không ghi lại độ trễ trong 2.0.0. Để đo độ trễ,
+Mục tiêu fio báo cáo độ trễ trung bình. Các vòng tinh chỉnh elbencho không ghi lại độ trễ trong 2.1.5. Để đo độ trễ,
 hãy dùng kế hoạch fio hoặc các hồ sơ **lat** của vperfcheck.
 
 ### 6.6 Tải số liệu xuống
@@ -683,6 +752,13 @@ Danh sách đầy đủ các quy tắc, kèm nguồn, có trong
 | Kết quả thấp, Bị giới hạn bởi: Chưa có gì bị dùng hết | Quá ít kết nối hoặc luồng | Áp dụng cài đặt đề xuất; chấp nhận đề xuất mount lại; cho mục tiêu thêm thời gian |
 | "Chỉ một vòng dùng cài đặt tốt nhất" | Thời gian của mục tiêu quá ngắn | Cho mục tiêu thêm thời gian (12 phút cho thông lượng) |
 | Không bắt đầu được bài kiểm thử mới: còn thay đổi trên các máy | Ứng dụng đã dừng giữa chừng một bài kiểm thử | **Tổng quan › Khôi phục máy** |
+| Mục tiêu S3 kết thúc "not measured": "multi-part upload would exceed 10,000 parts" | Bản 2.1.3 trở về trước dùng kích thước khối quá nhỏ cho đối tượng S3 lớn | Dùng bản 2.1.4 trở lên; ứng dụng tự chọn kích thước phần. Trong preset **Elbencho S3 Write**, dùng kích thước khối ít nhất bằng kích thước đối tượng ÷ 10,000 |
+| **Chạy kế hoạch** có màu xám | Kế hoạch chưa chạy được | Đọc dòng bên dưới nút; dòng đó cho biết lý do và có liên kết tới cách sửa |
+
+**Nhật ký.** **Nhật ký** (`#/site/logs`) liệt kê mọi việc ứng dụng đã làm trên site này. Chọn một nhật ký bên trái để
+đọc lệnh và kết quả của nó bên phải. Nhật ký thất bại được đánh dấu và mở ngay tại chỗ lỗi. Dùng **Tìm trong nhật ký
+này** (Find in this log), **Ngắt dòng dài** (Wrap long lines), **Sao chép** và **Tải xuống** (Download). Phím mũi tên
+lên và xuống di chuyển trong danh sách.
 
 ---
 
@@ -755,24 +831,20 @@ Danh sách đầy đủ các quy tắc, kèm nguồn, có trong
 
 ---
 
-<a id="13-known-limits-of-200"></a>
+<a id="13-known-limits-of-215"></a>
 
-## 13. Giới hạn đã biết của 2.0.0
+## 13. Giới hạn đã biết của 2.1.5
 
-Đợt kiểm thử của hội đồng chuyên gia ngày 2026-12-17 tìm ra khoảng 40 lỗi, và 2.0.0 đã sửa các lỗi đó. Các giới hạn
-dưới đây vẫn còn. Mỗi giới hạn được ghi thành một issue trên GitHub và trong Notion của dự án. Xem CHANGELOG để biết
-phiên bản sau đã sửa gì.
+Các giới hạn dưới đây vẫn còn. Mỗi giới hạn được theo dõi trong Notion của dự án. Xem CHANGELOG để biết phiên bản sau
+đã sửa gì.
 
-- **fio chạy mỗi mục tiêu một lần.** Mục tiêu fio không có vòng xác nhận nên không hiển thị độ dao động. Hãy dùng
-  elbencho cho con số chính, hoặc chạy lại mục tiêu fio để kiểm tra.
 - **Các vòng elbencho không báo độ trễ.** Hãy dùng mục tiêu fio khi bạn cần số liệu độ trễ.
-- **Không kiểm thử IOPS ghi S3.** Ứng dụng từ chối mục tiêu này.
 - **Mỗi lần chỉ chạy một kế hoạch kiểm thử.** Màn hình cổ điển cũng từ chối bắt đầu kiểm thử khi một kế hoạch đang chạy.
-- **Bước kiểm tra mạng không đo băng thông.** Nó nhắc bạn chạy iperf3 từ mỗi máy đến một địa chỉ CNode, nhưng không
-  tự chạy giúp bạn.
-- **Không thể khôi phục bản sao lưu cài đặt từ màn hình.** Hãy khôi phục bản sao lưu thủ công từ thư mục của site.
-- **Một số thông báo vẫn trỏ về màn hình cổ điển**, ví dụ "Tenants tab → QoS switch". Trong phiên bản 2, mục này là
-  **Vùng kiểm thử › Giới hạn tốc độ**.
+- **iperf3 chỉ đo tốc độ giữa các máy.** Kiểm tra đường mạng chạy iperf3 (4 luồng dữ liệu, 5 giây) giữa các máy. Bước
+  này chưa đo mạng dữ liệu từ mỗi máy tới một địa chỉ CNode.
 - **Một số thông báo bằng tiếng Anh ở mọi ngôn ngữ.** Các màn hình đã được dịch sang cả 8 ngôn ngữ, nhưng thông báo do
   chính ứng dụng tạo ra (lý do gợi ý, dòng **Tại sao** và chi tiết kiểm tra) vẫn bằng tiếng Anh. Bản dịch vẫn cần
   người bản ngữ rà soát.
+- **Việc dọn dẹp site sẽ dừng nếu bạn tải lại trang của nó.** Việc gỡ vùng kiểm thử khỏi cluster chỉ chạy khi trang
+  **Dọn dẹp** (Clean up) đang mở. Bài kiểm thử, lần kiểm tra và vperfcheck vẫn chạy tiếp.
+- **Bản trình bày (deck) hiển thị hình vẽ các màn hình**, không phải ảnh chụp màn hình.

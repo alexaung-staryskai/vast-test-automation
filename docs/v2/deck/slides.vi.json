@@ -227,7 +227,7 @@
       "title": "Vùng kiểm thử: tenant, địa chỉ và giới hạn",
       "steps": [
         "Bấm Kiểm tra tên còn trống.",
-        "Hiện bản đồ địa chỉ › Chọn giúp tôi một khối trống (ít nhất 5).",
+        "Nhập mạng, Hiện bản đồ địa chỉ, bấm địa chỉ trống đầu tiên và cuối cùng (ít nhất 5).",
         "Bấm Thiết lập vùng kiểm thử, rồi Thiết lập.",
         "Giới hạn tốc độ › Gỡ để kiểm thử."
       ],
@@ -256,7 +256,7 @@
         ]
       },
       "good": "Đã xong mọi bước thiết lập. Giới hạn tốc độ: Tắt.",
-      "notes": "Vùng kiểm thử là không gian tách biệt chỉ dành cho kiểm thử: tenant, thông tin đăng nhập, nhóm địa chỉ, thư mục và bucket riêng. Không động đến bất cứ thứ gì khác trên cluster. Bấm Bật lại giới hạn khi bạn xong."
+      "notes": "Vùng kiểm thử là không gian tách biệt chỉ dành cho kiểm thử: tenant, thông tin đăng nhập, nhóm địa chỉ, thư mục và bucket riêng. Không động đến bất cứ thứ gì khác trên cluster. Bấm Bật lại giới hạn khi bạn xong. Mạng nằm ngoài các dải được phép sẽ hiển thị mọi địa chỉ là Không được phép; Cho phép mạng này thêm mạng đó sau khi hỏi bạn. Ví dụ mount và Đăng nhập S3 cho biết cần sao chép gì để mount thủ công."
     },
     {
       "id": "machines",
@@ -264,9 +264,9 @@
       "section": "1 · Chuẩn bị",
       "title": "Máy: kết nối và cài đặt",
       "steps": [
-        "Thêm máy: tên, địa chỉ, cách đăng nhập.",
-        "Bấm Kết nối tất cả, rồi Cài phần mềm còn thiếu.",
-        "Driver VAST NFS: khởi động lại máy sau khi cài.",
+        "+ Thêm máy: tên, địa chỉ, cách đăng nhập.",
+        "Bấm Kết nối tất cả.",
+        "Gói còn thiếu › Cài tất cả gói còn thiếu.",
         "Máy đầu tiên là máy điều phối. Một máy = một host."
       ],
       "screen": {
@@ -278,13 +278,13 @@
         ],
         "buttons": [
           {
-            "text": "Thêm máy"
+            "text": "+ Thêm máy"
           },
           {
             "text": "Kết nối tất cả"
           },
           {
-            "text": "Cài phần mềm còn thiếu",
+            "text": "Cài tất cả gói còn thiếu",
             "primary": true
           }
         ]
@@ -297,7 +297,7 @@
       "layout": "table",
       "section": "1 · Chuẩn bị",
       "title": "Giải thích mạng và mount bằng lời đơn giản",
-      "subtitle": "Mạng và mount › Mount, rồi Kiểm tra",
+      "subtitle": "Mạng và mount › Chạy tất cả kiểm tra, rồi Mount và Kiểm tra",
       "header": [
         "Cài đặt",
         "Diễn giải",
@@ -328,10 +328,15 @@
           "Đọc trước (KB)",
           "Lượng dữ liệu máy đọc trước. Chỉ khi đọc qua bộ đệm.",
           "4096 trở lên"
+        ],
+        [
+          "Truyền tải: TCP hoặc RDMA",
+          "RDMA cần card RDMA và driver VAST NFS. Cổng 20049.",
+          "TCP trước, rồi so sánh"
         ]
       ],
       "good": "Đã mount trên N / N, phân tán trên mọi địa chỉ kiểm thử.",
-      "notes": "Các đề xuất trên màn hình này lấy từ hướng dẫn của VAST. Bấm Dùng, rồi Lưu cài đặt mount, rồi Mount lại."
+      "notes": "Kiểm tra cho site này chạy kiểm tra môi trường và kiểm tra đường mạng (path MTU, iperf3 giữa các máy) mà không cần kế hoạch. Các đề xuất lấy từ hướng dẫn của VAST: Dùng, Lưu cài đặt mount, rồi Mount lại."
     },
     {
       "id": "plans",
@@ -342,7 +347,7 @@
         "Kế hoạch kiểm thử › Kế hoạch mới.",
         "Bắt đầu từ: chọn một kế hoạch có sẵn.",
         "Tên, công cụ và máy: giữ dấu chọn Kiểm tra môi trường.",
-        "Mục tiêu: mỗi mục tiêu một mức đích từ sizer. Bấm Tạo kế hoạch."
+        "Mục tiêu: mỗi mục tiêu một mức đích từ sizer. Tạo kế hoạch, rồi Chạy kế hoạch."
       ],
       "screen": {
         "route": "#/site/plans/new",
@@ -361,7 +366,7 @@
         ]
       },
       "good": "Trang kế hoạch hiển thị các bước, mục tiêu và thời gian ước tính.",
-      "notes": "Mỗi lần chỉ chạy một kế hoạch kiểm thử. Mẫu kế hoạch trong menu Tất cả site tạo cùng các kế hoạch có sẵn ở bất kỳ site nào."
+      "notes": "Chạy kế hoạch nằm cạnh Lưu ở cuối trang kế hoạch. Khi kế hoạch chưa chạy được, dòng bên dưới nút cho biết lý do. Mỗi lần chỉ chạy một kế hoạch kiểm thử."
     },
     {
       "id": "goals",
@@ -424,12 +429,12 @@
         [
           "Tinh chỉnh",
           "Số luồng, độ sâu hàng đợi, kích thước khối, qua từng vòng",
-          "Không: một lần chạy cố định cho mỗi mục tiêu"
+          "Không tinh chỉnh: cài đặt cố định cho mỗi mục tiêu"
         ],
         [
           "Số liệu ổn định và độ dao động",
           "Có",
-          "Không"
+          "Có: 3 vòng định giờ"
         ],
         [
           "Giao thức",
@@ -522,7 +527,7 @@
         ],
         [
           "Thiếu công cụ",
-          "Máy › Cài phần mềm còn thiếu"
+          "Máy › Gói còn thiếu › Cài tất cả gói còn thiếu"
         ],
         [
           "Điểm mount đang được dùng",
@@ -541,7 +546,7 @@
           "Thiết lập lại vùng kiểm thử"
         ]
       ],
-      "notes": "Màn hình kiểm tra còn hiển thị cài đặt mount cho các máy này (Dùng trong kế hoạch) và mục tiêu so với khả năng của phần cứng (Dùng mục tiêu thực tế)."
+      "notes": "Màn hình kiểm tra còn hiển thị cài đặt mount cho các máy này (Dùng trong kế hoạch) và mục tiêu so với khả năng của phần cứng (Dùng mục tiêu thực tế). Thanh tiến độ hiển thị từng bước và từng máy. Kế hoạch S3 hiển thị kích thước phần tải lên (tối đa 10,000 phần cho mỗi đối tượng). Có thể chạy mà không cần kế hoạch từ Mạng và mount › Kiểm tra cho site này."
     },
     {
       "id": "vperfcheck",
@@ -581,7 +586,7 @@
         ]
       },
       "good": "Số liệu của nó giúp phân biệt sự cố cluster với con số elbencho hoặc fio thấp.",
-      "notes": "Chạy một lần cho mỗi site trước kế hoạch đầu tiên, và chạy lại sau khi thêm máy. Tin cậy SSH dùng khóa riêng; không thay đổi gì khác."
+      "notes": "Chạy một lần cho mỗi site trước kế hoạch đầu tiên, và chạy lại sau khi thêm máy. Tin cậy SSH dùng khóa riêng; không thay đổi gì khác. Kiểm tra trước và các bước thiết lập vẫn chạy tiếp nếu bạn tải lại trang hoặc mở màn hình khác."
     },
     {
       "id": "live",
@@ -650,7 +655,7 @@
           "primary": true
         }
       ],
-      "notes": "Bạn có thể đóng trang; lần chạy vẫn tiếp tục. Nếu một mục tiêu dưới mức đích và chưa có gì bị dùng hết, bộ tinh chỉnh có thể đề nghị mount lại với nhiều kết nối hơn: Duyệt và mount lại, hoặc Bỏ qua."
+      "notes": "Bạn có thể đóng hoặc tải lại trang, hoặc mở màn hình khác: lần chạy vẫn tiếp tục, và menu bên hiển thị nó kèm liên kết để quay lại. Các lệnh nằm trên thẻ, mỗi dòng một nhóm tùy chọn. Nếu một mục tiêu dưới mức đích và chưa có gì bị dùng hết, bộ tinh chỉnh có thể đề nghị mount lại với nhiều kết nối hơn: Duyệt và mount lại, hoặc Bỏ qua."
     },
     {
       "id": "why",
@@ -1050,34 +1055,32 @@
       "id": "limits",
       "layout": "columns",
       "section": "Trợ giúp",
-      "title": "Giới hạn đã biết của 2.0.0",
+      "title": "Giới hạn đã biết của 2.1.5",
       "columns": [
         {
           "title": "Số liệu",
           "items": [
-            "fio chạy mỗi mục tiêu một lần: không có độ dao động",
             "Vòng elbencho không báo độ trễ",
-            "Không kiểm thử IOPS ghi S3"
-          ]
-        },
-        {
-          "title": "Kiểm tra và cài đặt",
-          "items": [
-            "Kiểm tra mạng không chạy iperf3",
-            "Sao lưu cài đặt: khôi phục thủ công",
             "Mỗi lần một kế hoạch"
           ]
         },
         {
-          "title": "Ngôn ngữ",
+          "title": "Kiểm tra",
+          "items": [
+            "iperf3 chỉ chạy giữa các máy",
+            "Dọn dẹp dừng nếu tải lại trang của nó"
+          ]
+        },
+        {
+          "title": "Ngôn ngữ và bản trình bày",
           "items": [
             "Một số thông báo của ứng dụng bằng tiếng Anh",
-            "Một số thông báo nhắc màn hình cổ điển",
-            "Bản dịch cần người bản ngữ rà soát"
+            "Bản dịch cần người bản ngữ rà soát",
+            "Hình vẽ, không phải ảnh chụp màn hình"
           ]
         }
       ],
-      "footnote": "Danh sách đầy đủ ở mục 13 của hướng dẫn. Mỗi mục là một issue trên GitHub.",
+      "footnote": "Danh sách đầy đủ ở mục 13 của hướng dẫn.",
       "notes": "Hãy xem CHANGELOG để biết phiên bản sau đã sửa những gì."
     }
   ]
