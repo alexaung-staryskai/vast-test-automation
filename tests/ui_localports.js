@@ -81,6 +81,14 @@ async function runGroup(group, ids) {
     check('a value saved on Data ports wins; the other machine still finds its own', /localports=ens1f0~ens1f1/.test(cmds['client-01'] || '')
       && /localports=10\.20\.1\.12~10\.20\.2\.12/.test(cmds['client-02'] || ''), JSON.stringify(cmds).slice(0, 400));
     await runGroup('unmount', sess.map((s) => s.id));
+    /* 2.1.17: Apply local ports finds, fills and saves every machine's ports in one click */
+    check('Apply local ports sits right of Find data ports', $('#lpFind').nextElementSibling === $('#lpApply') && /Apply local ports/.test(text($('#lpApply'))));
+    $('#lpApply').click(); await sleep(300); await idle('#lpApply'); await sleep(500);
+    const lpa = await api('/api/v2/localports');
+    const saved = Object.fromEntries(lpa.clients.map((c) => [c.name, c.localports]));
+    check('Apply local ports saves the found ports for every machine', saved['client-01'] === '10.20.1.11~10.20.2.11' && saved['client-02'] === '10.20.1.12~10.20.2.12', JSON.stringify(saved));
+    check('after Apply nothing is left unsaved', !/unsaved/.test(text($('#dataPorts'))) && $('[data-lpc="client-01"]').value === '10.20.1.11~10.20.2.11');
+    for (const n of ['client-01', 'client-02']) await send('PUT', '/api/v2/localports', { client: n, localports: '' });
     /* 2.1.15: Set ARP / Remove ARP, only on a click, after showing the exact commands */
     const arpVals = async () => (await send('POST', '/api/v2/arp/preview', { clients: ['client-01'], action: 'set' })).clients[0];
     check('ARP is not set on the mock machine at first', (await arpVals()).is_set === false);

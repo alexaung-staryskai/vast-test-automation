@@ -46,7 +46,7 @@ def test_steady_ignores_failed_rounds_other_areas_and_missing_cfg():
               _rd(4, 99.0, A, proto="nfs4"), _rd(5, 11.0, A), _rd(6, 12.0, A)]
     st = steady(rounds, "nfs3", "read_tp", A)
     assert st["n"] == 3 and st["value"] == 11.0
-    assert steady(rounds, "nfs3", "read_tp", None) == {"value": None, "n": 0, "spread_pct": None, "repeat": False}
+    assert steady(rounds, "nfs3", "read_tp", None) == {"value": None, "n": 0, "spread_pct": None, "repeat": False, "outliers": [], "consistent": False}
 
 
 def test_steady_iops_is_whole():

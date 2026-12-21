@@ -200,7 +200,20 @@ for tool, plan, limit in plans:
         base = {(r["proto"], r["area"]) for r in rds if r.get("kind") == "baseline"}
         ok(goals_ <= base, f"{tool}: every goal has a baseline round ({sorted(base)})")
         ok(rds and all(isinstance(r.get("spread"), dict) for r in rds), f"{tool}: every NFSv3 round records spread_reads/spread_writes")
+        # 2.1.17: each data port's traffic per round; the wait for the cluster to settle before reads
+        ok(rds and all(len(r.get("ports") or {}) >= 1 and all(len(x) == 2 for x in (r.get("ports") or {}).values()) for r in rds),
+           f"{tool}: every NFSv3 round measured both data ports of each machine ({(rds[-1].get('ports') if rds else None)})")
+        evs = [e["msg"] for e in c.get("/api/workbench", params={"since": 0}).json().get("events") or []]
+        idle = any((x.get("ens1f1") or 0) < 0.1 * max(x.values() or [1]) for r in rds for x in (r.get("ports") or {}).values())
+        ok(not idle or any("carried almost nothing" in m for m in evs),
+           f"{tool}: an idle second data port is a warning (idle: {idle})")
+        ok(any("Waiting for the cluster to settle before reads" in m for m in evs)
+           and any(m.startswith("Cluster settled") or m.startswith("Waited the longest") for m in evs),
+           f"{tool}: the run waited for the cluster to settle before reads: "
+           + next((m for m in evs if m.startswith("Cluster settled") or m.startswith("Waited the longest")), "-"))
         if tool == "elbencho manual":
+            verdict = next((m for m in evs if "spread_reads,spread_writes is faster" in m or "no clear difference" in m), "")
+            ok(verdict and "no clear gain" not in " ".join(evs), f"{tool}: the spread verdict names the faster setting: {verdict}")
             ab = [r for r in rds if r.get("kind") == "spread_ab"]
             other = [r for r in rds if r.get("kind") != "spread_ab" and r.get("area") != "dataset"]
             ok(ab and other and {bool(r["spread"]["reads"]) for r in ab} != {bool(r["spread"]["reads"]) for r in other},

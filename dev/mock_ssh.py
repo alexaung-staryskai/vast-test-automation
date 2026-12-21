@@ -6,6 +6,8 @@ Run:  .venv/bin/python dev/mock_ssh.py [port]     (default 127.0.0.1:2222, passw
 Start one per mock client (e.g. 2222 and 2223) - like real hosts.
 """
 import asyncio
+import os
+import tempfile
 import re
 import random
 import shlex
@@ -42,8 +44,22 @@ def _nics() -> list[tuple[str, int, str]]:
             ("ens2f0", 100000, "")]
 
 
+def port_counters(cmd: str) -> str:
+    """2.1.17: each data port's byte counters. The route's port always carries traffic; the second port only when
+    ARP is set (arp_ignore=1), as on a real dual-port client whose second port answers for nothing otherwise."""
+    import time as _t
+    out = []
+    for d in re.findall(r"d='?([\w.-]+)'?; ib=", cmd):
+        rate = 2e9 if d == "ens1f0" else (2e9 if _sc("net.ipv4.conf.all.arp_ignore") == 1 else 1e6)
+        v = int(_t.time() * rate)
+        out.append(f"@@PT|{d}|net|{v}|{v}")
+    return "\n".join(out) + "\n"
+
+
 def workbench(cmd: str) -> str | None:
     """Answers the 🧪 Auto Performance Workbench's commands like a real client would (None: not one of them)."""
+    if "@@PT|" in cmd:
+        return port_counters(cmd)
     if cmd.lstrip().startswith("elbencho") and "--hostsfile" in cmd:
         return None                                    # a tuning round: fake_elbencho / round_elbencho
     if "workbench-live.csv" in cmd:
@@ -271,8 +287,11 @@ async def round_elbencho(process, cmd: str) -> None:
         iops = mib / (int(re.sub(r"\D", "", b) or 1) * (1 if b.endswith("m") else 1 / 1024))
     secs = min(tl, 6) if tl else 4
     LIVE.append("Label,Phase,RuntimeMS,Rank,MixType,Done%,DoneBytes,MiB/s,IOPS,Entries,Entries/s,Active,CPU,Service")
+    busy_f = os.path.join(tempfile.gettempdir(), "vtb-mock-cluster-busy")   # dev/mock_vms.py: the cluster is busy
     for i in range(1, secs + 1):
         await asyncio.sleep(1)
+        with open(busy_f, "a"):
+            os.utime(busy_f, None)
         f = min(1.0, i / 2)                            # ramp up over the first 2 s
         LIVE.append(f"wb,{'WRITE' if ' -w ' in cmd else 'READ'},{i * 1000},Total,,{i * 100 // secs},0,"
                     f"{mib * f * random.uniform(0.95, 1.05):.0f},{iops * f:.0f},0,0,{t * 2},50,")

@@ -64,8 +64,9 @@ DEFAULTS: dict[str, Any] = {
     "clients": [],                 # client names; the first is the coordinator
     "port": 1619,                  # elbencho service port (S3 presets use 1617)
     "round_seconds": 60,
-    # idle seconds: between rounds, between the write and the read areas, between protocols
-    "cooldown": {"round": 0, "rw": 30, "proto": 30},
+    # idle seconds: between rounds, between the write and the read areas, between protocols;
+    # settle_max (2.1.17): the longest wait for the cluster to settle before reads that follow writes (0 = off: rw only)
+    "cooldown": {"round": 0, "rw": 30, "proto": 30, "settle_max": 600},
     "protocols": {
         # nconnect: None = as in the mount settings (Clients · Mount); spread: add VAST multipath over every VIP
         # spread_ab: also measure the kept settings with and without spread_reads,spread_writes (NFSv3 only);
@@ -84,7 +85,8 @@ DEFAULTS: dict[str, Any] = {
 
 # manual elbencho settings (a test plan's "elbencho settings" card): what each field starts at
 ELB_MANUAL = {"iodepth": 4, "size_g": 40, "block": "1m", "threads": 256, "direct": True, "rand": False,
-              "files": 100, "prefix": "file", "blockvarpct": 100}
+              "files": 100, "prefix": "file", "blockvarpct": 100,
+              "auto_files": 0}       # 2.1.17: files in Auto mode's dataset; 0 = automatic (16, or 8 per client)
 BLOCK_RE = re.compile(r"^(\d+)([kmKM])$")
 PREFIX_RE = re.compile(r"^[A-Za-z0-9._-]{1,40}$")
 
@@ -119,6 +121,12 @@ def elb_clean(raw: Any, errs: list[str]) -> dict:
     num("threads", "elbencho --threads (threads per client)", 1, 4096)
     num("files", "elbencho number of files", 1, 100000)
     num("blockvarpct", "elbencho --blockvarpct (%)", 0, 100)
+    try:
+        out["auto_files"] = _num(out["auto_files"] if out["auto_files"] not in (None, "") else 0,
+                                 "Files in the dataset (Auto)", 0, 4096, True)
+    except ValueError as e:
+        errs.append(str(e))
+        out["auto_files"] = 0
     b = str(out["block"] or "").strip().lower()
     if not block_bytes(b) or not 4096 <= block_bytes(b) <= 1024 ** 3:
         if mode == "manual":
@@ -199,7 +207,8 @@ def validate(raw: dict) -> dict:
     s["port"] = chk(lambda: _num(s["port"], "elbencho port", 1024, 65535, True)) or DEFAULTS["port"]
     s["round_seconds"] = chk(lambda: _num(s["round_seconds"], "Round length (s)", 15, 3600, True)) or DEFAULTS["round_seconds"]
     for k, name in (("round", "Cool-down between rounds (s)"), ("rw", "Cool-down between write and read (s)"),
-                    ("proto", "Cool-down between protocols (s)")):
+                    ("proto", "Cool-down between protocols (s)"),
+                    ("settle_max", "Longest wait for the cluster to settle before reads (s)")):
         v = chk(lambda: _num(s["cooldown"][k], name, 0, 3600, True))
         s["cooldown"][k] = v if v is not None else DEFAULTS["cooldown"][k]
     on = [p for p in PROTOS if s["protocols"][p].get("enabled")]
@@ -302,6 +311,56 @@ def fmt_bytes(n: float | None) -> str:
             return f"{n:,.1f} {u}" if u not in ("B", "KB") else f"{n:,.0f} {u}"
         n /= 1000
     return str(n)
+
+
+SETTLE_S_PER_TB = 30          # before reads: at least 30 s per TB written since the last wait (then VMS near idle)
+SETTLE_IDLE_GBS = 0.5         # "near idle" on the cluster: under 0.5 GB/s ...
+SETTLE_IDLE_IOPS = 2000       # ... and under 2,000 IOPS, for SETTLE_IDLE_S in a row
+SETTLE_IDLE_S = 20
+PORT_IDLE_SHARE = 0.10        # a data port with under 10 % of its machine's busiest port carries "almost nothing"
+
+
+def ports_script(devs: list[str]) -> str:
+    """Byte counters of these network ports, read-only: RDMA traffic from the port's InfiniBand counters (the
+    kernel's own counters miss it), else the kernel's. Prints @@PT|dev|ib|rcv|xmit (4-byte words) or
+    @@PT|dev|net|rx|tx (bytes)."""
+    lines = []
+    for d in devs:
+        q = shlex.quote(d)
+        lines.append(f'd={q}; ib=$(ls /sys/class/net/$d/device/infiniband 2>/dev/null | head -1); '
+                     'if [ -n "$ib" ]; then p=$(ls /sys/class/infiniband/$ib/ports 2>/dev/null | head -1); '
+                     'c=/sys/class/infiniband/$ib/ports/$p/counters; '
+                     'echo "@@PT|$d|ib|$(cat $c/port_rcv_data 2>/dev/null)|$(cat $c/port_xmit_data 2>/dev/null)"; '
+                     'else s=/sys/class/net/$d/statistics; '
+                     'echo "@@PT|$d|net|$(cat $s/rx_bytes 2>/dev/null)|$(cat $s/tx_bytes 2>/dev/null)"; fi')
+    return "; ".join(lines) if lines else "true"
+
+
+def parse_ports(out: str) -> dict:
+    """dev -> (received bytes, sent bytes)."""
+    res = {}
+    for ln in out.splitlines():
+        p = ln.strip().split("|")
+        if len(p) == 5 and p[0] == "@@PT" and p[3].isdigit() and p[4].isdigit():
+            k = 4 if p[2] == "ib" else 1
+            res[p[1]] = (int(p[3]) * k, int(p[4]) * k)
+    return res
+
+
+def port_rates(a: dict, b: dict, secs: float, write: bool) -> dict:
+    """dev -> GB/s in the round's direction (sent for writes, received for reads)."""
+    if secs <= 0:
+        return {}
+    i = 1 if write else 0
+    return {d: round(max(0, b[d][i] - a[d][i]) / secs / 1e9, 2) for d in b if d in a}
+
+
+def idle_ports(rates: dict, devs: list[str]) -> list[str]:
+    """The data ports that carried almost nothing while another port of the same machine carried real traffic."""
+    top = max(rates.values() or [0])
+    if top < 1.0:
+        return []
+    return [d for d in devs if d in rates and rates[d] < PORT_IDLE_SHARE * top]
 
 
 def mount_spread(opts: str) -> dict:
@@ -496,9 +555,10 @@ def unmount_cmd(mp: str) -> str:
             f'mountpoint -q {q} && {{ echo "{mp} is still mounted"; exit 1; }}; echo "{mp} unmounted"')
 
 
-def dataset_layout(want_bytes: int, n_clients: int) -> tuple[int, int]:
-    """(files or objects, GiB each) of the read dataset: at least 16, 8 per client, whole GiB each."""
-    files = max(16, 8 * n_clients)
+def dataset_layout(want_bytes: int, n_clients: int, files: int = 0) -> tuple[int, int]:
+    """(files or objects, GiB each) of the read dataset: the plan's number of files, else at least 16 and 8 per
+    client; whole GiB each."""
+    files = int(files) if files else max(16, 8 * n_clients)
     return files, max(1, math.ceil(want_bytes / files / GiB))
 
 
@@ -579,6 +639,7 @@ class Workbench:
         self.proposal: dict | None = None
         self._decision = asyncio.Event()
         self._opts: dict[str, str] = {}  # proto -> mount options after an approved remount
+        self._written: dict[str, float] = {}   # bytes written per protocol since the last settle wait
         self.spread_ab: dict | None = None   # NFSv3 with/without spread_reads,spread_writes (a plan setting)
         self._cooled = 0.0              # seconds spent cooling down (not taken from the budgets)
         last = self._load("last")       # the last finished test: its rounds stay for the report after a restart
@@ -1670,6 +1731,25 @@ class Workbench:
             if not d["spec"]:
                 self.log(f"{n}: fewer than two data ports found - mounting without localports", "warn")
 
+    def _data_ports(self, name: str) -> list[str]:
+        """The machine's data ports, the route's first: what the per-port traffic check reads."""
+        f = self.facts.get(name) or {}
+        return [n["dev"] for n in lpm.data_ports(f.get("nics") or [], (f.get("route") or {}).get("dev"))
+                if n.get("dev")][:8]
+
+    async def _port_counters(self, sessions: list) -> dict:
+        """name -> dev -> (rx, tx) bytes, read on every machine at the same time (best effort)."""
+        async def one(x):
+            devs = self._data_ports(x.client["name"])
+            if not devs:
+                return x.client["name"], {}
+            try:
+                rc, out = await self.d.sh(x, ports_script(devs), timeout=15)
+            except Exception:  # noqa: BLE001
+                return x.client["name"], {}
+            return x.client["name"], parse_ports(out) if rc == 0 else {}
+        return dict(await asyncio.gather(*(one(x) for x in sessions)))
+
     async def _prepare_nfs(self, p: str, sessions: list) -> None:
         c = self.settings["protocols"][p]
         mp, name = c["path"], PROTOS[p]
@@ -1731,6 +1811,74 @@ class Workbench:
             if self.stage.get("ends_at"):
                 self.stage["ends_at"] += took
 
+    async def _settle(self, p: str) -> None:
+        """2.1.17: before reads that follow writes. Waits at least SETTLE_S_PER_TB per TB written since the last
+        wait (the cluster moves new writes from its write buffer to flash in the background, and the VMS front-end
+        figures don't show that move), then until the VMS shows the cluster near idle (no test runs meanwhile), at most
+        the plan's settle_max seconds. Without VMS figures: the plan's write-to-read cool-down."""
+        cd = self.settings["cooldown"]
+        base, mx = int(cd.get("rw") or 0), int(cd.get("settle_max", 600) or 0)
+        wr = self.__dict__.setdefault("_written", {})
+        written = wr.get(p, 0.0)
+        wr[p] = 0.0
+        if mx <= 0:
+            return await self._cool(base, "between write and read")
+        tb = written / 1e12
+        floor = min(mx, max(base, int(SETTLE_S_PER_TB * tb)))
+        if not self.d.cluster_samples:
+            self.log("The cluster's live figures are not available here, so the wait before reads is the plan's "
+                     f"write-to-read cool-down ({base} s)", "info")
+            return await self._cool(base, "between write and read")
+        self.log(f"Waiting for the cluster to settle before reads: {tb:,.1f} TB were written since the last wait, so at "
+                 f"least {floor} s, then until VMS shows the cluster near idle (under {SETTLE_IDLE_GBS:g} GB/s and "
+                 f"{SETTLE_IDLE_IOPS:,} IOPS for {SETTLE_IDLE_S} s); at most {mx} s", "step")
+        prev = dict(self.stage)
+        t0 = time.time()
+        self.stage = {**prev, "cool_until": t0 + mx, "settle": {"min_until": t0 + floor, "bw": None, "iops": None}}
+        idle_since, last, fails, ok_once, why = None, None, 0, False, ""
+        try:
+            while not self._stop and not self._skip:
+                now = time.time()
+                try:
+                    smp = [x for x in await self.d.cluster_samples(now - 40, now) if x.get("ts")]
+                    if smp:
+                        ok_once = True
+                        s = smp[-1]
+                        last = ((s.get("rd_bw") or 0) + (s.get("wr_bw") or 0),
+                                (s.get("rd_iops") or 0) + (s.get("wr_iops") or 0))
+                        idle = last[0] / 1e9 < SETTLE_IDLE_GBS and last[1] < SETTLE_IDLE_IOPS
+                        idle_since = (idle_since or now) if idle else None
+                        self.stage["settle"] = {**self.stage.get("settle", {}), "bw": round(last[0] / 1e9, 2),
+                                                "iops": round(last[1]), "idle_s": round(now - idle_since) if idle_since else 0}
+                except Exception as e:  # noqa: BLE001
+                    fails += 1
+                    if fails >= 3 and not ok_once:
+                        why = f"{type(e).__name__}"
+                        break
+                if now - t0 >= floor and idle_since and now - idle_since >= SETTLE_IDLE_S:
+                    break
+                if now - t0 >= mx:
+                    break
+                await asyncio.sleep(5)
+        finally:
+            took = time.time() - t0
+            self._cooled += took
+            self.stage = {k: v for k, v in self.stage.items() if k not in ("cool_until", "settle")}
+            if self.stage.get("ends_at"):
+                self.stage["ends_at"] += took
+        if why:
+            self.log(f"The cluster's live figures could not be read ({why}: {fails} tries) - waiting the plan's "
+                     f"write-to-read cool-down instead", "warn")
+            return await self._cool(max(0, base - int(took)), "between write and read")
+        seen = f"{last[0] / 1e9:.2f} GB/s and {last[1]:,.0f} IOPS on the cluster (VMS)" if last else "no VMS figures"
+        if self._stop or self._skip:
+            return
+        if idle_since and time.time() - idle_since >= SETTLE_IDLE_S:
+            self.log(f"Cluster settled: waited {took:.0f} s before reads; last {seen}", "ok")
+        else:
+            self.log(f"Waited the longest {took:.0f} s before reads; the cluster still showed {seen}, so other work on "
+                     "it may lower the reads", "warn")
+
     def _dataset(self, p: str, n_clients: int) -> dict:
         """Large shared files (objects for S3): any thread count on any client can read them. Manual elbencho
         settings: the plan's number of files and size per file."""
@@ -1746,7 +1894,8 @@ class Workbench:
         plan = self.cluster.get("dataset") or advisor.dataset_plan(
             None, hw.get("dboxes") or hw.get("eboxes"), n_clients, None, self.cluster.get("quota_free"),
             len(enabled(self.settings)))
-        files, size_g = dataset_layout(int(plan["bytes"]), n_clients)
+        auto_files = int((self.settings.get("elbencho") or {}).get("auto_files") or 0)
+        files, size_g = dataset_layout(int(plan["bytes"]), n_clients, auto_files)
         return {"files": files, "size_g": size_g, "bytes": files * size_g * GiB, "target": plan["target"],
                 "capped_by": plan.get("capped_by"), "warning": plan.get("warning") or ""}
 
@@ -1879,10 +2028,15 @@ class Workbench:
         if not self.d.cluster_samples:
             return
         seen: set = set()
+        fails = 0
         while True:
             try:
                 now = time.time()
-                for smp in await self.d.cluster_samples(now - 60, now):
+                got = await self.d.cluster_samples(now - 60, now)
+                if fails:
+                    self.log(f"Cluster live figures are back (they could not be read {fails} time(s) before)", "ok")
+                    fails = 0
+                for smp in got:
                     if smp["t"] in seen:
                         continue
                     seen.add(smp["t"])
@@ -1892,9 +2046,14 @@ class Workbench:
             except asyncio.CancelledError:
                 raise
             except Exception as e:  # noqa: BLE001
-                if not getattr(self, "_cl_warned", False):
-                    self._cl_warned = True
-                    self.log(f"Cluster live figures not available: {type(e).__name__}: {e}", "warn")
+                fails += 1
+                if fails == 1:
+                    why = ("the laptop could not open a connection to the VMS in time - a network problem between "
+                           "this laptop and the VMS (VPN, firewall, a busy management network), not the cluster's "
+                           "load" if "ConnectTimeout" in type(e).__name__ or "ConnectError" in type(e).__name__
+                           else f"{e}".strip() or "no answer")
+                    self.log(f"Cluster live figures not available: {type(e).__name__} - {why}. Trying again every "
+                             "10 s; the log says when they are back", "warn")
             await asyncio.sleep(10)
 
     async def _round(self, p: str, area: str, cfg: dict, sessions: list, ds: dict, timelimit: int | None,
@@ -1920,6 +2079,8 @@ class Workbench:
                             input=f"export AWS_ACCESS_KEY_ID={shlex.quote(s3['access'])}\n"
                                   f"export AWS_SECRET_ACCESS_KEY={shlex.quote(s3['secret'])}\n", timeout=15)
         cpu0 = await self._cpu(sessions)
+        pc0 = await self._port_counters(sessions) if p != "s3" else {}
+        pt0 = time.time()
 
         async def post(run: dict) -> None:
             run["workbench"] = {"proto": p, "area": area, "round": n, "label": label, "cfg": dict(cfg),
@@ -1968,6 +2129,11 @@ class Workbench:
             self._busy.append(coord)
         rd["end"] = time.time()
         cpu1 = await self._cpu(sessions)
+        if pc0:
+            pc1 = await self._port_counters(sessions)
+            secs = time.time() - pt0
+            wr = area.startswith("write") or area == "dataset"
+            rd["ports"] = {n: port_rates(pc0.get(n) or {}, pc1.get(n) or {}, secs, wr) for n in pc1 if pc1.get(n)}
         rd["cpu"] = {k: round(100 * (cpu1[k][0] - cpu0[k][0]) / max(1, cpu1[k][1] - cpu0[k][1]))
                      for k in cpu1 if cpu0.get(k) and cpu1.get(k)}
         op = "WRITE" if (area.startswith("write") or area == "dataset") else "READ"
@@ -1983,19 +2149,43 @@ class Workbench:
         rd.update(status="done", gbs=round(mib * 1048576 / 1e9, 3), iops=round(iops))
         rd["value"] = rd["iops"] if area.endswith("iops") else rd["gbs"]
         rd["lat"] = row.get("latency")
+        if area.startswith("write") or area == "dataset":
+            wr = self.__dict__.setdefault("_written", {})
+            wr[p] = wr.get(p, 0) + rd["gbs"] * 1e9 * max(0.0, rd["end"] - rd["start"])
+        self._port_notes(p, rd)
         rd["limit"] = self._diagnose(p, area, rd, len(sessions))
         if not live["n"]:          # no live CSV: draw the round as a plateau at its average
             for tt in (rd["start"], rd["end"]):
                 self._point("client", tt, rd["gbs"], rd["iops"])
         shown = fmt_target(area, rd["value"]) if area in AREAS else f"{rd['gbs']:g} GB/s"
         lt = rd.get("lat") or {}
+        pts = rd.get("ports") or {}
         self.log(f"Round {n}: {shown}"
+                 + ("".join(f" · {c}: " + ", ".join(f"{d} {v:g} GB/s" for d, v in r.items()) for c, r in pts.items() if r)
+                    if pts else "")
                  + (f" · latency average {lat_text(lt.get('avg'))}, p99 {lat_text(lt.get('p99'))}" if lt.get("avg") is not None else "")
                  + (f" · CPU {max(rd['cpu'].values())} %" if rd.get("cpu") else "") + f" · {rd['limit']}", "ok")
         return rd
 
+    def _port_notes(self, p: str, rd: dict) -> None:
+        """Warn (once per machine and protocol) when a data port carried almost nothing in a round with real traffic."""
+        said = self.__dict__.setdefault("_ports_said", set())
+        for name, rates in (rd.get("ports") or {}).items():
+            devs = self._data_ports(name)
+            idle = idle_ports(rates, devs)
+            if not idle or (p, name) in said:
+                continue
+            said.add((p, name))
+            busy = max(rates, key=rates.get)
+            self.log(f"{name}: data port {', '.join(idle)} carried almost nothing in round {rd['n']} "
+                     f"({', '.join(f'{d} {rates[d]:g} GB/s' for d in devs if d in rates)}) - this machine sends and "
+                     f"receives through {busy} only, so it tops out at one port's speed. Check that localports lists "
+                     "every data port (Network and mounts › Data ports), that ARP is set there, and that each port is "
+                     "up with an address on the data network", "warn")
+
     def _diagnose(self, p: str, area: str, rd: dict, n: int) -> str:
-        """What most likely limits this round."""
+        """What most likely limits this round. Measured limits first (each data port's traffic, client CPU, QoS);
+        a comparison with the cluster's expected figure is called an estimate, never a measurement."""
         qos = self.cluster.get("qos") or {}
         cpu = max((rd.get("cpu") or {}).values() or [0])
         if area.endswith("iops"):
@@ -2008,16 +2198,25 @@ class Workbench:
         qk = "max_reads_bw_mbps" if area.startswith("read") else "max_writes_bw_mbps"
         if qos.get(qk) and advisor.qos_limited(rd["gbs"], qos[qk] / 1000):
             return "QoS limit"
+        for name, rates in (rd.get("ports") or {}).items():       # measured: a data port near its line speed
+            nics = {q.get("dev"): q for q in (self.facts.get(name) or {}).get("nics") or []}
+            for d, v in sorted(rates.items(), key=lambda kv: -kv[1]):
+                sp = (nics.get(d) or {}).get("speed")
+                if sp and v >= 0.85 * sp / 8000:
+                    idle = idle_ports(rates, self._data_ports(name))
+                    return (f"{name}'s data port {d} ({v:g} of {sp / 8000:g} GB/s, measured)"
+                            + (f" - {', '.join(idle)} carried almost nothing" if idle else ""))
         speeds = [(f.get("route") or {}).get("speed") for f in self.facts.values()]
         nic = min([x for x in speeds if x] or [0]) / 8000        # GB/s of the slowest client NIC
-        if nic and rd["gbs"] / max(1, n) >= 0.85 * nic:
+        if nic and rd["gbs"] / max(1, n) >= 0.85 * nic and not rd.get("ports"):
             return f"clients' network ({rd['gbs'] / max(1, n):.1f} of {nic:g} GB/s per client)"
         if cpu >= 85:
             return f"client CPU ({cpu} %)"
         exp = self.d.expected() or {}
         e = exp.get("read_gbps" if area.startswith("read") else "write_gbps")
         if e and 0.9 * float(e) <= rd["gbs"] <= 1.1 * float(e):
-            return f"cluster (at {rd['gbs'] / float(e) * 100:.0f} % of its expected {float(e):g} GB/s)"
+            return (f"probably the cluster: at {rd['gbs'] / float(e) * 100:.0f} % of its expected {float(e):g} GB/s "
+                    "(an estimate from the Performance report settings, not measured)")
         if e and rd["gbs"] > 1.1 * float(e):
             return (f"nothing saturated yet - already {rd['gbs'] / float(e) * 100:.0f} % of the expected "
                     f"{float(e):g} GB/s (the Performance report's expected figure is too low)")
@@ -2089,8 +2288,10 @@ class Workbench:
                 last = self.rounds[-1]["area"] if self.rounds and self.rounds[-1].get("proto") == p else ""
                 if last and last != a:          # the same area: its first trial does the between-rounds cool-down
                     switch = (last.startswith("write") or last == "dataset") and a.startswith("read")
-                    await self._cool(s["cooldown"]["rw" if switch else "round"],
-                                     "between write and read" if switch else "between areas")
+                    if switch:
+                        await self._settle(p)
+                    else:
+                        await self._cool(s["cooldown"]["round"], "between areas")
                 share = self._left(end) / max(1, len(todo) - k)
                 if minutes_for(s, p, a):        # a test plan's goal has its own time
                     share = minutes_for(s, p, a) * 60
@@ -2296,19 +2497,45 @@ class Workbench:
             if rd is None:
                 break
             confirms += 1
+        from .plans import steady, CONSISTENT_PCT     # here, not at the top: plans imports this module
+        # 2.1.17: rounds at the kept settings that disagree: up to EXTRA_CONFIRM more rounds, so a clear outlier can be
+        # told apart and left out, and the figure rests on rounds that agree
+        extra = 0
         r = self.results.get(p, {}).get(a)
+        while r and r.get("kept") and extra < advisor.EXTRA_CONFIRM and not self._stop and not self._skip:
+            st = steady(self.rounds, p, a, r["kept"]["cfg"])
+            if st["value"] is None or st["consistent"] or not st["repeat"]:
+                break
+            extra += 1
+            self.log(f"Why · the rounds at the kept settings varied {st['spread_pct']:g} % (more than "
+                     f"{CONSISTENT_PCT:g} %) - one more round at the same settings to check (extra {extra} of "
+                     f"{advisor.EXTRA_CONFIRM})", "why")
+            if await trial(best_cfg, "confirm", f"kept settings again (extra check {extra} of {advisor.EXTRA_CONFIRM})",
+                           force=True) is None:
+                break
         if r and r.get("kept"):
-            from .plans import steady     # here, not at the top: plans imports this module
             st = steady(self.rounds, p, a, r["kept"]["cfg"])
             r["steady"] = st
+            for o in st.get("outliers") or []:
+                for x in self.rounds:
+                    if x.get("n") == o["n"]:
+                        x["outlier"] = True
+                self.log(f"Why · round {o['n']} ({fmt_target(a, o['value'])}) is {o['off_pct']:g} % "
+                         f"{'below' if o['value'] < (st['value'] or 0) else 'above'} the other rounds at the same "
+                         "settings - left out of the steady figure as an outlier. Something else changed during that "
+                         "round (other work on the cluster, the network, the clients)", "why")
             r["reached"] = bool(st["value"] is not None and tgt and st["value"] >= float(tgt))
+            r["consistent"] = st["consistent"]
             k = r["kept"]["cfg"]
             self.log(f"{PROTOS[p]} {AREAS[a][0]}: steady {fmt_target(a, st['value']) if st['value'] is not None else '?'} "
                      f"(median of {st['n']} round(s) at threads {k['threads']}, queue depth {k.get('iodepth', 1)}, "
                      f"block size {k['block']}"
                      + (f", varied {st['spread_pct']:g} %" if st["spread_pct"] is not None else ", not confirmed")
+                     + (f", {len(st['outliers'])} outlier(s) left out" if st.get("outliers") else "")
                      + f") · best single round {fmt_target(a, r['best']['value'])} · limit: {r['kept']['limit']}"
-                     + (" · target reached" if r["reached"] else ""), "ok")
+                     + ((" · target reached" if st["consistent"] else
+                         f" · target reached, but not consistent (the rounds varied more than {CONSISTENT_PCT:g} %)")
+                        if r["reached"] else ""), "ok")
 
     def _nconnect(self, p: str) -> int:
         m = re.search(r"nconnect=(\d+)", self._options(p))
@@ -2414,8 +2641,10 @@ class Workbench:
             if k:
                 prev = areas_[k - 1]
                 switch = (prev.startswith("write")) and a.startswith("read")
-                await self._cool(self.settings["cooldown"]["rw" if switch else "round"],
-                                 "between write and read" if switch else "between areas")
+                if switch:
+                    await self._settle(p)
+                else:
+                    await self._cool(self.settings["cooldown"]["round"], "between areas")
             vals = []
             for i in range(AB_ROUNDS):
                 if self._stop:
@@ -2443,19 +2672,26 @@ class Workbench:
         if not out:
             await self._remount(p, sessions, cur)
             return
-        mean = sum(ratios) / len(ratios)
+        mean = sum(ratios) / len(ratios)            # the other setting against the current one, averaged
         switch_to_other = mean >= IMPROVE
         win_on = (not has) if switch_to_other else has
+        cur_w, oth_w = ("with" if has else "without"), ("without" if has else "with")
+        gain = round((mean - 1) * 100 if switch_to_other else (1 / mean - 1) * 100, 1) if mean else None
         for ab in out.values():
             ab["kept"] = "with" if win_on else "without"
         self.spread_ab = {"proto": p, "winner": "with" if win_on else "without", "areas": out,
-                          "changed": switch_to_other}
+                          "changed": switch_to_other, "gain_pct": gain,
+                          "clear": bool(switch_to_other or mean <= 1 / IMPROVE)}
         if switch_to_other:
-            self.log(f"{PROTOS[p]}: {'with' if win_on else 'without'} spread_reads,spread_writes is faster - the plan's "
-                     "next run mounts that way", "ok")
+            self.log(f"{PROTOS[p]}: {oth_w} spread_reads,spread_writes is faster (+{gain:g} % on average) - the "
+                     "plan's next run mounts that way", "ok")
+        elif mean <= 1 / IMPROVE:
+            self.log(f"{PROTOS[p]}: {cur_w} spread_reads,spread_writes is faster (+{gain:g} % on average) - keeping "
+                     f"{cur_w} them; remounting as before", "ok")
+            await self._remount(p, sessions, cur)
         else:
-            self.log(f"{PROTOS[p]}: no clear gain (under 3 % on average) - keeping "
-                     f"{'with' if has else 'without'} spread_reads,spread_writes; remounting as before", "info")
+            self.log(f"{PROTOS[p]}: no clear difference (under 3 % on average either way) - keeping {cur_w} "
+                     "spread_reads,spread_writes; remounting as before", "info")
             await self._remount(p, sessions, cur)
 
     # ---- restore

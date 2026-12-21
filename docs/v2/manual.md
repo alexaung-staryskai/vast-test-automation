@@ -274,7 +274,7 @@ The mount settings in plain words:
 | S3 | Object access over HTTP. Nothing to mount. | |
 | **Paths per machine (nconnect)** | How many TCP connections one mount uses. One connection carries about 2.5 GB/s, so a fast network card needs several. | 8 per 100 Gb card. The Linux client allows at most 16; the VAST NFS driver allows up to 64. |
 | Multipath (**remoteports**, **Use all VIPs**) | With the VAST NFS driver, one mount uses every address of the pool, so every CNode does work. Without it, one mount talks to one CNode. | On, when every machine has the VAST NFS driver |
-| Every data port (**localports**) | With the VAST NFS driver, a mount sends its connections out of each listed data port of the machine. Without it, a machine uses one port, so a machine with two 200 Gb ports stops at about one port's speed (about 22 GB/s). Each machine's data ports are found right before it mounts (ip -br addr, ibdev2netdev, ip route get) and shown in its console; the run log shows each machine's final mount command; to keep them fixed, use Network and mounts › Data ports: **Find data ports** fills each machine's box and **Save data ports** keeps them, and a saved value wins (empty a box and save to go back to finding them at every mount). The machine also needs ARP set for several ports (over TCP and RDMA): **Set ARP** on Data ports shows the exact sysctl commands and runs them after you confirm, and **Remove ARP** puts the old values back. Over TCP it needs source-based routing as well. On RDMA it lists each machine's interface names (e.g. ens3f0np0~ens3f1np1, the cards whose RDMA port is Up); nconnect is at least 16 per port. | On, when every machine has two or more data ports and the VAST NFS driver |
+| Every data port (**localports**) | With the VAST NFS driver, a mount sends its connections out of each listed data port of the machine. Without it, a machine uses one port, so a machine with two 200 Gb ports stops at about one port's speed (about 22 GB/s). Each machine's data ports are found right before it mounts (ip -br addr, ibdev2netdev, ip route get) and shown in its console; the run log shows each machine's final mount command; to keep them fixed, use Network and mounts › Data ports: **Find data ports** fills each machine's box and **Save data ports** keeps them (**Apply local ports** does both in one click), and a saved value wins (empty a box and save to go back to finding them at every mount). The machine also needs ARP set for several ports (over TCP and RDMA): **Set ARP** on Data ports shows the exact sysctl commands and runs them after you confirm, and **Remove ARP** puts the old values back. Over TCP it needs source-based routing as well. On RDMA it lists each machine's interface names (e.g. ens3f0np0~ens3f1np1, the cards whose RDMA port is Up); nconnect is at least 16 per port. | On, when every machine has two or more data ports and the VAST NFS driver |
 | **spread_reads, spread_writes** | Lets the reads and writes of one file use all connections. NFSv3 only. | On for NFSv3 with the driver; a plan can measure both (section 4.4) |
 | **Read-ahead (KB)** | How much the machine reads ahead for big files. Only buffered reads use it. | 4096 or more; the app uses 16384 |
 
@@ -362,6 +362,18 @@ sizes, 1 buffered round, and at least 2 rounds at the best settings for a steady
 In the Rounds tables (Live run, and each goal's result page), the baseline round is highlighted in amber. A blue
 **spread_reads + spread_writes** mark shows the rounds whose NFS mount had those options, and a **comparison** mark
 shows the rounds of the with / without spread_reads and spread_writes comparison.
+
+From 2.1.17 the tuner checks that the rounds at the kept settings agree. When they differ by more than 10 %, it runs
+up to 2 more rounds at the same settings. With 4 or more rounds, a round more than 20 % from the middle of the others
+is left out of the steady figure and marked **outlier**. A goal whose rounds still vary more than 10 % shows **met,
+not consistent**. Each round also shows each machine's data-port traffic under Limited by, measured on the machine;
+a port that carried almost nothing is shown in red and named in the log.
+
+Before reads that follow writes, a run waits for the cluster to settle: at least 30 s per TB written (the cluster
+moves new writes to flash in the background), then until VMS shows the cluster near idle, at most the plan's
+**Longest wait for the cluster to settle before reads** (600 s by default, under More settings). Live run shows the
+wait and the cluster's current figures. **Files in the dataset** in the elbencho settings card sets how many files
+the Auto dataset uses (0 = automatic).
 
 **Recommended minimum time per goal:**
 

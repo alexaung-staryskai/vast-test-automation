@@ -54,7 +54,7 @@
     return Math.round(m + cool / 60 + abMinutes(plan));
   }
   /* elbencho settings (manual mode): what each field starts at; the server checks the same ranges */
-  const ELB = { iodepth: 4, size_g: 40, block: '1m', threads: 256, direct: true, rand: false, files: 100, prefix: 'file', blockvarpct: 100 };
+  const ELB = { iodepth: 4, size_g: 40, block: '1m', threads: 256, direct: true, rand: false, files: 100, prefix: 'file', blockvarpct: 100, auto_files: 0 };
   const AB_ROUNDS = 3;            // spread_reads,spread_writes comparison: rounds with the other setting, per goal
   const GiB = 1024 ** 3;
   const bytesTxt = (b) => b >= 1024 ** 4 ? V2.fmt.num(b / 1024 ** 4, 2) + ' TiB' : V2.fmt.num(b / GiB, 0) + ' GiB';
@@ -439,6 +439,8 @@
             <span class="hint">${t('Direct I/O (O_DIRECT): skips the page cache of each machine, so the result shows what the storage delivers, not the machine\'s memory.')}</span></label>
           <label class="fld" style="justify-content:center"><span><input type="checkbox" data-f="settings.elbencho.rand" ${e.rand ? V2.raw('checked') : ''} ${dis}> --rand</span>
             <span class="hint">${t('Read or write at random places in each file (lined up to the block size) instead of from start to end.')}</span></label></div>
+        ${!man ? h`<div class="form" style="margin-top:10px"><label class="fld" data-opt="settings.elbencho.auto_files">${t('Files in the dataset')}<input class="in" type="number" min="0" max="4096" data-f="settings.elbencho.auto_files" value="${num(e.auto_files || 0)}">
+          <span class="hint">${t('0: automatic (16, or 8 per machine). More files spread the reads over more of the cluster; 64 to 128 often read faster with many threads. The dataset size stays the same, so each file gets smaller.')}</span></label></div>` : ''}
         ${man ? h`<div id="elbLive" class="small" style="margin-top:10px;display:grid;gap:4px">${elbLive()}</div>` : ''}
         ${man && plan.goals.some((g) => /iops$/.test(g.area)) && !/k$/.test(e.block) ? h`<div class="small" style="color:var(--amber);margin-top:6px">${t('IOPS goals usually use small blocks such as 4k; these settings apply to every goal.')}</div>` : ''}
         <h3 class="h" style="margin-top:14px;display:flex;gap:10px;flex-wrap:wrap;align-items:center">${t('Command')} ${V2.cmdAllButtons()}</h3><div id="elbCmd">${elbCmds()}</div>
@@ -522,7 +524,9 @@
             <label class="fld" data-opt="settings.round_seconds">${t('Round length (seconds)')}<input class="in" type="number" min="15" max="3600" data-f="settings.round_seconds" value="${s.round_seconds}"><span class="hint">${t('Each tuning round runs this long; 60 s or more gives steady figures.')}</span><span class="hint" id="roundsNote">${roundsNote(plan)}</span></label>
             <label class="fld" data-opt="settings.cooldown.round">${plan.tool === 'fio' ? t('Cool-down between goals (s)') : t('Cool-down between rounds (s)')}<input class="in" type="number" min="0" data-f="settings.cooldown.round" value="${num(s.cooldown && s.cooldown.round)}"></label>
             <label class="fld" data-opt="settings.cooldown.rw">${t('Cool-down from write to read (s)')}<input class="in" type="number" min="0" data-f="settings.cooldown.rw" value="${num(s.cooldown && s.cooldown.rw)}"><span class="hint">${t('Lets the cluster finish writing before reads are measured.')}</span></label>
-            <label class="fld" data-opt="settings.cooldown.proto">${t('Cool-down between protocols (s)')}<input class="in" type="number" min="0" data-f="settings.cooldown.proto" value="${num(s.cooldown && s.cooldown.proto)}"></label></div>
+            <label class="fld" data-opt="settings.cooldown.proto">${t('Cool-down between protocols (s)')}<input class="in" type="number" min="0" data-f="settings.cooldown.proto" value="${num(s.cooldown && s.cooldown.proto)}"></label>
+            ${plan.tool !== 'fio' ? h`<label class="fld" data-opt="settings.cooldown.settle_max">${t('Longest wait for the cluster to settle before reads (s)')}<input class="in" type="number" min="0" max="3600" data-f="settings.cooldown.settle_max" value="${num(s.cooldown && s.cooldown.settle_max != null ? s.cooldown.settle_max : 600)}">
+              <span class="hint">${t('Before reads that follow writes, the run waits at least 30 s per TB written (the cluster moves new writes to flash in the background), then until VMS shows the cluster near idle, at most this long. 0: only the cool-down above.')}</span></label>` : ''}</div>
           ${['nfs3', 'nfs4'].map((p) => h`<h3 class="h" style="margin-top:18px">${V2.protoLabel(p)}</h3><div class="form">
             <label class="fld" data-opt="settings.${p}.path">${t('Mount point on the machines')}<input class="in mono" data-f="settings.${p}.path" value="${(s[p] || {}).path || ''}"><span class="hint">${t('An empty folder the test mounts and removes again.')}</span></label>
             <label class="fld" data-opt="settings.${p}.read_ahead_kb">${t('Read-ahead (KB)')}<input class="in" type="number" min="0" data-f="settings.${p}.read_ahead_kb" value="${num((s[p] || {}).read_ahead_kb)}"><span class="hint">${t('How much the machine reads ahead for big files; 16384 is a good start.')}</span></label>

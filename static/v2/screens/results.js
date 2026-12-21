@@ -560,7 +560,7 @@ tr.rs-steady td:first-child{box-shadow:inset 3px 0 0 var(--cyan)}
         const s = (j.summary || []).find((x) => x.operation === (/^write/.test(r.area) ? 'WRITE' : 'READ')) || (j.summary || [])[0], tot = s && s.totals_last_done;
         const gbs = tot && tot['Throughput MiB/s'] != null ? tot['Throughput MiB/s'] * 1048576 / 1e9 : null, iops = tot ? tot.IOPS : null;
         rounds.push({ n: w.round, cfg: w.cfg, label: w.label, value: /iops/.test(r.area) ? iops : gbs, status: j.status === 'done' ? 'done' : j.status, run_id: j.run_id, cpu: null, lat: (s && s.latency) || null,
-          kind: w.kind || '', spread: w.spread || null });
+          kind: w.kind || '', spread: w.spread || null, ports: null });
       } catch (e) { /* skip */ }
     }));
     rounds.sort((p, q) => (p.n || 0) - (q.n || 0));

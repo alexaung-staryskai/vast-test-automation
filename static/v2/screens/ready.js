@@ -1392,9 +1392,9 @@
       const dirty = cl.filter((c) => lpOf(c.name) !== saved(c.name)).length;
       V2.set(box, h`<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><h2 style="flex:1">${t('Data ports')}</h2>
           ${dirty ? pill('warn', t('{0} unsaved', dirty)) : ''}
-          <button class="btn sm" id="lpFind">${t('Find data ports')}</button><button class="btn sm" id="lpSave"${dirty ? '' : raw(' disabled')}>${t('Save data ports')}</button>
+          <button class="btn sm" id="lpFind">${t('Find data ports')}</button><button class="btn sm pri" id="lpApply" title="${t('Reads each machine\'s data ports now, puts them in its box and saves them in one step.')}">${t('Apply local ports')}</button><button class="btn sm" id="lpSave"${dirty ? '' : raw(' disabled')}>${t('Save data ports')}</button>
           <button class="btn sm" data-arp="set" data-arpall="1">${t('Set ARP on all')}</button><button class="btn sm" data-arp="remove" data-arpall="1">${t('Remove ARP on all')}</button></div>
-        <p class="small muted">${t('An empty box means: the app finds that machine\'s data ports right before every mount (ip -br addr, ibdev2netdev, ip route get to the first address) and shows them in the run log. Find data ports reads the machines now and fills the boxes; click Save data ports to keep those ports, and a saved value is used as it is from then on. To go back to finding them at every mount, empty the box and save.')}</p>
+        <p class="small muted">${t('An empty box means: the app finds that machine\'s data ports right before every mount (ip -br addr, ibdev2netdev, ip route get to the first address) and shows them in the run log. Find data ports reads the machines now and fills the boxes; click Save data ports to keep those ports, and a saved value is used as it is from then on. Apply local ports does both in one click. To go back to finding them at every mount, empty the box and save.')}</p>
         <div style="overflow-x:auto"><table style="margin-top:8px"><thead><tr><th scope="col">${t('Machine')}</th><th scope="col">${t('Data ports (localports)')}</th><th scope="col">${t('Found on the machine')}</th><th scope="col">ARP</th></tr></thead>
         <tbody>${cl.map((c) => { const f = lpFound[c.name]; const v = lpOf(c.name);
           const other = f && f.suggested && v && v !== f.suggested;     // the box holds something else: offer the found value
@@ -1424,6 +1424,20 @@
         drawPorts(); drawSettings();
         if (filled) V2.toast(t('Found data ports filled in for {0} machine(s). Click Save data ports to keep them.', filled), 'ok');
         if (kept) V2.toast(t('{0} machine(s) already have other ports in their box: use the Use button to take the found ones.', kept));
+      });
+      /* 2.1.17: Find, fill every box with the found ports and save, in one click */
+      $('#lpApply').onclick = (e) => busy(e.currentTarget, t('Reading the machines…'), async () => {
+        const r = await V2.post('/api/v2/localports/detect', { clients: cl.map((c) => c.name) }).catch(() => null);
+        const done = [], none = [];
+        for (const c of (r && r.clients) || []) {
+          lpFound[c.name] = c;
+          if (!c.suggested) { none.push(c.name); continue; }
+          try { LP = await V2.put('/api/v2/localports', { client: c.name, localports: c.suggested }); delete lpEdits[c.name]; done.push(c.name); } catch (err) { none.push(c.name); }
+        }
+        ES = await V2.get('/api/elbencho-settings', q).catch(() => ES);
+        drawPorts(); drawSettings();
+        if (done.length) V2.toast(t('localports applied and saved for {0}. The next mount uses them.', done.join(', ')), 'ok');
+        if (none.length) V2.toast(t('Nothing applied for {0}: fewer than two data ports were found there.', none.join(', ')));
       });
       $('#lpSave').onclick = (e) => busy(e.currentTarget, t('Saving…'), async () => {
         for (const [n, v] of Object.entries(lpEdits)) {

@@ -4,6 +4,38 @@ The app's version is in [`VERSION`](VERSION) and shows next to the title in the 
 Bump it with every change you push: **major** for changes that break existing sites or configs,
 **minor** for new features, **patch** for fixes and docs.
 
+## 2.1.17
+Tuner fixes from a live run (writes faster than reads, a round far off the others, one data port per machine), an
+automatic wait for the cluster to settle before reads, the dataset's number of files, and **Apply local ports**.
+
+- **Bug: the spread_reads/spread_writes verdict.** After measuring +6.6 % (write) and +7.1 % (read) with them, the
+  log said "no clear gain (under 3 % on average)". The decision was right (it kept them); the words were wrong. It
+  now says which setting is faster and by how much, or "no clear difference" when it is under 3 % either way.
+- **Bug: a round far off the others counted toward "target reached".** When the rounds at the kept settings
+  disagree by more than 10 %, the tuner runs up to 2 more rounds at the same settings. With 4 or more rounds, a
+  round more than 20 % from the middle of the others is left out of the steady figure, named in a Why line and
+  marked **outlier** in the Rounds table (at least 3 rounds always stay). A goal whose rounds still vary more than
+  10 % shows **met, not consistent** instead of **met**.
+- **Each data port's traffic, measured.** Every round reads each machine's data-port counters before and after
+  (InfiniBand counters for RDMA, the kernel's counters otherwise) and shows GB/s per port in the log and under
+  Limited by. A port that carries almost nothing while another carries real traffic is a warning, once per machine.
+  "Limited by" names a port only when it was measured near its line speed.
+- **Wait for the cluster to settle before reads (automatic in Run test plan).** Before reads that follow writes,
+  the run waits at least 30 s per TB written since the last wait (the cluster moves new writes to flash in the
+  background, which the VMS front-end figures don't show), then until VMS shows the cluster near idle (under
+  0.5 GB/s and 2,000 IOPS for 20 s), at most **Longest wait for the cluster to settle before reads** (600 s by
+  default, under More settings). Live run shows the wait with the cluster's current figures; the log says how long
+  it waited and what it saw. Without VMS figures it waits the plan's write-to-read cool-down and says so.
+- **"Limited by the cluster" is called an estimate.** Comparing with the Performance report's expected figure now
+  reads "probably the cluster: … (an estimate from the Performance report settings, not measured)".
+- **The cluster's live figures.** A ConnectTimeout means the laptop could not open a connection to the VMS in time
+  (VPN, firewall, a busy management network). The log says so, keeps trying every 10 s and says when they are back.
+- **Files in the dataset (Auto).** The elbencho settings card has **Files in the dataset** (0 = automatic: 16, or
+  8 per machine). The dataset size stays the same, so more files means smaller files.
+- **Apply local ports** (Network and mounts › Data ports, right of Find data ports): reads each machine's data
+  ports, puts them in its box and saves them, in one click.
+- English only (other languages held until all bugs are fixed).
+
 ## 2.1.16
 The Rounds tables mark the rounds that ran with spread_reads and spread_writes and highlight each goal's baseline
 round.

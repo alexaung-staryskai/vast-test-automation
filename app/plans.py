@@ -203,7 +203,8 @@ def settings_clean(s: dict, errs: list[str]) -> dict:
         out_s["round_seconds"] = 60
     cd = dict(wbm.DEFAULTS["cooldown"])
     names = {"round": "Cool-down between rounds (s)", "rw": "Cool-down between writing and reading (s)",
-             "proto": "Cool-down between protocols (s)"}
+             "proto": "Cool-down between protocols (s)",
+             "settle_max": "Longest wait for the cluster to settle before reads (s)"}
     for k, v in _dict(s.get("cooldown"), "Cool-downs", errs).items():
         if k not in cd:
             continue
@@ -323,21 +324,39 @@ def workbench_settings(plan: dict) -> dict:
     return raw
 
 
+OUTLIER_PCT = 20.0      # 2.1.17: a round this far (%) from the median of the other rounds at the same settings
+CONSISTENT_PCT = 10.0   # the rounds counted for a steady figure agree within this (% of the highest)
+
+
 def steady(rounds: list[dict], proto: str, area: str, best_cfg: dict | None) -> dict:
     """The steady figure: the median of the finished rounds that used the tuner's kept settings (best_cfg) and only
     those, so a dropped setting is never the reported figure. The tuner runs the kept settings at least 3 times;
     with fewer than 3 such rounds the figure is "not confirmed": spread_pct is None (not 0.0) and repeat is False.
     Without kept settings there is no steady figure."""
+    none = {"value": None, "n": 0, "spread_pct": None, "repeat": False, "outliers": [], "consistent": False}
     if not best_cfg:
-        return {"value": None, "n": 0, "spread_pct": None, "repeat": False}
-    vals = [r["value"] for r in rounds if r.get("proto") == proto and r.get("area") == area and r.get("value") is not None
+        return none
+    rows = [r for r in rounds if r.get("proto") == proto and r.get("area") == area and r.get("value") is not None
             and r.get("status", "done") == "done" and r.get("cfg") == best_cfg]
-    if not vals:
-        return {"value": None, "n": 0, "spread_pct": None, "repeat": False}
+    if not rows:
+        return none
+    # 2.1.17: with 4 or more rounds, a round more than OUTLIER_PCT % from the median of the others is left out, as
+    # long as at least 3 rounds stay and no more than a third are left out
+    out = []
+    if len(rows) >= 4:
+        for r in rows:
+            m = statistics.median([x["value"] for x in rows if x is not r])
+            if m and abs(r["value"] - m) / m * 100 > OUTLIER_PCT:
+                out.append({"n": r.get("n"), "value": r["value"], "off_pct": round(abs(r["value"] - m) / m * 100, 1)})
+        if len(rows) - len(out) < 3 or len(out) > len(rows) // 3:
+            out = []
+    gone = {o["n"] for o in out}
+    vals = [r["value"] for r in rows if r.get("n") not in gone or r.get("n") is None]
     n = len(vals)
     spread = round((max(vals) - min(vals)) / max(vals) * 100, 1) if n >= 3 and max(vals) else None
     return {"value": round(statistics.median(vals), 3 if unit(area) != "IOPS" else 0), "n": n,
-            "spread_pct": spread, "repeat": n >= 3}
+            "spread_pct": spread, "repeat": n >= 3, "outliers": out,
+            "consistent": spread is not None and spread <= CONSISTENT_PCT}
 
 
 def steady_lat(rounds: list[dict], proto: str, area: str, best_cfg: dict | None) -> dict | None:
@@ -818,6 +837,7 @@ class PlanRunner:
             best = res.get("best") or {}
             kept = res.get("kept") or {}        # the tuner's kept settings (never a dropped one)
             st = steady(wb.rounds, r["protocol"], r["area"], kept.get("cfg"))
+            r.update(consistent=st.get("consistent"), outliers=st.get("outliers") or [])
             r.update(best=best.get("value"), value=st["value"], steady_rounds=st["n"], spread_pct=st["spread_pct"],
                      repeat=st["repeat"], rounds=res.get("rounds"), settings=kept.get("cfg"),
                      command=kept.get("command"), limit=kept.get("limit") or res.get("limit") or "",

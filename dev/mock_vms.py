@@ -71,13 +71,23 @@ def ad_hoc_query(req: Request):
         b = datetime.fromisoformat(q.get("to_time", "").replace("Z", "+00:00"))
     except ValueError:
         raise HTTPException(400, {"detail": "from_time / to_time required"})
+    import os
+    import tempfile
+    import time as _t
+    busy_f = os.path.join(tempfile.gettempdir(), "vtb-mock-cluster-busy")   # touched by dev/mock_ssh.py while a round runs
+    try:
+        busy_at = os.path.getmtime(busy_f)
+    except OSError:
+        busy_at = 0.0
     rows, t = [], a + timedelta(seconds=10 - a.second % 10)
     while t <= b:
         vals = []
+        busy = t.timestamp() <= busy_at + 10 or _t.time() - busy_at < 5     # 2.1.17: idle when no round runs
+        f = 1.0 if busy else 0.01
         for p in props:
             k = p.rsplit(",", 1)[-1]
-            vals.append(round(random.uniform(9.0, 11.0) * 1e9) if k.endswith("_bw") else
-                        round(random.uniform(9000, 11000)) if k.endswith("_iops") else round(random.uniform(350, 450), 2))
+            vals.append(round(random.uniform(9.0, 11.0) * 1e9 * f) if k.endswith("_bw") else
+                        round(random.uniform(9000, 11000) * f) if k.endswith("_iops") else round(random.uniform(350, 450), 2))
         rows.append([t.strftime("%Y-%m-%dT%H:%M:%SZ"), 1, *vals])
         t += timedelta(seconds=10)
     return {"object_ids": [1], "prop_list": ["timestamp", "object_id", *props], "data": rows[::-1]}

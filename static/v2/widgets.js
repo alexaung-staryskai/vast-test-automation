@@ -167,13 +167,24 @@
       const txt = sp.reads && sp.writes ? 'spread_reads + spread_writes' : sp.reads ? 'spread_reads' : 'spread_writes';
       out.push(h`<span class="pill spread" title="${t('The mount had these options during this round.')}">${txt}</span>`);
     }
+    if (r && r.outlier) out.push(h`<span class="pill bad" title="${t('Far from the other rounds at the same settings, so it is left out of the steady figure.')}">${t('outlier')}</span>`);
     if (r && r.kind === 'spread_ab') out.push(h`<span class="pill" title="${t('A round of the comparison with and without spread_reads and spread_writes.')}">${t('comparison')}</span>`);
     return out.length ? h`<div style="display:flex;gap:4px;flex-wrap:wrap;margin-top:3px">${out}</div>` : '';
+  };
+  /* 2.1.17: each data port's traffic in a round, per machine; a port that carried almost nothing in red */
+  V2.portLine = (r) => {
+    const pts = r && r.ports; if (!pts) return '';
+    const rows = Object.entries(pts).filter(([, x]) => x && Object.keys(x).length);
+    if (!rows.length) return '';
+    return h`<div class="small mono" style="margin-top:3px">${rows.map(([m, x]) => { const top = Math.max(...Object.values(x));
+      return h`<div>${m}: ${Object.entries(x).map(([d, v]) => h`<span style="${top >= 1 && v < 0.1 * top ? 'color:var(--red)' : ''}">${d} ${v} GB/s</span>`).reduce((a, b) => h`${a} · ${b}`)}</div>`; })}</div>`;
   };
   V2.roundLegend = () => h`<div class="small muted" style="display:flex;gap:14px;flex-wrap:wrap;margin-top:8px">
     <span><span class="pill base">${t('baseline')}</span> ${t('the goal\'s first measurement, highlighted')}</span>
     <span><span class="pill spread">spread_reads + spread_writes</span> ${t('the mount had these options in that round')}</span>
-    <span><span class="pill">${t('comparison')}</span> ${t('a round of the with / without spread_reads and spread_writes comparison')}</span></div>`;
+    <span><span class="pill">${t('comparison')}</span> ${t('a round of the with / without spread_reads and spread_writes comparison')}</span>
+    <span><span class="pill bad">${t('outlier')}</span> ${t('left out of the steady figure')}</span>
+    <span>${t('Under Limited by: each data port\'s traffic in that round, measured on the machine (red: almost nothing)')}</span></div>`;
   V2.cmdAllButtons = function () {
     return h`<span class="cmd-all" role="group" aria-label="${t('All commands')}"><button type="button" class="btn sm" data-cmd-all="one" aria-pressed="${V2.cmdAllOne()}">${t('Show all as one line')}</button>
       <button type="button" class="btn sm" data-cmd-all="multi" aria-pressed="${!V2.cmdAllOne()}">${t('Show all as multiline')}</button></span>`;

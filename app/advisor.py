@@ -47,6 +47,7 @@ DATASET_MAX_MIN = 30          # the tuner spends at most this long writing the r
 S3_GBS_PER_CNODE = 10         # plan on about 10 GB/s of S3 per CNode [S3]
 IMPROVE_PCT = 3               # the tuner keeps a change only when it is at least 3 % better
 CONFIRM_ROUNDS = 2            # extra rounds at the kept settings: the steady figure is the median of 3
+EXTRA_CONFIRM = 2             # 2.1.17: more rounds at the kept settings when those rounds disagree (over 10 %)
 ROUND_OVERHEAD_S = 10         # start-up and result collection per round (our estimate)
 # rounds a goal needs: baseline, 1-3 thread steps, 1-3 queue-depth steps, (3 block sizes), 2 confirmations
 MIN_ROUNDS = {"tp": 10, "iops": 7}
@@ -459,6 +460,10 @@ def round_reason(prev_best: float | None, value: float | None, unit: str, change
         return f"{change}: first figure {value:g} {unit} - the baseline to beat"
     pct = (value / prev_best - 1) * 100 if prev_best else 0.0
     if kind == "confirm":
+        if abs(pct) > 20:
+            return (f"{change}: {value:g} {unit}, {pct:+.1f} % against the kept round - far from it; if the other "
+                    "rounds at these settings agree with each other, this one is left out of the steady figure as an "
+                    "outlier")
         return (f"{change}: {value:g} {unit}, {pct:+.1f} % against the kept round - counts toward the steady figure "
                 "(the median of the rounds at the kept settings)")
     if kind == "buffered":

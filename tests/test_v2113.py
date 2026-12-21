@@ -26,7 +26,7 @@ def test_elbencho_settings_default_to_auto_and_keep_manual_values():
                                             "prefix": "file", "blockvarpct": 100}}))
     e = p["settings"]["elbencho"]
     assert e == {"mode": "manual", "iodepth": 8, "size_g": 40, "block": "1m", "threads": 256, "direct": True,
-                 "rand": True, "files": 100, "prefix": "file", "blockvarpct": 100}
+                 "rand": True, "files": 100, "prefix": "file", "blockvarpct": 100, "auto_files": 0}
 
 
 def test_bad_manual_values_are_refused_but_auto_ignores_them():

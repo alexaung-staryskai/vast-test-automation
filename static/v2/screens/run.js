@@ -28,7 +28,7 @@
   const pill = (st) => h`<span class="pill ${STATUS_PILL[st] || ''}">${t(STATUS_TEXT[st] || st || '')}</span>`;
   const goalPill = (r) => {
     if (r.status === 'running') return h`<span class="pill run">${t('running')}</span>`;
-    if (r.status === 'done') return r.reached ? h`<span class="pill ok">${t('met')}</span>` : h`<span class="pill warn">${t('missed')}</span>`;
+    if (r.status === 'done') return r.reached ? (r.consistent === false ? h`<span class="pill warn" title="${t('The steady figure meets the goal, but its rounds varied more than 10 %.')}">${t('met, not consistent')}</span>` : h`<span class="pill ok">${t('met')}</span>`) : h`<span class="pill warn">${t('missed')}</span>`;
     if (r.status === 'failed') return h`<span class="pill bad">${t('failed')}</span>`;
     if (r.status === 'pending') return h`<span class="pill">${t('waiting')}</span>`;
     return h`<span class="pill">${t('not measured')}</span>`;
@@ -213,7 +213,8 @@
             <span class="small muted">${curRes.steady_rounds >= 2 ? V2.plural(curRes.steady_rounds, 'middle of {0} round with the best settings', 'middle of {0} rounds with the best settings') : t('best round so far; three rounds with the same settings confirm a steady figure')}</span></div>
           <div class="card"><span class="h">${t('Machines now')}</span><span class="big">${fmtMetric(metric, lastPt('client'))}</span><span class="small muted">${t('cluster sees {0}', fmtMetric(metric, lastPt('cluster')))}</span></div>
           <div class="card"><span class="h">${t('Time')}</span><span class="big">${leftSec != null ? clock(leftSec) : '–'}</span>
-            <span class="small muted">${t('left for {0}', V2.protoLabel(curRes.protocol))}${stage.round ? ' · ' + t('round {0}', stage.round) : ''}${coolSec > 0 ? ' · ' + t('cooling down {0} s', Math.round(coolSec)) : ''}</span></div></section>` : ''}
+            <span class="small muted">${t('left for {0}', V2.protoLabel(curRes.protocol))}${stage.round ? ' · ' + t('round {0}', stage.round) : ''}${stage.settle ? ' · ' + t('waiting for the cluster to settle before reads ({0} s at most)', Math.max(0, Math.round(coolSec || 0))) : coolSec > 0 ? ' · ' + t('cooling down {0} s', Math.round(coolSec)) : ''}</span>
+            ${stage.settle ? h`<span class="small" id="rsettle">${stage.settle.bw != null ? t('VMS now: {0} GB/s, {1} IOPS on the cluster', stage.settle.bw, V2.fmt.num(stage.settle.iops, 0)) : t('Reading the cluster\'s figures from VMS…')}${stage.settle.idle_s ? ' · ' + t('near idle for {0} s', stage.settle.idle_s) : ''}${stage.settle.min_until && stage.settle.min_until * 1000 > Date.now() ? ' · ' + t('at least {0} s more for the data written', Math.round(stage.settle.min_until - Date.now() / 1000)) : ''}</span>` : ''}</div></section>` : ''}
         ${run.tool === 'elbencho' && (rounds.length || pts.length) ? h`<section class="tile"><h2 class="h">${t('Speed over time')}</h2>${chartSvg(pts, rounds, metric, curRes ? curRes.target : null, $('#rbody', main).clientWidth - 40)}</section>` : ''}
         ${!active ? h`<section class="tile"><h2 class="h">${t('Outcome per goal')}</h2>
           <table><thead><tr><th>${t('Goal')}</th><th>${t('Target')}</th><th>${t('Steady result')}</th><th>${t('Latency')}</th><th>${t('Best round')}</th><th>${t('Outcome')}</th><th>${t('Limited by')}</th><th></th></tr></thead><tbody>
@@ -233,7 +234,7 @@
         ${rounds.map((r) => { const pct = r.value != null && r.target ? Math.round(r.value / r.target * 100) : null; const c = r.cfg || {}; return h`<tr class="${r.kind === 'baseline' ? 'rd-base' : ''}"><td class="muted">${r.n}</td><td>${V2.protoLabel(r.proto)}${V2.roundMarks(r)}</td><td>${r.area === 'dataset' ? t('dataset (write)') : t(V2.areaLabel(r.area))}</td>
           <td>${c.threads}</td><td>${c.iodepth}</td><td>${c.block}${c.direct === false ? ' ' + t('buffered') : ''}</td><td><b>${r.status === 'running' ? t('running…') : r.value != null ? fmtMetric(metricOf(r.area), r.value) : t(r.status)}</b></td>
           <td>${r.lat ? V2.fmt.lat(r.lat.avg) : '–'}</td><td>${r.lat ? V2.fmt.lat(r.lat.p99) : '–'}</td>
-          <td>${pct != null ? h`<span style="color:${pct >= 100 ? 'var(--green)' : 'var(--amber)'}">${pct} %</span>` : ''}</td><td class="small">${r.limit || ''}</td></tr>
+          <td>${pct != null ? h`<span style="color:${pct >= 100 ? 'var(--green)' : 'var(--amber)'}">${pct} %</span>` : ''}</td><td class="small">${r.limit || ''}${V2.portLine(r)}</td></tr>
           ${r.command ? h`<tr class="adv-only ${r.kind === 'baseline' ? 'rd-base' : ''}"><td></td><td colspan="10" style="border-top:0;padding-top:0">${V2.cmdCard(r.command, { keys: false })}</td></tr>` : ''}`; })}</tbody></table>${V2.roundLegend()}` : h`<div class="small muted">${t('No rounds yet.')}</div>`);
     };
     /* 2.1.15: the full log as text (with its times), to copy or save */
