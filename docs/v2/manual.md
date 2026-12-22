@@ -660,7 +660,9 @@ elbencho command, then clean-up.
   site, so the read and the write can come from different runs.
 
 "Best" is the **steady figure** (6.1), the figure the report uses; the best single round is shown for information.
-The window has **Copy** and **Save as .md**. S3 keys are never written; put your own in the two `export` lines.
+The window has **Copy**, **Save as .md** and **Save as PDF** (the same runbook; made by the app, no internet needed).
+In the PDF a long command goes over several lines that end in `\`: copy all of its lines together and the shell
+runs them as one command. S3 keys are never written; put your own in the two `export` lines.
 
 Under each command a table lists every parameter, its value and what it does. Values the tuner picked say so (or that
 they came from the plan's manual elbencho settings), and when the machines' mount commands differ the table names

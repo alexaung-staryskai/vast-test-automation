@@ -51,6 +51,16 @@ const waitFor = async (fn, ms = 15000) => { const end = Date.now() + ms; let v; 
   dlg.querySelector('#rbSave').click(); await sleep(300);
   const name = saved.find((x) => typeof x === 'string'), blob = saved.find((x) => x && typeof x !== 'string');
   check('Save as .md saves a Markdown file named after the site and run', name && /^runbook-.+\.md$/.test(name) && blob && blob.type === 'text/markdown', name);
+  // 2.1.22: Save as PDF downloads the same runbook as a PDF
+  const pdfBtn = dlg.querySelector('#rbPdf');
+  check('the runbook window has Save as PDF', pdfBtn && /Save as PDF/.test(pdfBtn.textContent));
+  const before = saved.length;
+  pdfBtn.click();
+  await waitFor(() => saved.length >= before + 2, 30000);
+  const pname = saved.slice(before).find((x) => typeof x === 'string'), pblob = saved.slice(before).find((x) => x && typeof x !== 'string');
+  let head = '';
+  if (pblob) head = Buffer.from(await pblob.arrayBuffer()).subarray(0, 5).toString();
+  check('Save as PDF saves a PDF named like the .md file', pname && /^runbook-.+\.pdf$/.test(pname) && pname.replace(/\.pdf$/, '.md') === name && head === '%PDF-', `${pname} ${head}`);
   dlg.querySelector('[data-close]').click(); await sleep(200);
   const best = $('#rsBestRb');
   check('the header has Runbook of the best runs', best && /Runbook of the best runs/.test(best.textContent));

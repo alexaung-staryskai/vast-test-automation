@@ -3705,7 +3705,7 @@ def _report_runbook(ids: list[str]) -> str | None:
 
 
 @app.get("/api/v2/runbook")
-def v2_runbook(run_id: str = "", best: bool = False) -> dict:
+def v2_runbook(run_id: str = "", best: bool = False, format: str = "json"):
     """2.1.19: a runbook (Markdown) of one plan run's best read and write, or of the best run of each goal on this
     site (best=true): the mount commands, read-ahead and elbencho commands that ran, step by step."""
     from . import runbook as rbm
@@ -3730,6 +3730,12 @@ def v2_runbook(run_id: str = "", best: bool = False) -> dict:
     site = (_site_info() or {}).get("name") or ""
     text, items = _runbook_text(chosen, missing, title, "site" if best else "run")
     name = re.sub(r"[^\w.-]+", "-", f"runbook-{site or 'site'}-{stem}").strip("-") + ".md"
+    if format == "pdf":         # 2.1.22: the same text as a PDF
+        from . import runbook_pdf
+        pdf = runbook_pdf.render(text, f"{site or 'VAST Test Bench'} · {title}")
+        fn = name[:-3] + ".pdf"
+        return Response(pdf, media_type="application/pdf",
+                        headers={"Content-Disposition": f'attachment; filename="{fn}"'})
     return {"name": name, "text": text, "goals": len(items), "missing": missing,
             "older": sorted({f"{rbm.PROTOS.get(g['protocol'])} {rbm.AREAS.get(g['area'])}" for _, g, f in items
                              if f["mount_src"] == "log" or f["setup_src"] == "log"}),

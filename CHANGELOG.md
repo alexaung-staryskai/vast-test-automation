@@ -4,6 +4,23 @@ The app's version is in [`VERSION`](VERSION) and shows next to the title in the 
 Bump it with every change you push: **major** for changes that break existing sites or configs,
 **minor** for new features, **patch** for fixes and docs.
 
+## 2.1.22
+**Save as PDF** for the runbook, as Alex asked, next to Copy and Save as .md in the runbook window (Export runbook on
+a run card, and Runbook of the best runs). Markdown stays.
+
+- The PDF is made from the runbook's own text, so it holds the same steps, commands, parameter tables and notes
+  (values not recorded, meanings not confirmed) as the .md file.
+- No new package and no internet: matplotlib, which the reports already use, writes the PDF with its own DejaVu fonts
+  embedded as TrueType, so the text is real text that can be selected and copied.
+- A4 pages. Long commands are split where a shell allows it: at a space outside quotes and outside `$( )`, with " \"
+  at the end of the line, or inside a long plain word with "\" (the next line not indented). Copied from the PDF,
+  the lines run as the same command (checked with bash's own parser). A quoted part longer than a line (the read-ahead
+  script) stays whole and is set smaller. Heredoc lines (the hostsfile) are never split.
+- Table rows never split across pages; the header row repeats on the next page. A step's title stays with its first
+  line and box, and a short box starts where its table's header and first row fit too.
+- Tests: `tests/test_v2122_runbook_pdf.py` (8, incl. reading the PDF back with pdftotext), a check in
+  `tests/ui_runbook.js` (Save as PDF saves a real PDF named like the .md file).
+
 ## 2.1.21
 A tick box for the runbook slides, as Alex chose: **Add the runbook slides** under PowerPoint on the Reports screen.
 

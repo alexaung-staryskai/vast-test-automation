@@ -112,7 +112,7 @@ tr.rs-steady td:first-child{box-shadow:inset 3px 0 0 var(--cyan)}
     const d = V2.dialog(t('Runbook'), h`<p class="small muted" style="margin-top:0">${t('The mount commands, read-ahead and elbencho commands that gave the steady figure of each goal, step by step. Paste each box on the machine it names.')}</p>
       ${rb.older && rb.older.length ? h`<p class="small">${t('From the command log (the run is older than 2.1.19): {0}', rb.older.join(', '))}</p>` : ''}
       ${rb.not_recorded && rb.not_recorded.length ? h`<p class="small" style="color:var(--amber)">${t('Some steps are not recorded for: {0}. The runbook says which.', rb.not_recorded.join(', '))}</p>` : ''}
-      <div style="display:flex;gap:8px;margin:8px 0"><button class="btn sm" id="rbCopy">${t('Copy')}</button><button class="pri sm" id="rbSave">${t('Save as .md')}</button>
+      <div style="display:flex;gap:8px;margin:8px 0"><button class="btn sm" id="rbCopy">${t('Copy')}</button><button class="pri sm" id="rbSave">${t('Save as .md')}</button><button class="btn sm" id="rbPdf">${t('Save as PDF')}</button>
         <span class="small muted" style="align-self:center">${rb.name}</span></div>
       <pre class="mono" id="rbText" style="max-height:60vh;overflow:auto;white-space:pre-wrap;font-size:12px;background:var(--bg2, rgba(127,127,127,.08));padding:10px;border-radius:8px">${rb.text}</pre>`, { wide: true });
     V2.$('#rbCopy', d).onclick = async () => {
@@ -120,6 +120,22 @@ tr.rs-steady td:first-child{box-shadow:inset 3px 0 0 var(--cyan)}
       catch (e) { V2.toast(t('Select the text and copy it.')); }
     };
     V2.$('#rbSave', d).onclick = () => { download(rb.name, rb.text, 'text/markdown'); V2.toast(t('Saved {0}.', rb.name), 'ok'); };
+    /* 2.1.22: the same runbook as a PDF, made by the app (no internet needed) */
+    V2.$('#rbPdf', d).onclick = async (e) => {
+      const b = e.currentTarget, was = b.textContent;
+      b.disabled = true; b.textContent = t('Making the PDF…');
+      try {
+        const res = await fetch('/api/v2/runbook?' + q + '&format=pdf');
+        if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail || res.statusText);
+        const name = rb.name.replace(/\.md$/, '.pdf');
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(await res.blob()); a.download = name;
+        document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+        V2.toast(t('Saved {0}.', name), 'ok');
+      } catch (err) { V2.toast(t('Could not make the PDF: {0}', err.message)); }
+      finally { b.disabled = false; b.textContent = was; }
+    };
   }
   const csvCell = (v) => { const s = String(v == null ? '' : v); return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
   const csv = (rows) => rows.map((r) => r.map(csvCell).join(',')).join('\r\n') + '\r\n';
