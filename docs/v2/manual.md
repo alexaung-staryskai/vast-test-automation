@@ -651,7 +651,8 @@ The Live run's **Full log** card has **Copy** and **Export to .txt** for the who
 ### 6.7 Export a runbook (repeat the best run by hand)
 
 A runbook is the list of steps that gave a goal's figure, to paste into the machines' terminals yourself: the mount
-command of each machine, the read-ahead, the elbencho service and hostsfile, the dataset write (for reads) and the
+command of each machine, the test folder, the read-ahead, the elbencho service and hostsfile, the dataset write (for
+reads) and the
 elbencho command, then clean-up.
 
 - **Export runbook** on a run card: the best read and the best write of that run (every measured goal of the run).
@@ -663,6 +664,13 @@ elbencho command, then clean-up.
 The window has **Copy**, **Save as .md** and **Save as PDF** (the same runbook; made by the app, no internet needed).
 In the PDF a long command goes over several lines that end in `\`: copy all of its lines together and the shell
 runs them as one command. S3 keys are never written; put your own in the two `export` lines.
+
+Each goal's steps work on their own, from a freshly mounted, empty view: right after the mount, a step makes the
+test folder `benchmark-test-files` in the mount point, with one folder per protocol inside it (`nfs3`, `nfs4`), and
+lets every user write in it, so you can repeat just the write or just the read. The test files stay in that folder,
+so the clean-up deletes only it, never the rest of the view. Runs made before 2.1.23 used `vast-bench-nfs3` (or
+`vast-bench-nfs4`); their runbooks keep that folder, and the app's clean-up deletes it too. For S3 the runbook names
+the bucket, which must already exist (the app makes it when it sets up the site's S3 user).
 
 Under each command a table lists every parameter, its value and what it does. Values the tuner picked say so (or that
 they came from the plan's manual elbencho settings), and when the machines' mount commands differ the table names

@@ -67,7 +67,7 @@ async function open(hash) {
     const cmds = () => [...doc.querySelectorAll('#elbCmd .cmd')].map((c) => c.dataset.cmd).join(' | ');
     let cmd = cmds();
     check('the command card shows the final write and read commands', /-w -t 256 -b 1m -s 40g --iodepth 4 --direct --blockvarpct 100/.test(cmd)
-      && /-r -t 256 -b 1m -s 40g --iodepth 4 --direct/.test(cmd) && /vast-bench-nfs3\/file\{1\.\.100\}/.test(cmd), cmd.slice(0, 500));
+      && /-r -t 256 -b 1m -s 40g --iodepth 4 --direct/.test(cmd) && /benchmark-test-files\/nfs3\/file\{1\.\.100\}/.test(cmd), cmd.slice(0, 500));
     const rand = $('[data-f="settings.elbencho.rand"]');
     rand.checked = true; rand.dispatchEvent(new w.Event('change', { bubbles: true }));
     const files = $('[data-f="settings.elbencho.files"]');

@@ -44,8 +44,10 @@ def words(cmd: str) -> str:
 def test_split_commands_are_the_same_command_to_bash(width):
     for c in LONG:
         parts = rp.shell_lines(c, width)
-        # only a quoted word or a $( ) longer than the line may be longer (it is set smaller in the PDF)
-        assert all(len(p) <= width or re.search(r"['\"]|\$\(", p) for p in parts)
+        # 2.1.23: a word is never split; only a line holding one word longer than the line may be longer
+        assert all(len(p) <= width or not rp._breaks(p.strip().removesuffix(" \\")) for p in parts), parts
+        # every line but the last ends in " \\" (a break at a space), never in a bare "\\" inside a word
+        assert all(p.endswith(" \\") for p in parts[:-1]), parts
         assert words("\n".join(parts)) == words(c), (width, parts)
 
 

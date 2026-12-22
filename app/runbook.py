@@ -19,13 +19,16 @@ from datetime import datetime
 from typing import Any, Callable, Iterable
 
 from . import cmdhelp as ch
+from . import testfiles as tf
 
 PROTOS = {"nfs3": "NFSv3", "nfs4": "NFSv4", "s3": "S3"}
 AREAS = {"write_tp": "write throughput", "read_tp": "read throughput", "write_iops": "write IOPS",
          "read_iops": "read IOPS"}
 ORDER = ("write_tp", "read_tp", "write_iops", "read_iops")
 HOSTS = "$HOME/.vast-test-bench/workbench.hosts"
-DATA_DIR = "vast-bench-{proto}"
+DATA_DIR = tf.S3_PREFIX                     # S3 objects' prefix; NFS test folders come from app/testfiles.py
+FILES_RE = re.compile(r"""(?:^|\s)'?(/[^\s'"]+)/[A-Za-z_]*(?:\{1\.\.\d+\}|\d+)'?(?:\s|$)""")
+FIO_DIR_RE = re.compile(r"--directory='?(/[^\s']+)/fio-")
 
 RA_RE = re.compile(r"echo\s+(\d+)\s*>\s*/sys/class/bdi/\$DEV/read_ahead_kb")
 MOUNT_RE = re.compile(r"(?:^|[\s;&(])(?:sudo\s+)?mount\s+(?:-t\s+nfs|-o\s)")
@@ -116,6 +119,24 @@ def _plain(cmd: str) -> str:
 
 
 # ---------------------------------------------------------------- what ran (recorded, or from the command log)
+
+def test_dir(cmd: str, mp: str, proto: str) -> str:
+    """The folder the goal's files are in: taken from its recorded command, so an older run keeps its own folder
+    (vast-bench-<protocol> before 2.1.23); otherwise where the app puts them today."""
+    for rx in (FIO_DIR_RE, FILES_RE):
+        m = rx.search(cmd or "")
+        if m and (not mp or m.group(1).startswith(mp.rstrip("/") + "/")):
+            return m.group(1)
+    return tf.data_dir(mp, proto) if mp else f"<mount point>/{tf.TEST_DIR}/{proto}"
+
+
+def _below(mp: str, d: str) -> list[str]:
+    """The folders from just below the mount point down to d: each needs to be writable by every user."""
+    if not mp or not d.startswith(mp.rstrip("/") + "/"):
+        return [d]
+    parts = d[len(mp.rstrip("/")) + 1:].split("/")
+    return [f"{mp.rstrip('/')}/{'/'.join(parts[:i + 1])}" for i in range(len(parts))]
+
 
 def facts(run: dict, r: dict, log_rows: Iterable[dict], round_file: Callable[[str], dict | None] | None = None,
           hosts: dict | None = None) -> dict:
@@ -214,6 +235,8 @@ def facts(run: dict, r: dict, log_rows: Iterable[dict], round_file: Callable[[st
         out["coordinator"] = machines[0]
     if not out["path"] and out["mounts"]:
         out["path"] = _mount_path(next(iter(out["mounts"].values())).replace("sudo ", "", 1))
+    if p in ("nfs3", "nfs4"):
+        out["data_dir"] = test_dir(out["command"] or out["dataset"], out["path"], p)
     return out
 
 
@@ -361,6 +384,15 @@ def _goal_md(k: int, run: dict, r: dict, f: dict) -> list[str]:
                             "data ports they use):", ""] + _code([cmd], _per_machine(f["mounts"], ctx) if last else None,
                                                                  "What the parameters mean (for every machine):")
             out += ["Check it worked: `findmnt " + (shlex.quote(mp) if mp else "<mount point>") + "` shows the mount with these options.", ""]
+        head("Make the test folder (on one machine, once)")
+        d = f.get("data_dir") or test_dir("", mp, p)
+        q = shlex.quote if mp else (lambda x: x)
+        c2 = (f"mountpoint {q(mp) if mp else '<mount point>'} && sudo mkdir -p {q(d)} && "
+              f"sudo chmod 0777 {' '.join(q(x) for x in _below(mp, d))}")
+        out += [f"The test files go in this folder on the VAST view. Make it right after mounting, on any one machine "
+                f"(the others see it through the mount), before any {'fio' if f['tool'] == 'fio' else 'elbencho'} "
+                "command. Keeping them in their own folder means the clean-up at the end deletes only this folder, "
+                "never the rest of the view.", ""] + _code([c2], ch.explain(c2))
         head("Set read-ahead on each machine")
         if not f["ra"]:
             out += ["Read-ahead: **not recorded** for this run (runs before 2.1.19 keep it only in the command log, "
@@ -382,6 +414,11 @@ def _goal_md(k: int, run: dict, r: dict, f: dict) -> list[str]:
                 "runbook on purpose.", ""]
         ex = ["export AWS_ACCESS_KEY_ID='<your S3 access key>'", "export AWS_SECRET_ACCESS_KEY='<your S3 secret key>'"]
         out += _code(ex, ch.explain(ex[0]) + ch.explain(ex[1]))
+        bk = re.search(r"(?:^|\s)'?([a-z0-9][a-z0-9.-]{1,61}[a-z0-9])/" + re.escape(DATA_DIR.format(proto="s3")) + "/",
+                       f["command"] or f["dataset"] or "")
+        out += [(f"The bucket `{bk.group(1)}`" if bk else "The bucket") + " must already exist. The app made it when it "
+                "set up the site's S3 user; elbencho writes into it but does not make it. The objects go under "
+                f"`{DATA_DIR.format(proto='s3')}/` in the bucket, which needs no step of its own.", ""]
 
     if f["tool"] == "fio":
         if reading:
@@ -409,10 +446,6 @@ def _goal_md(k: int, run: dict, r: dict, f: dict) -> list[str]:
                     "every machine and list them as host:port lines in the hostsfile the command below names.", ""]
         if reading:
             head("Write the files the reads use (on the coordinator, once)")
-            if mp and p != "s3":
-                d = f"{mp.rstrip('/')}/{DATA_DIR.format(proto=p)}"
-                c2 = f"sudo mkdir -p {shlex.quote(d)} && sudo chmod 0777 {shlex.quote(d)}"
-                out += _code([c2], ch.explain(c2))
             if f["dataset"]:
                 out += ["This writes the whole dataset once, with no time limit, so it takes a while:", ""] + \
                     _code([f["dataset"]], ch.explain(f["dataset"], {**ctx, "tuned": ()}))
@@ -448,13 +481,26 @@ def _cleanup_md(items: list[tuple[dict, dict, dict]]) -> list[str]:
                      [("elbencho", "", "The benchmark tool."), ("--quit", "", ch.ELB["--quit"][1]),
                       ("--hosts", ", ".join(f"127.0.0.1:{pt}" for pt in ports),
                        "This machine's own elbencho service (127.0.0.1 is the machine itself) and its port.")])
-    paths = sorted({(f["proto"], f["path"]) for _, _, f in items if f.get("path") and f["proto"] in ("nfs3", "nfs4")})
-    for proto, mp in paths:
-        d = f"{mp.rstrip('/')}/{DATA_DIR.format(proto=proto)}"
+    by_mp: dict[tuple[str, str], list[str]] = {}
+    for _, _, f in items:
+        if f.get("path") and f["proto"] in ("nfs3", "nfs4"):
+            ds = by_mp.setdefault((f["proto"], f["path"]), [])
+            d = f.get("data_dir") or tf.data_dir(f["path"], f["proto"])
+            if d not in ds:
+                ds.append(d)
+    for (proto, mp), ds in sorted(by_mp.items()):
         out += [f"When you no longer need the test files ({PROTOS[proto]}), delete them on one machine, then unmount "
-                f"on every machine:", ""]
-        cl = [f"rm -rf {shlex.quote(d)}", f"sudo umount {shlex.quote(mp)}"]
-        out += _code(cl, ch.explain(cl[0]) + ch.explain(cl[1]))
+                f"on every machine. Only the test folder is deleted, never the rest of the view:", ""]
+        cl = [f"mountpoint {shlex.quote(mp)} && rm -rf {shlex.quote(d)}" for d in ds]
+        if any(f"/{tf.TEST_DIR}/" in d for d in ds):
+            cl.append(f"rmdir --ignore-fail-on-non-empty {shlex.quote(tf.root(mp))}")
+        cl.append(f"sudo umount {shlex.quote(mp)}")
+        rows = []
+        for c in cl:
+            for r in ch.explain(c):
+                if r not in rows:
+                    rows.append(r)
+        out += _code(cl, rows)
     return out
 
 

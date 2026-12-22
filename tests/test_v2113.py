@@ -77,7 +77,7 @@ def test_manual_settings_build_the_command_and_skip_tuning():
     assert wb._start_cfg("nfs3", "dataset")["rand"] is False        # the dataset is written start to end
     _, shown = wb._cmd("nfs3", "write_tp", cfg, ds, 60, None)
     for part in ("-w", "-t 256", "-b 1m", "-s 40g", "--iodepth 4", "--direct", "--rand", "--blockvarpct 100",
-                 "/mnt/vast-bench-nfs3/vast-bench-nfs3/file{1..100}"):
+                 "/mnt/vast-bench-nfs3/benchmark-test-files/nfs3/file{1..100}"):
         assert part in shown
     _, shown = wb._cmd("nfs3", "read_tp", cfg, ds, 60, None)
     assert "--blockvarpct" not in shown and " -r " in shown

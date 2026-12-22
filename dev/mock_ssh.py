@@ -150,10 +150,10 @@ def workbench(cmd: str) -> str | None:
     if m:
         gone = MOUNTS.pop(m.group(1), None)
         return f"{m.group(1)} unmounted\n" if gone else f"{m.group(1)} is not mounted\n"
-    m = re.search(r"mkdir -p '?([^' ]+/vast-bench-\w+)'? && chmod", cmd)
+    m = re.search(r"mkdir -p '?([^' ]+/(?:vast-bench-\w+|benchmark-test-files/\w+))'? && chmod", cmd)
     if m:
         return f"dataset folder {m.group(1)} ready\n"
-    m = re.search(r"rm -rf -- '?([^' ]+/vast-bench-\w+)'?", cmd)
+    m = re.search(r"rm -rf -- '?([^' ]+/(?:vast-bench-\w+|benchmark-test-files/\w+))'?", cmd)
     if m:
         return f"deleting {m.group(1)} (0)\ndeleted\n"
     m = re.search(r"rmdir '?([^' ]+)'? 2>/dev/null", cmd)

@@ -4,6 +4,38 @@ The app's version is in [`VERSION`](VERSION) and shows next to the title in the 
 Bump it with every change you push: **major** for changes that break existing sites or configs,
 **minor** for new features, **patch** for fixes and docs.
 
+## 2.1.23
+Fix for a bug Alex found on real hardware: the runbook's **write** section had no step that makes the test folder,
+so its elbencho command stopped with an error on a fresh mount. Only the read section made the folder (in its dataset
+step).
+
+- Every NFS goal's section (elbencho and fio, NFSv3 and NFSv4, write and read) now has **Make the test folder** right
+  after the mount, with its parameter table: `mountpoint <mount point> && sudo mkdir -p <folder> && sudo chmod 0777
+  <folder>`, as the app itself does before a run. `mountpoint` stops the line when the view isn't mounted, so nothing
+  is made on the machine's own disk. The read section's dataset step no longer repeats it.
+- S3 sections name the bucket and say it must already exist (elbencho writes into it but does not make it).
+- **New test folder name, as Alex chose:** NFS test files now go in `<mount point>/benchmark-test-files/<protocol>/`
+  (was `<mount point>/vast-bench-<protocol>/`). The protocol folder inside keeps NFSv3 and NFSv4 apart when both mount
+  the same view, so one plan never reuses, overwrites or deletes the other's files. One shared module
+  (`app/testfiles.py`) sets the name for the workbench, fio, the plan editor's preview and the runbook.
+- Old runs: the runbook takes the folder from the run's recorded command, so a run made before 2.1.23 keeps
+  `vast-bench-<protocol>` in its runbook. The app's clean-up deletes the new folder and the old one, only while the
+  view is mounted, and nothing else; `benchmark-test-files` itself goes only when it is empty.
+- The runbook says why the folder is there (clean-up deletes only it) and its clean-up step checks the mount first.
+- S3 keeps its object prefix `vast-bench-s3/` in the bucket.
+- Also fixed: the fio `--size` row showed only `$((` instead of the whole `$(( N / $(nproc) ))m`, and in the PDF a
+  table cell word wider than its column ran into the next column.
+- The same text feeds the .md file, the PDF, the Word report and the PowerPoint slides, so all four get the step.
+- PDF: a command is no longer split inside a word (2.1.22 split the mount options inside the remoteports range, which
+  breaks when a PDF viewer adds a space at the start of the next line). A word longer than the line stays whole on
+  its own line and is set smaller. Checked by copying with pdftotext (-layout and -raw) and with pdf.js, then
+  comparing with bash's parser.
+- Tests: `tests/test_v2123_runbook_folder.py` (18): runs each section on its own against an empty folder with
+  stand-ins for mount, elbencho and fio (a section that leans on another fails), for NFSv3, NFSv4 and fio, with
+  the new and the old folder; clean-up on a fake view keeps other data and the other protocol's files; the folder
+  step in Word and PowerPoint; the S3 bucket note; a long mount line copied from the PDF. The 2.1.22 split test now
+  also checks that no word is split.
+
 ## 2.1.22
 **Save as PDF** for the runbook, as Alex asked, next to Copy and Save as .md in the runbook window (Export runbook on
 a run card, and Runbook of the best runs). Markdown stays.

@@ -36,6 +36,7 @@ MONO = fm.FontProperties(family="DejaVu Sans Mono")
 
 NAVY, TEAL, MUTED, CODE_BG, LINE, HEAD_BG = "#10162D", "#1A9FC0", "#5B677A", "#F2F4F7", "#C9D6E3", "#DCE6F0"
 CODE_PT, BODY_PT, CELL_PT = 7.5, 9.0, 7.6
+MIN_CODE_PT = 4.0          # a long unbreakable word is set this small at most, never split
 TABLE_W = (2.2, 2.4, 7.0)
 
 _R = RendererAgg(10, 10, 72)       # measures text in points (72 dpi)
@@ -61,13 +62,13 @@ def wrap_words(text: str, prop, size: float, width: float) -> list[str]:
             trial = word if not line else line + " " + word
             if text_w(trial, prop, size) <= width or not line:
                 line = trial
-                while text_w(line, prop, size) > width and len(line) > 1:     # one word wider than the column
-                    cut = max(1, int(len(line) * width / max(1.0, text_w(line, prop, size))) - 1)
-                    out.append(line[:cut])
-                    line = line[cut:]
             else:
                 out.append(line)
                 line = word
+            while text_w(line, prop, size) > width and len(line) > 1:     # one word wider than the column
+                cut = max(1, int(len(line) * width / max(1.0, text_w(line, prop, size))) - 1)
+                out.append(line[:cut])
+                line = line[cut:]
         out.append(line)
     return out
 
@@ -118,28 +119,11 @@ def _breaks(s: str) -> list[int]:
     return out
 
 
-def _plain_prefix(s: str) -> bool:
-    """True when s ends outside quotes and outside $( ... ): a word may be split there."""
-    q, depth = "", 0
-    for i, ch in enumerate(s):
-        if q:
-            if ch == q:
-                q = ""
-            continue
-        if ch in ("'", '"'):
-            q = ch
-        elif ch == "(" and (depth or (i and s[i - 1] == "$")):
-            depth += 1
-        elif ch == ")" and depth:
-            depth -= 1
-    return not q and not depth and not s.endswith("$")
-
-
 def shell_lines(line: str, maxc: int) -> list[str]:
     """Split one shell line into lines of at most maxc characters that still run as one command when pasted: at a
-    space outside quotes and $( ) (" \\" at the end, the next line indented), or inside a long plain word ("\\" at the
-    end, the next line not indented, so the word stays whole). A quoted word longer than a line stays whole on its own
-    line (the PDF sets it smaller)."""
+    space outside quotes and $( ) (" \\" at the end, the next line indented). A word is never split: one longer than a line
+    stays whole on its own line and the PDF sets that line smaller, because PDF viewers add a space or drop the line
+    break when text is copied, and a word split across lines would no longer run."""
     if len(line) <= maxc:
         return [line]
     out: list[str] = []
@@ -151,11 +135,6 @@ def shell_lines(line: str, maxc: int) -> list[str]:
         if fit:
             cut = fit[-1]
         else:
-            m = maxc - len(indent) - 1
-            if m > 1 and _plain_prefix(rest[:m]) and rest[m - 1] != "\\" and not rest[:m].endswith(" "):
-                out.append(indent + rest[:m] + "\\")
-                rest, indent = rest[m:], ""
-                continue
             if not bs:
                 break
             cut = bs[0]                             # a word that can't be split: keep it whole, go on after it
@@ -185,7 +164,7 @@ def code_lines(lines: list[str], width: float) -> list[tuple[str, float]]:
 
 def _fit(s: str, width: float) -> float:
     w = text_w(s, MONO, CODE_PT)
-    return CODE_PT if w <= width else max(4.5, CODE_PT * width / w)
+    return CODE_PT if w <= width else max(MIN_CODE_PT, CODE_PT * width / w)
 
 
 # ---------------------------------------------------------------- pages

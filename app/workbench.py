@@ -36,6 +36,7 @@ from . import advisor
 from . import journal
 from . import localports as lpm
 from . import elbencho_s3 as s3parts
+from . import testfiles as tf
 from .ssh import BOLD, CYAN, DIM, GREEN, RED, RESET, YELLOW, crlf
 
 PROTOS = {"nfs3": "NFSv3", "nfs4": "NFSv4", "s3": "S3"}
@@ -44,7 +45,7 @@ MOUNT_SECTION = {"nfs3": "mount", "nfs4": "mount_nfs4"}
 AREAS = {"read_tp": ("Read throughput", "GB/s"), "write_tp": ("Write throughput", "GB/s"),
          "read_iops": ("Read IOPS", "IOPS"), "write_iops": ("Write IOPS", "IOPS")}
 HOSTS = "$HOME/.vast-test-bench/workbench.hosts"
-DATA_DIR = "vast-bench-{proto}"                                  # inside the protocol's mount point
+DATA_DIR = tf.S3_PREFIX          # S3 only: the objects' prefix in the bucket (NFS folders: app/testfiles.py)
 S3_SMALL = "vast-bench-s3-small/"   # S3 write IOPS: 4 KiB objects under their own prefix, deleted after the test
 S3_SMALL_PER_THREAD = 2000          # objects each thread writes (again and again until the round's time is up)
 MP_RE = re.compile(r"^/[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)+$")
@@ -575,22 +576,27 @@ def s3_parts_note(files: int, size_g: int, block: str) -> str:
 
 
 def data_dir(mp: str, proto: str) -> str:
-    return f"{mp.rstrip('/')}/{DATA_DIR.format(proto=proto)}"
+    return tf.data_dir(mp, proto)
 
 
 def mkdata_cmd(mp: str, proto: str) -> str:
     d, q = data_dir(mp, proto), shlex.quote(mp)
     return (f'mountpoint -q {q} || {{ echo "{mp} is not mounted"; exit 1; }}; '
-            f'mkdir -p {shlex.quote(d)} && chmod 0777 {shlex.quote(d)} && echo "dataset folder {d} ready"')
+            f'{tf.make_cmd(mp, proto)} && echo "dataset folder {d} ready"')
 
 
 def rmdata_cmd(mp: str, proto: str) -> str:
-    """Only while the mount point really is mounted, and only the workbench's own folder in it."""
-    d, q = data_dir(mp, proto), shlex.quote(mp)
-    return (f'mountpoint -q {q} || {{ echo "{mp} is not mounted - nothing deleted (the dataset is on the VAST view, '
-            f'mount it again to delete it)"; exit 1; }}; '
-            f'if [ -d {shlex.quote(d)} ]; then echo "deleting {d} ($(du -sh {shlex.quote(d)} 2>/dev/null | cut -f1))"; '
-            f'rm -rf -- {shlex.quote(d)} && echo "deleted"; else echo "nothing to delete: {d} does not exist"; fi')
+    """Only while the mount point really is mounted, and only the workbench's own folders in it: this protocol's
+    folder, the folder older versions used (vast-bench-<protocol>), and benchmark-test-files itself only if empty."""
+    q = shlex.quote(mp)
+    out = (f'mountpoint -q {q} || {{ echo "{mp} is not mounted - nothing deleted (the dataset is on the VAST view, '
+           f'mount it again to delete it)"; exit 1; }}; rc=0; ')
+    for d in tf.owned_dirs(mp, proto):
+        dq = shlex.quote(d)
+        out += (f'if [ -d {dq} ]; then echo "deleting {d} ($(du -sh {dq} 2>/dev/null | cut -f1))"; '
+                f'rm -rf -- {dq} && echo "deleted" || rc=1; else echo "nothing to delete: {d} does not exist"; fi; ')
+    r = shlex.quote(tf.root(mp))
+    return out + f'rmdir {r} 2>/dev/null; [ "$rc" = 0 ]'
 
 
 # ---------------------------------------------------------------- the workbench
@@ -1986,7 +1992,7 @@ class Workbench:
             return f'. "{S3ENV}" && rm -f "{S3ENV}" && {cmd}', cmd + "   (S3 keys from the onboarded S3 user, via the environment)"
         if p == "s3":
             parts.append(f"--s3endpoints {shlex.quote(s3['endpoint'])}")
-            target = f"{s3['bucket']}/{DATA_DIR.format(proto=p)}/f[1-{ds['files']}]"
+            target = f"{s3['bucket']}/{tf.S3_PREFIX}/f[1-{ds['files']}]"
             cmd = " ".join(parts + [shlex.quote(target)])
             return f'. "{S3ENV}" && rm -f "{S3ENV}" && {cmd}', cmd + "   (S3 keys from the onboarded S3 user, via the environment)"
         d = data_dir(s["protocols"][p]["path"], p)
@@ -2787,7 +2793,7 @@ class Workbench:
                 return False
             await self.d.sh(x, write_file_cmd(S3ENV), input=f"export AWS_ACCESS_KEY_ID={shlex.quote(s3['access'])}\n"
                                                            f"export AWS_SECRET_ACCESS_KEY={shlex.quote(s3['secret'])}\n")
-            target = shlex.quote(f"{e['bucket']}/{DATA_DIR.format(proto='s3')}/f[1-{int(e['files'])}]")
+            target = shlex.quote(f"{e['bucket']}/{tf.S3_PREFIX}/f[1-{int(e['files'])}]")
             cmd = f"elbencho -F --s3endpoints {shlex.quote(s3['endpoint'])} -t 16 -s {int(e['size_g'])}g {target}"
             rc, out = await self._run(x, f'. "{S3ENV}" && rm -f "{S3ENV}" && {cmd}', display=f"delete the S3 dataset: {cmd}",
                                       timeout=3600)

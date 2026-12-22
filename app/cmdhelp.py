@@ -128,14 +128,18 @@ FIO: dict[str, str] = {
 SHELL: dict[str, str] = {
     "sudo": "Run the rest of the line as root.",
     "mkdir -p": "Make the folder, and any parent folders; no error if it is already there.",
-    "chmod 0777": "Let every user write in the folder (the elbencho services may run as another user).",
+    "chmod 0777": "Let every user write in the folder (the benchmark may run as another user than the one who made it).",
     "mount": "Mount (attach) a remote file system on this machine.",
     "-t nfs": "File system type: NFS.",
     "-o": "The mount options that follow, separated by commas.",
     "umount": "Unmount (detach) the file system.",
+    "rmdir --ignore-fail-on-non-empty": "Remove the folder only if it is now empty (the other protocol's test files "
+                                        "may still be in it); otherwise leave it, with no error.",
     "rm -rf": "Delete the folder and everything in it, without asking. Deleted test files can't be recovered.",
     "cat": "Print the file.",
     "export": "Set a variable for the commands run after it in this terminal.",
+    "mountpoint": "Checks that the folder really is a mounted file system and says so. If it is not, the rest of the "
+                  "line does not run, so nothing happens on the machine's own disk.",
 }
 
 
@@ -258,7 +262,7 @@ def fio_rows(cmd: str, ctx: dict | None = None) -> list[tuple[str, str, str]]:
         body = post
     else:
         body = cmd.replace("fio ", "", 1)
-    for opt in re.findall(r"--([\w-]+)(?:=('[^']*'|\$\(\([^)]*\)\)\w*|\S+))?", body):
+    for opt in re.findall(r"--([\w-]+)(?:=('[^']*'|\$\(\((?:[^()]|\([^()]*\))*\)\)\w*|\S+))?", body):
         k, v = opt
         rows.append((f"--{k}", v.strip("'"), _note(FIO.get(k, UNKNOWN), k, ctx)))
     return rows
@@ -297,7 +301,13 @@ def explain(cmd: str, ctx: dict | None = None) -> list[tuple[str, str, str]]:
         return ([("sudo", "", SHELL["sudo"])] if c != core else []) + elbencho_rows(core, ctx)
     if "fio " in c and "--rw=" in c:
         return fio_rows(c, ctx)
-    m = re.match(r"(sudo\s+)?mkdir -p (\S+)(?: && (sudo\s+)?chmod (\d+) (\S+))?$", c)
+    m = re.match(r"mountpoint (\S+) && (.+)$", c)
+    if m:
+        return [("mountpoint", m.group(1), SHELL["mountpoint"])] + explain(m.group(2), ctx)
+    m = re.match(r"rmdir --ignore-fail-on-non-empty (\S+)$", c)
+    if m:
+        return [("rmdir --ignore-fail-on-non-empty", m.group(1), SHELL["rmdir --ignore-fail-on-non-empty"])]
+    m = re.match(r"(sudo\s+)?mkdir -p (\S+)(?: && (sudo\s+)?chmod (\d+) (\S+(?: \S+)*))?$", c)
     if m:
         rows = ([("sudo", "", SHELL["sudo"])] if m.group(1) else []) + [("mkdir -p", m.group(2), SHELL["mkdir -p"])]
         if m.group(4):

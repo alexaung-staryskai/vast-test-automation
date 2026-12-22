@@ -374,7 +374,7 @@
       const nfs = plan.goals.find((g) => g.protocol !== 's3');
       if (!nfs) return { s3: true, path: `<bucket>/vast-bench-s3/f[1-${e.files}]` };
       const p = nfs.protocol, mp = String((s[p] || {}).path || '/mnt/vast-bench-' + p).replace(/\/+$/, '');
-      return { s3: false, path: `${mp}/vast-bench-${p}/${e.prefix}{1..${e.files}}` };
+      return { s3: false, path: `${mp}/benchmark-test-files/${p}/${e.prefix}{1..${e.files}}` };
     };
     const elbCmd = (e, write) => ['elbencho', '--hostsfile "$HOME/.vast-test-bench/workbench.hosts"', write ? '-w' : '-r',
       '-t ' + e.threads, '-b ' + e.block, '-s ' + e.size_g + 'g', +e.iodepth > 1 ? '--iodepth ' + e.iodepth : '',
