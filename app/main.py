@@ -3193,23 +3193,25 @@ async def performance_report(body: PerfReportIn) -> dict:
     common = dict(site=sites.info(state.site)["name"] if state.site else "Test site", unit=body.unit.upper(),
                   vms=str(state.cfg["vms"].get("url", "")).rstrip("/"), tenant=tenant, clients=clients, mount=mount,
                   version=APP_VERSION, expected=expected, cluster=cluster, arch=arch, labels=labels)
+    runbook = _report_runbook(body.plan_runs)
     files, res = [], {}
     try:
         if "pptx" in formats:
-            res = perf_report.build(runs, out, **common)
+            res = perf_report.build(runs, out, runbook=runbook, **common)
             files.append(out.name)
         if "docx" in formats:
             from . import word_report
             tpl = state.site / sites.REPORT_TEMPLATE if state.site else None
             wres = word_report.build(runs, out.with_suffix(".docx"), template=tpl.read_bytes() if tpl and tpl.is_file() else None,
-                                     **common)
+                                     runbook=runbook, **common)
             files.append(wres["file"])
             res = {**wres, **res, "word_template": wres["template"]}
             if not out.with_suffix(".md").exists():
                 word_report.write_summary(runs, out.with_suffix(".md"), **common)
     except ValueError as e:
         raise HTTPException(400, str(e))
-    return {**res, "files": files, "log_id": out.stem, "cluster_runs": len(cluster["runs"]), "expected": expected}
+    return {**res, "files": files, "log_id": out.stem, "cluster_runs": len(cluster["runs"]), "expected": expected,
+            "runbook": bool(runbook)}
 
 
 # ---------------------------------------------------------------- 🧪 Auto Performance Workbench
@@ -3659,6 +3661,46 @@ def v2_sites() -> dict:
     return out
 
 
+def _runbook_text(chosen: list, missing: list[str], title: str, scope: str) -> tuple[str, list]:
+    """The runbook's Markdown (and its goals with their facts) for these (run, goal) pairs: the one source of the
+    exported runbook and of the runbook chapter in the Word and PowerPoint reports."""
+    from . import runbook as rbm
+    rows = journal.read(limit=10 ** 7)
+    hosts = {c.get("name"): c.get("host") for c in state.cfg.get("clients") or [] if isinstance(c, dict)}
+
+    def round_file(rid: str) -> dict | None:
+        try:
+            return json.loads((results.RESULTS_DIR / f"{rid}.json").read_text())
+        except (OSError, ValueError):
+            return None
+    items = []
+    for run, g in chosen:
+        f = rbm.facts(run, g, rows, round_file, dict(hosts))
+        f["mode"] = g.get("elbencho_mode") or ""      # older runs: unknown (the plan may have changed since)
+        items.append((run, g, f))
+    site = (_site_info() or {}).get("name") or ""
+    return rbm.render(title, site, items, missing, scope), items
+
+
+def _report_runbook(ids: list[str]) -> str | None:
+    """2.1.21: the runbook of a report: for each goal, the best run among the plan runs the report covers."""
+    from . import runbook as rbm
+    if not ids:
+        return None
+    found = {r.get("run_id"): r for r in _plan_store().all_runs()}
+    runs = [found[i] for i in dict.fromkeys(ids) if i in found]
+    chosen = rbm.best_per_goal(runs)
+    if not chosen:
+        return None
+    missing = []
+    for kind in ("read", "write"):
+        if not any(g["area"].startswith(kind) for _, g in chosen):
+            missing.append(f"The runs in this report have no measured {kind} goal, so the runbook has no {kind} steps.")
+    title = ("Runbook: the best run of each goal in this report" if len(runs) > 1
+             else f"Runbook: {runs[0].get('plan_name') or 'test plan'}, best read and write")
+    return _runbook_text(chosen, missing, title, "site" if len(runs) > 1 else "run")[0]
+
+
 @app.get("/api/v2/runbook")
 def v2_runbook(run_id: str = "", best: bool = False) -> dict:
     """2.1.19: a runbook (Markdown) of one plan run's best read and write, or of the best run of each goal on this
@@ -3682,17 +3724,8 @@ def v2_runbook(run_id: str = "", best: bool = False) -> dict:
             raise HTTPException(400, "This run has no measured goal, so there is nothing to put in a runbook")
         missing = rbm.missing_lines([g for _, g in chosen], runs)
         title, stem = f"Runbook: {run.get('plan_name') or 'test plan'}, best read and write", run.get("run_id", "run")
-    rows = journal.read(limit=10 ** 7)
-    hosts = {c.get("name"): c.get("host") for c in state.cfg.get("clients") or [] if isinstance(c, dict)}
-
-    def round_file(rid: str) -> dict | None:
-        try:
-            return json.loads((results.RESULTS_DIR / f"{rid}.json").read_text())
-        except (OSError, ValueError):
-            return None
-    items = [(run, g, rbm.facts(run, g, rows, round_file, dict(hosts))) for run, g in chosen]
     site = (_site_info() or {}).get("name") or ""
-    text = rbm.render(title, site, items, missing, "site" if best else "run")
+    text, items = _runbook_text(chosen, missing, title, "site" if best else "run")
     name = re.sub(r"[^\w.-]+", "-", f"runbook-{site or 'site'}-{stem}").strip("-") + ".md"
     return {"name": name, "text": text, "goals": len(items), "missing": missing,
             "older": sorted({f"{rbm.PROTOS.get(g['protocol'])} {rbm.AREAS.get(g['area'])}" for _, g, f in items

@@ -44,6 +44,7 @@ const waitFor = async (fn, ms = 15000) => { const end = Date.now() + ms; let v; 
   check('the runbook opens in a window', !!dlg && /^# Runbook: /.test(text), text.slice(0, 80));
   check('it says what best means', /steady figure/.test(text) && /best single round/i.test(text));
   check('it has numbered steps with commands to paste', /### Step 1\./.test(text) && /```bash/.test(text) && /elbencho|fio/.test(text));
+  check('2.1.20: each command has a table of its parameters', /\| Parameter \| Value \| What it does \|/.test(text) && /\| `--hostsfile` \|/.test(text) && /\| `nconnect` \|/.test(text));
   check('it has the mount and the read-ahead', /mount -t nfs/.test(text) && /read_ahead_kb/.test(text), text.slice(0, 400));
   dlg.querySelector('#rbCopy').click(); await sleep(300);
   check('Copy puts the whole runbook on the clipboard', copied[0] === text);

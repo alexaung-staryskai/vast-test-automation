@@ -18,6 +18,8 @@ import shlex
 from datetime import datetime
 from typing import Any, Callable, Iterable
 
+from . import cmdhelp as ch
+
 PROTOS = {"nfs3": "NFSv3", "nfs4": "NFSv4", "s3": "S3"}
 AREAS = {"write_tp": "write throughput", "read_tp": "read throughput", "write_iops": "write IOPS",
          "read_iops": "read IOPS"}
@@ -245,8 +247,11 @@ def _ordered(items: list[tuple[dict, dict]]) -> list[tuple[dict, dict]]:
 HIDDEN = "********"
 
 
-def _code(lines: list[str]) -> list[str]:
+def _code(lines: list[str], rows: list | None = None, intro: str = "") -> list[str]:
+    """A box to paste and, under it (2.1.20), a table of what each parameter does (rows from cmdhelp)."""
     out = ["```bash", *lines, "```", ""]
+    if rows:
+        out += ([intro, ""] if intro else []) + ch.table(rows)
     if any(HIDDEN in ln for ln in lines):
         out += ["> Part of this command was hidden in the app's command log because it matched a saved password, so "
                 f"it shows as {HIDDEN}. Put the real text back before you run it.", ""]
@@ -255,6 +260,47 @@ def _code(lines: list[str]) -> list[str]:
 
 def _same(d: dict) -> bool:
     return len(set(d.values())) <= 1
+
+
+TUNED = ("-t", "-b", "--iodepth", "--direct", "--rand", "rw", "bs", "iodepth", "numjobs")
+
+
+def _ctx(r: dict, f: dict) -> dict:
+    """What the tables say about where values came from: the tuner, the plan's manual settings, or each machine."""
+    mode = r.get("elbencho_mode") or f.get("mode") or ""
+    if f["tool"] == "fio":
+        return {"s3": f["proto"] == "s3"}
+    note = {"auto": "The tuner picked this value (the settings it kept gave the steady figure).",
+            "manual": "From the plan's manual elbencho settings (no tuning)."}.get(
+        mode, "Picked by the tuner, or set in the plan's manual elbencho settings.")
+    return {"tuned": ("-t", "-b", "--iodepth", "--direct", "--rand"), "tuned_note": note, "s3": f["proto"] == "s3"}
+
+
+def _mount_opts(cmd: str) -> dict:
+    w = ch._words(cmd)
+    out = {}
+    for i, x in enumerate(w):
+        if x == "-o" and i + 1 < len(w):
+            for o in w[i + 1].split(","):
+                k, _, v = o.partition("=")
+                out[k] = v
+    rest = [x for i, x in enumerate(w) if not x.startswith("-") and (i == 0 or w[i - 1] not in ("-o", "-t"))
+            and x not in ("sudo", "mount")]
+    if len(rest) >= 2:
+        out["server:/export"] = rest[-2]
+    return out
+
+
+def _per_machine(mounts: dict, ctx: dict) -> list:
+    """One table for every machine's mount: the first machine's rows, and the values that differ named per machine."""
+    names = list(mounts)
+    opts = {n: _mount_opts(c) for n, c in mounts.items()}
+    keys = {k for o in opts.values() for k in o}
+    differs = {k: "Differs per machine: " + "; ".join(f"{n} = {opts[n].get(k) or '(not set)'}" for n in names) + "."
+               for k in keys if len({opts[n].get(k) for n in names}) > 1}
+    rows = ch.mount_rows(mounts[names[0]], {**ctx, "differs": {("server" if k == "server:/export" else k): v
+                                                               for k, v in differs.items()}})
+    return [(pn, "(per machine)" if (pn in differs) else v, m) for pn, v, m in rows]
 
 
 def _goal_md(k: int, run: dict, r: dict, f: dict) -> list[str]:
@@ -293,6 +339,7 @@ def _goal_md(k: int, run: dict, r: dict, f: dict) -> list[str]:
         step += 1
         out.extend([f"### Step {step}. {text}", ""])
 
+    ctx = _ctx(r, f)
     mp = f["path"]
     if p in ("nfs3", "nfs4"):
         head("Mount the VAST view on each machine")
@@ -301,13 +348,18 @@ def _goal_md(k: int, run: dict, r: dict, f: dict) -> list[str]:
                     "the app, and check it against the plan before you compare figures.", ""]
         else:
             if mp:
-                out += ["Make the mount point first (once per machine):", ""] + _code([f"sudo mkdir -p {shlex.quote(mp)}"])
+                c0 = f"sudo mkdir -p {shlex.quote(mp)}"
+                out += ["Make the mount point first (once per machine):", ""] + _code([c0], ch.explain(c0))
             if _same(f["mounts"]) and len(f["mounts"]) > 0:
-                out += [f"Run on every machine ({', '.join(f['mounts'])}):", ""] + _code([next(iter(f["mounts"].values()))])
+                c1 = next(iter(f["mounts"].values()))
+                out += [f"Run on every machine ({', '.join(f['mounts'])}):", ""] + _code([c1], ch.explain(c1, ctx))
             else:
-                for name, cmd in f["mounts"].items():
+                names = list(f["mounts"])
+                for j, (name, cmd) in enumerate(f["mounts"].items()):
+                    last = j == len(names) - 1
                     out += [f"Run on **{name}** (the machines' commands differ, for example in the address or the "
-                            "data ports they use):", ""] + _code([cmd])
+                            "data ports they use):", ""] + _code([cmd], _per_machine(f["mounts"], ctx) if last else None,
+                                                                 "What the parameters mean (for every machine):")
             out += ["Check it worked: `findmnt " + (shlex.quote(mp) if mp else "<mount point>") + "` shows the mount with these options.", ""]
         head("Set read-ahead on each machine")
         if not f["ra"]:
@@ -321,14 +373,15 @@ def _goal_md(k: int, run: dict, r: dict, f: dict) -> list[str]:
                 lead = f"Run on every machine ({', '.join(who)})" if len(vals) == 1 else f"Run on {', '.join(who)}"
                 out += [f"{lead}: read-ahead **{v} KB**", ""]
                 out += _code([f"sudo bash -c 'DEV=$(mountpoint -d {mpq}) && echo {v} > /sys/class/bdi/$DEV/read_ahead_kb'",
-                              f"cat /sys/class/bdi/$(mountpoint -d {mpq})/read_ahead_kb"])
+                              f"cat /sys/class/bdi/$(mountpoint -d {mpq})/read_ahead_kb"], ch.readahead_rows(mp or "<mount point>", v))
             out += ["The last line prints the read-ahead in KB. It goes back to the system's own value when you "
                     "unmount.", ""]
     if p == "s3":
         head("Give elbencho the S3 keys (on the coordinator)")
         out += ["Use the access key and secret key of the S3 user the app onboarded. They are not written in this "
                 "runbook on purpose.", ""]
-        out += _code(["export AWS_ACCESS_KEY_ID='<your S3 access key>'", "export AWS_SECRET_ACCESS_KEY='<your S3 secret key>'"])
+        ex = ["export AWS_ACCESS_KEY_ID='<your S3 access key>'", "export AWS_SECRET_ACCESS_KEY='<your S3 secret key>'"]
+        out += _code(ex, ch.explain(ex[0]) + ch.explain(ex[1]))
 
     if f["tool"] == "fio":
         if reading:
@@ -337,15 +390,20 @@ def _goal_md(k: int, run: dict, r: dict, f: dict) -> list[str]:
         if not f["command"]:
             out += ["fio command: **not recorded** for this run.", ""]
         else:
-            for m in f["machines"] or [{"name": "<machine>"}]:
-                out += [f"On **{m['name']}**:", ""] + _code([f["command"].replace("${client.name}", m["name"])])
+            ms = f["machines"] or [{"name": "<machine>"}]
+            for j, m in enumerate(ms):
+                cm = f["command"].replace("${client.name}", m["name"])
+                out += [f"On **{m['name']}**:", ""] + _code([cm], ch.explain(cm, ctx) if j == len(ms) - 1 else None,
+                                                             "What the parameters mean (only the folder differs per machine):"
+                                                             if len(ms) > 1 else "")
             out += ["Start them within a second or two of each other: the figure is the sum of every machine.", ""]
     else:
         head("Start the elbencho service on every machine")
         if f["port"]:
-            out += _code([f"elbencho --service --port {f['port']}"])
+            out += _code([f"elbencho --service --port {f['port']}"], ch.service_rows(f["port"]))
             head(f"List the machines on the coordinator ({f['coordinator'] or 'the first machine'})")
-            out += _code(['mkdir -p "$HOME/.vast-test-bench"', f'cat > "{HOSTS}" <<\'EOF\'', *f["hosts"], "EOF"])
+            out += _code(['mkdir -p "$HOME/.vast-test-bench"', f'cat > "{HOSTS}" <<\'EOF\'', *f["hosts"], "EOF"],
+                         ch.hostsfile_rows(HOSTS, f["hosts"]))
         else:
             out += ["Port and hostsfile: **not recorded** for this run. Start `elbencho --service --port <port>` on "
                     "every machine and list them as host:port lines in the hostsfile the command below names.", ""]
@@ -353,9 +411,11 @@ def _goal_md(k: int, run: dict, r: dict, f: dict) -> list[str]:
             head("Write the files the reads use (on the coordinator, once)")
             if mp and p != "s3":
                 d = f"{mp.rstrip('/')}/{DATA_DIR.format(proto=p)}"
-                out += _code([f"sudo mkdir -p {shlex.quote(d)} && sudo chmod 0777 {shlex.quote(d)}"])
+                c2 = f"sudo mkdir -p {shlex.quote(d)} && sudo chmod 0777 {shlex.quote(d)}"
+                out += _code([c2], ch.explain(c2))
             if f["dataset"]:
-                out += ["This writes the whole dataset once, with no time limit, so it takes a while:", ""] + _code([f["dataset"]])
+                out += ["This writes the whole dataset once, with no time limit, so it takes a while:", ""] + \
+                    _code([f["dataset"]], ch.explain(f["dataset"], {**ctx, "tuned": ()}))
             else:
                 out += ["Dataset write: **not recorded** for this run. Run the write command of this runbook first "
                         "without `--timelimit` and `--infloop`, so every file is written in full.", ""]
@@ -363,7 +423,7 @@ def _goal_md(k: int, run: dict, r: dict, f: dict) -> list[str]:
                     "for the cluster's figures to drop).", ""]
         head(f"Run the {aname} test (on the coordinator)")
         if f["command"]:
-            out += _code([f["command"]])
+            out += _code([f["command"]], ch.explain(f["command"], ctx))
             if not area.endswith("iops"):
                 mib = float(r["value"]) * 1e9 / 1048576
                 out += [f"Expect about **{fig(area, r['value'])}** in total: elbencho shows throughput in MiB/s, so "
@@ -375,7 +435,7 @@ def _goal_md(k: int, run: dict, r: dict, f: dict) -> list[str]:
     if r.get("best_command") and r.get("best_command") != r.get("command") and r.get("best") is not None:
         bc = S3_NOTE_RE.sub("", mask(r["best_command"]))
         out += [f"For information, the best single round ({fig(area, r['best'])}) ran with {cfg_words(r.get('best_cfg'))}:", ""]
-        out += _code([bc])
+        out += _code([bc], ch.explain(bc, {**ctx, "tuned": ()}))
     return out
 
 
@@ -384,13 +444,17 @@ def _cleanup_md(items: list[tuple[dict, dict, dict]]) -> list[str]:
     ports = sorted({f["port"] for _, _, f in items if f.get("port")})
     if ports:
         out += ["Stop the elbencho service on every machine:", ""]
-        out += _code([f"elbencho --quit --hosts 127.0.0.1:{pt}" for pt in ports])
+        out += _code([f"elbencho --quit --hosts 127.0.0.1:{pt}" for pt in ports],
+                     [("elbencho", "", "The benchmark tool."), ("--quit", "", ch.ELB["--quit"][1]),
+                      ("--hosts", ", ".join(f"127.0.0.1:{pt}" for pt in ports),
+                       "This machine's own elbencho service (127.0.0.1 is the machine itself) and its port.")])
     paths = sorted({(f["proto"], f["path"]) for _, _, f in items if f.get("path") and f["proto"] in ("nfs3", "nfs4")})
     for proto, mp in paths:
         d = f"{mp.rstrip('/')}/{DATA_DIR.format(proto=proto)}"
         out += [f"When you no longer need the test files ({PROTOS[proto]}), delete them on one machine, then unmount "
                 f"on every machine:", ""]
-        out += _code([f"rm -rf {shlex.quote(d)}", f"sudo umount {shlex.quote(mp)}"])
+        cl = [f"rm -rf {shlex.quote(d)}", f"sudo umount {shlex.quote(mp)}"]
+        out += _code(cl, ch.explain(cl[0]) + ch.explain(cl[1]))
     return out
 
 
@@ -438,4 +502,83 @@ def missing_lines(chosen: list[dict], all_runs: list[dict]) -> list[str]:
                        f"{_when(run.get('started'))}: export that run's runbook, or use Runbook of the best runs.")
         else:
             out.append(f"This run has no measured {word} goal, and no run on this site has measured one yet.")
+    return out
+
+
+# ---------------------------------------------------------------- one source for the reports (2.1.21)
+
+def blocks(md: str) -> list[tuple]:
+    """The runbook's own Markdown as blocks, for the Word and PowerPoint reports (so they never differ from the
+    exported file): ("h1"|"h2"|"h3"|"p"|"quote", text), ("bullets", [text]), ("code", [lines]),
+    ("table", head, rows). Inline **bold** and `code` stay in the text; spans() splits them."""
+    out: list[tuple] = []
+    lines = md.splitlines()
+    i = 0
+    while i < len(lines):
+        ln = lines[i]
+        if not ln.strip():
+            i += 1
+            continue
+        if ln.startswith("```"):
+            j = i + 1
+            while j < len(lines) and not lines[j].startswith("```"):
+                j += 1
+            out.append(("code", lines[i + 1:j]))
+            i = j + 1
+            continue
+        if ln.startswith("|"):
+            rows = []
+            while i < len(lines) and lines[i].startswith("|"):
+                rows.append(_cells(lines[i]))
+                i += 1
+            body = [r for r in rows[1:] if not all(re.fullmatch(r":?-+:?", c.strip()) for c in r)]
+            out.append(("table", rows[0], body))
+            continue
+        m = re.match(r"(#{1,3}) (.*)", ln)
+        if m:
+            out.append(({1: "h1", 2: "h2", 3: "h3"}[len(m.group(1))], m.group(2)))
+            i += 1
+            continue
+        if ln.startswith("- "):
+            items = []
+            while i < len(lines) and lines[i].startswith("- "):
+                items.append(lines[i][2:])
+                i += 1
+            out.append(("bullets", items))
+            continue
+        if ln.startswith("> "):
+            out.append(("quote", ln[2:]))
+            i += 1
+            continue
+        para = [ln]
+        i += 1
+        while i < len(lines) and lines[i].strip() and not re.match(r"(#{1,3} |- |> |\||```)", lines[i]):
+            para.append(lines[i])
+            i += 1
+        out.append(("p", " ".join(para)))
+    return out
+
+
+def _cells(line: str) -> list[str]:
+    parts = re.split(r"(?<!\\)\|", line.strip().strip("|"))
+    return [plain(p.strip()) for p in parts]
+
+
+def plain(s: str) -> str:
+    """A table cell or heading as plain text: no backticks, no escaped pipes, no ** marks."""
+    return s.replace("\\|", "|").replace("**", "").replace("`", "")
+
+
+def spans(text: str) -> list[tuple[str, str]]:
+    """Inline parts of a line: [(text, "" | "b" | "code")]."""
+    out = []
+    for part in re.split(r"(\*\*[^*]+\*\*|`[^`]+`)", text):
+        if not part:
+            continue
+        if part.startswith("**") and part.endswith("**"):
+            out.append((part[2:-2], "b"))
+        elif part.startswith("`") and part.endswith("`"):
+            out.append((part[1:-1], "code"))
+        else:
+            out.append((part, ""))
     return out

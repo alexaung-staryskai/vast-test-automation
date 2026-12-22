@@ -649,7 +649,7 @@ def prepare(runs: list[dict]) -> dict:
 def build(runs: list[dict], out: Path, *, site: str, unit: str = "GB", vms: str = "", tenant: dict | None = None,
           clients: list[dict] | None = None, mount: dict | None = None, version: str = "",
           expected: dict | None = None, cluster: dict | None = None, arch: dict | None = None,
-          labels: dict | None = None) -> dict:
+          labels: dict | None = None, runbook: str | None = None) -> dict:
     """runs: elbencho run dicts (the .json files). Writes out (.pptx) and out.with_suffix('.md'). Returns a summary.
     expected: targets {read_gbps, write_gbps, read_iops, write_iops, p99_ms, basis} for Estimated vs Actual.
     cluster: {"info": {name, version, cnodes, dboxes}, "runs": {run_id: [sample, ...]}} from the VMS analytics API,
@@ -1045,6 +1045,11 @@ def build(runs: list[dict], out: Path, *, site: str, unit: str = "GB", vms: str 
     deck.code(s, code, L + colw + Inches(0.4), T + Inches(0.4), colw,
               min(B - T - Inches(0.5), Inches(0.3) + Inches(0.33) * sum(1 + len(x) // 70 for x in code)), size=10)
 
+    rb_slides = 0
+    if runbook:          # 2.1.21: the runbook (the exported one's own text), after the commands
+        from . import runbook_report
+        rb_slides = runbook_report.to_pptx(deck, runbook, _text, _table)
+
     out.parent.mkdir(parents=True, exist_ok=True)
     deck.prs.core_properties.title = f"Performance Report - {site}"
     deck.prs.core_properties.author = "VAST Test Bench"
@@ -1064,7 +1069,7 @@ def build(runs: list[dict], out: Path, *, site: str, unit: str = "GB", vms: str 
         md.append(f"| {r['label']} · {t} | {r['operation']}{' · ' + r['profile'] if r.get('profile') else ''} | {', '.join(r['clients'])} | {_fmt(_tp(r['tp_last'], unit))} | "
                   f"{_fmt(_tp(r['tp_first'], unit))} | {_fmt(r['iops_last'], 0)} | {_fmt(r['elapsed'], 1)} | {_ms((r['lat'] or {}).get('p99'))} |")
     out.with_suffix(".md").write_text("\n".join(md) + "\n")
-    return {"file": out.name, "slides": n_slides, "runs": nr, "rows": len(rows),
+    return {"file": out.name, "slides": n_slides, "runbook_slides": rb_slides, "runs": nr, "rows": len(rows),
             "clients": all_clients, "summary": out.with_suffix(".md").name}
 
 

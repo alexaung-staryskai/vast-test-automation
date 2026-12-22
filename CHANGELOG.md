@@ -4,6 +4,32 @@ The app's version is in [`VERSION`](VERSION) and shows next to the title in the 
 Bump it with every change you push: **major** for changes that break existing sites or configs,
 **minor** for new features, **patch** for fixes and docs.
 
+## 2.1.20
+The runbook explains every command, as Alex asked: under each code block, a table with each parameter, its value and
+what it does, in plain words. The runbook is also in the Word and PowerPoint reports.
+
+- **One row per parameter of the command as it ran** (made from the command itself, so the table always matches the
+  box): mount (each `-o` option, the cluster address and export, the mount point), read-ahead, the elbencho service,
+  hostsfile, dataset write and test command, fio, the S3 `export` lines and clean-up. A parameter the app has no
+  explanation for still gets a row that says so.
+- **Where a value came from:** the tuner's values (threads, block size, queue depth, direct I/O, random) say "the tuner
+  picked this value", or "from the plan's manual elbencho settings"; older runs say it could be either. When the
+  machines' mount commands differ, one table covers them all and names each machine's value.
+- **Sources:** elbencho's own help text, nfs(5), VAST NFS driver "Mount parameters" (4.5), the kernel's sysfs-class-bdi
+  page and fio(1). Not confirmed in those: port 20049 as the NFS-over-RDMA port, and fio's `group_reporting`; the
+  table marks them.
+- Secrets stay hidden in the tables. The tables render as GitHub-style Markdown tables (checked with a Markdown
+  renderer: every row has its three cells).
+- Each goal now records whether elbencho ran in auto (tuned) or manual mode.
+- **The runbook in the reports** (Alex: "add this run book to docx and pptx reports"): when a report covers test plan
+  runs, the Word report gets the runbook as its last chapter and the PowerPoint report gets runbook slides after the
+  commands slide. Both are laid out from the exported runbook's own text, so they can't differ from it. With one plan
+  run it is that run's runbook; with several, each goal comes from the run with the best steady figure among them.
+  Slides split long commands and tables over "(continued)" slides instead of shrinking them; in Word, command boxes
+  never split across pages and tables repeat their header row. Older runs say "not recorded" in the reports too.
+- Tests: `tests/test_v2120_cmdhelp.py` (7), `tests/test_v2121_report_runbook.py` (5), checks in `tests/ui_runbook.js`
+  and `tests/e2e_mock.py` (a report with the runbook, opened and read back).
+
 ## 2.1.19
 **Export runbook**, as Alex asked: the mount command, read-ahead and elbencho command that gave the best read and the
 best write, step by step, from the Results screen. English only; the new labels are held for the next language pass.

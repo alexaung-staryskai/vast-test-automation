@@ -848,7 +848,8 @@ class PlanRunner:
             # 2.1.19: what the runbook needs - the mounts and services the kept round ran with, the dataset write
             r.update(mounts=kept.get("mount") or None, setup=kept.get("setup") or None, kept_round=kept.get("n"),
                      dataset_command=(getattr(wb, "dataset_cmds", None) or {}).get(r["protocol"]),
-                     best_command=best.get("command"), best_cfg=best.get("cfg"), best_round=best.get("n"))
+                     best_command=best.get("command"), best_cfg=best.get("cfg"), best_round=best.get("n"),
+                     elbencho_mode="manual" if wbm.manual(getattr(wb, "settings", None) or {}) else "auto")
             r["reached"] = bool(r["value"] is not None and r["target"] and r["value"] >= float(r["target"]))
             if final:
                 r["status"] = "done" if r["value"] is not None else "skipped"

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+from pathlib import Path
 import time
 
 import httpx
@@ -237,6 +238,26 @@ for tool, plan, limit in plans:
         ok(kept and all(k in txt for k in kept) and "elbencho --service --port" in txt and "workbench.hosts" in txt
            and ("Write the files the reads use" in txt) == any(g["area"].startswith("read") for g in run.get("results") or []),
            f"{tool}: the runbook has the kept elbencho commands, the services, the hostsfile and the dataset write")
+    if tool == "elbencho":      # 2.1.21: the runbook in the PowerPoint and Word reports
+        rep = c.post("/api/reports/performance", json={"plan_runs": [run["run_id"]], "formats": ["pptx", "docx"],
+                                                       "cluster_metrics": False})
+        rj = rep.json() if rep.status_code == 200 else {}
+        ok(rep.status_code == 200 and rj.get("runbook") and rj.get("runbook_slides", 0) >= 2 and len(rj.get("files") or []) == 2,
+           f"{tool}: the report has the runbook ({rep.status_code}, {rj.get('runbook_slides')} runbook slides, {rj.get('files')})")
+        try:
+            import docx as _docx
+            from pptx import Presentation as _P
+            rdir = Path(__file__).resolve().parent.parent / "dev" / "mock-site" / "results"
+            dx = _docx.Document(str(rdir / next(f for f in rj["files"] if f.endswith(".docx"))))
+            dtext = "\n".join([p.text for p in dx.paragraphs] + [cl.text for t in dx.tables for row in t.rows for cl in row.cells])
+            px = _P(str(rdir / next(f for f in rj["files"] if f.endswith(".pptx"))))
+            ptext = "\n".join(sh.text_frame.text for sl in px.slides for sh in sl.shapes if sh.has_text_frame)
+            kept = [g.get("command") for g in run.get("results") or [] if g.get("command")]
+            ok(all(k in dtext for k in kept) and "| Parameter" not in dtext and "What it does" in dtext
+               and all(k in ptext for k in kept) and "Runbook" in ptext,
+               f"{tool}: the Word and PowerPoint reports carry the runbook's commands and tables")
+        except Exception as e:  # noqa: BLE001
+            ok(False, f"{tool}: could not open the reports: {e}")
     if tool == "elbencho manual":
         sp = next(p for p in stored if p["id"] == pid)["settings"]["nfs3"].get("spread_rw")
         ok(sp is (sab.get("winner") == "with"), f"{tool}: the plan keeps the faster setting for its next run ({sp})")

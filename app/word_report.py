@@ -456,7 +456,7 @@ def _gbs(mib):
 def build(runs: list[dict], out: Path, *, site: str, unit: str = "GB", vms: str = "", tenant: dict | None = None,
           clients: list[dict] | None = None, mount: dict | None = None, version: str = "", expected: dict | None = None,
           cluster: dict | None = None, arch: dict | None = None, labels: dict | None = None,
-          template: bytes | None = None) -> dict:
+          template: bytes | None = None, runbook: str | None = None) -> dict:
     """Write the Word report to `out` (.docx). template: the uploaded .docx/.dotx bytes, or None for the built-in one."""
     tenant, arch, labels = tenant or {}, arch or {}, labels or {}
     data = pr.prepare(runs)
@@ -671,6 +671,10 @@ def build(runs: list[dict], out: Path, *, site: str, unit: str = "GB", vms: str 
                      f"({x['whole'] / 1e9:,.1f} GB/s over the whole run), so the run had a slow start or tail.")
     for c in checks:
         w.bullet(f"{c[0]}: {c[2]} against an expected {c[1]} ({c[3] * 100:.0f}% of target).")
+
+    if runbook:          # 2.1.21: the runbook (the exported one's own text) as its own chapter
+        from . import runbook_report
+        runbook_report.to_docx(w, runbook)
 
     w.p(("Disclaimer: ", {"bold": True}), "These figures are synthetic benchmark results from the configuration and commands "
         "documented here. Application performance depends on workload, client configuration and network conditions.", size=9)
