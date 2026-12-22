@@ -2891,6 +2891,7 @@ class PerfReportIn(BaseModel):
     cluster_metrics: bool = True    # read the cluster's own numbers for each run from the VMS
     labels: dict | None = None      # {front_switch, back_switch, dbox_model, author}; saved as report.labels
     formats: list[str] = ["pptx"]   # "pptx" and / or "docx"
+    runbook_slides: bool = True     # 2.1.21: the runbook in the PowerPoint too (Word always has it)
 
 
 EXPECTED_KEYS = ("read_gbps", "write_gbps", "read_iops", "write_iops", "p99_ms", "basis")
@@ -3197,7 +3198,9 @@ async def performance_report(body: PerfReportIn) -> dict:
     files, res = [], {}
     try:
         if "pptx" in formats:
-            res = perf_report.build(runs, out, runbook=runbook, **common)
+            res = perf_report.build(runs, out, runbook=runbook if body.runbook_slides else None,
+                                    runbook_elsewhere=("word" if "docx" in formats else "export")
+                                    if runbook and not body.runbook_slides else "", **common)
             files.append(out.name)
         if "docx" in formats:
             from . import word_report
@@ -3211,7 +3214,7 @@ async def performance_report(body: PerfReportIn) -> dict:
     except ValueError as e:
         raise HTTPException(400, str(e))
     return {**res, "files": files, "log_id": out.stem, "cluster_runs": len(cluster["runs"]), "expected": expected,
-            "runbook": bool(runbook)}
+            "runbook": bool(runbook), "runbook_in_slides": bool(runbook) and body.runbook_slides and "pptx" in formats}
 
 
 # ---------------------------------------------------------------- 🧪 Auto Performance Workbench

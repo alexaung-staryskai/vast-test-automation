@@ -258,6 +258,26 @@ for tool, plan, limit in plans:
                f"{tool}: the Word and PowerPoint reports carry the runbook's commands and tables")
         except Exception as e:  # noqa: BLE001
             ok(False, f"{tool}: could not open the reports: {e}")
+        # 2.1.21: the tick box leaves the runbook out of the slides; one slide says it is in the Word report
+        rep2 = c.post("/api/reports/performance", json={"plan_runs": [run["run_id"]], "formats": ["pptx", "docx"],
+                                                        "cluster_metrics": False, "runbook_slides": False})
+        r2 = rep2.json() if rep2.status_code == 200 else {}
+        try:
+            import docx as _docx
+            from pptx import Presentation as _P
+            rdir = Path(__file__).resolve().parent.parent / "dev" / "mock-site" / "results"
+            px2 = _P(str(rdir / next(f for f in r2["files"] if f.endswith(".pptx"))))
+            p2 = "\n".join(sh.text_frame.text for sl in px2.slides for sh in sl.shapes if sh.has_text_frame)
+            dx2 = _docx.Document(str(rdir / next(f for f in r2["files"] if f.endswith(".docx"))))
+            d2 = "\n".join(cl.text for t in dx2.tables for row in t.rows for cl in row.cells)
+            kept = [g.get("command") for g in run.get("results") or [] if g.get("command")]
+            ok(rep2.status_code == 200 and not r2.get("runbook_in_slides") and r2.get("runbook_slides") == 0
+               and r2.get("slides", 99) < rj.get("slides", 0) and "is not in these slides" in p2 and "Word report" in p2
+               and all(k in d2 for k in kept),
+               f"{tool}: unticked, the slides leave the runbook out ({r2.get('slides')} slides, was {rj.get('slides')}) "
+               "and the Word report still has it")
+        except Exception as e:  # noqa: BLE001
+            ok(False, f"{tool}: could not open the reports without runbook slides: {e}")
     if tool == "elbencho manual":
         sp = next(p for p in stored if p["id"] == pid)["settings"]["nfs3"].get("spread_rw")
         ok(sp is (sab.get("winner") == "with"), f"{tool}: the plan keeps the faster setting for its next run ({sp})")

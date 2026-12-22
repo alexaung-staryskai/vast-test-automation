@@ -782,6 +782,8 @@ tr.rs-steady td:first-child{box-shadow:inset 3px 0 0 var(--cyan)}
         <section class="tile" aria-labelledby="rpFmtH"><h2 id="rpFmtH" style="margin-bottom:10px">${t('2 · Format and labels')}</h2>
           <fieldset style="border:0;padding:0;margin:0 0 12px"><legend class="small muted">${t('Format')}</legend>
             <label class="rs-pick" style="border:0;padding:4px 0"><input type="checkbox" class="rpFmt" value="pptx" ${fmts.includes('pptx') ? 'checked' : ''}><span>${t('PowerPoint, for a meeting')}</span></label>
+            <label class="rs-pick" style="border:0;padding:0 0 4px 28px"><input type="checkbox" id="rpRbSlides" ${localStorage.getItem('vtb.rp.rbslides') === '0' ? '' : 'checked'} ${fmts.includes('pptx') ? '' : 'disabled'}><span>${t('Add the runbook slides')}
+              <span class="small muted" style="display:block">${t('The step-by-step commands of the best read and write, with their parameter tables: about 10 slides per goal. The Word report always has the whole runbook.')}</span></span></label>
             <label class="rs-pick" style="border:0;padding:4px 0"><input type="checkbox" class="rpFmt" value="docx" ${fmts.includes('docx') ? 'checked' : ''}><span>${t('Word, for a written record')}
               <span class="small muted" style="display:block">${tpl && tpl.exists ? t('Uses your template {0}.', tpl.name || '') : t('Uses the built-in layout (no company template uploaded).')}
               <a href="#/site/settings/run">${t('Change in Site settings')}</a> · <a href="/api/reports/word-template/starter" download>${t('Download a starter template')}</a></span></span></label>
@@ -844,7 +846,8 @@ tr.rs-steady td:first-child{box-shadow:inset 3px 0 0 var(--cyan)}
           <li>${V2.plural(res.length, 'Summary: {1} of {0} goal met', 'Summary: {1} of {0} goals met', met)}</li>
           <li>${t('Test setup: cluster, machines, network')}${V2.$('#rpCluster', main).checked ? ' · ' + t('with the cluster\'s own figures') : ''}</li>
           ${res.map((r) => h`<li>${t('{0}: {1} of {2}', gname(r), fmtV(r.area, r.value, V2.$('#rpUnit', main).value), fmtV(r.area, r.target, V2.$('#rpUnit', main).value))} ${statePill(r)}${notConfirmedPill(r)}</li>`)}
-          <li>${t('Estimated vs actual, commands used (appendix)')}</li></ol>
+          <li>${t('Estimated vs actual, commands used (appendix)')}</li>
+          ${planRunIds().length ? h`<li>${rbWhere()}</li>` : ''}</ol>
           <p class="small muted">${t('This outline is a guide; the exact pages depend on what the cluster reports. The report shows the best round of each goal; the steady figures are the ones listed here.')}</p>`
         : h`<p class="muted" style="margin:0">${t('Tick at least one plan run above.')}</p>`);
     }
@@ -853,10 +856,22 @@ tr.rs-steady td:first-child{box-shadow:inset 3px 0 0 var(--cyan)}
       return [...new Set([...picked().filter((x) => !byFigures(x)).flatMap((x) => filesOf(x, every)), ...V2.$$('[data-log]:checked', main).map((c) => c.dataset.log)])];
     };
     const planRunIds = () => picked().filter(byFigures).map((x) => x.run.run_id);
+    /* 2.1.21: where the runbook goes: Word always, the slides when ticked */
+    const rbSlides = () => fmtsNow().includes('pptx') && V2.$('#rpRbSlides', main).checked;
+    const rbWhere = () => {
+      const f = fmtsNow();
+      return f.includes('docx') && rbSlides() ? t('Runbook of the best read and write: in Word and in the slides')
+        : f.includes('docx') ? t('Runbook of the best read and write: in Word') : rbSlides() ? t('Runbook of the best read and write: in the slides')
+          : t('Runbook: not in the slides (unticked); one slide says where to find it');
+    };
     main.addEventListener('change', (e) => {
       if (e.target.matches('[data-run]')) fillExpected();
-      if (e.target.matches('.rpFmt')) localStorage.setItem('vtb.rp.fmt', fmtsNow().join(','));
-      if (e.target.matches('[data-run],[data-log],#rpEvery,.rpFmt,#rpUnit,#rpCluster')) outline();
+      if (e.target.matches('.rpFmt')) {
+        localStorage.setItem('vtb.rp.fmt', fmtsNow().join(','));
+        V2.$('#rpRbSlides', main).disabled = !fmtsNow().includes('pptx');
+      }
+      if (e.target.matches('#rpRbSlides')) localStorage.setItem('vtb.rp.rbslides', e.target.checked ? '1' : '0');
+      if (e.target.matches('[data-run],[data-log],#rpEvery,.rpFmt,#rpUnit,#rpCluster,#rpRbSlides')) outline();
     });
     fillExpected(); outline();
 
@@ -871,7 +886,7 @@ tr.rs-steady td:first-child{box-shadow:inset 3px 0 0 var(--cyan)}
         const expected = Object.fromEntries(V2.$$('[data-e]', main).map((i) => [i.dataset.e, i.value.trim()]));
         const labs = Object.fromEntries(V2.$$('[data-l]', main).map((i) => [i.dataset.l, i.value.trim()]));
         const r = await V2.post('/api/reports/performance', { runs: ids, plan_runs: planRuns, unit: V2.$('#rpUnit', main).value, expected, labels: labs,
-          cluster_metrics: V2.$('#rpCluster', main).checked, formats: f });
+          cluster_metrics: V2.$('#rpCluster', main).checked, formats: f, runbook_slides: rbSlides() });
         V2.set(V2.$('#rpDone', main), h`<section class="tile" style="border-color:var(--green)"><h2>${t('Report ready')}</h2>
           <p class="small muted">${[r.slides ? V2.plural(r.slides, 'PowerPoint, {0} slide', 'PowerPoint, {0} slides') : '', r.word_template ? (r.word_template === 'uploaded' ? t('Word, in your template') : t('Word, built-in layout')) : '',
             V2.$('#rpCluster', main).checked ? V2.plural(r.cluster_runs || 0, 'cluster figures for {0} run', 'cluster figures for {0} runs') : ''].filter(Boolean).join(' · ')}</p>

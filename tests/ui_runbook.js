@@ -58,6 +58,20 @@ const waitFor = async (fn, ms = 15000) => { const end = Date.now() + ms; let v; 
   const dlg2 = await waitFor(() => { const d = [...doc.querySelectorAll('dialog')].pop(); return d && d.querySelector('#rbText') && d; });
   const t2 = dlg2 ? dlg2.querySelector('#rbText').textContent : '';
   check('the best-runs runbook picks each goal from its best run', /# Runbook: the best run of each goal/.test(t2) && /read and\s+write can come from different runs/.test(t2), t2.slice(0, 300));
+  dlg2.querySelector('[data-close]').click(); await sleep(200);
+  // 2.1.21: on the report screen, a tick box puts the runbook in the slides (on by default, remembered)
+  dom.window.location.hash = '#/site/report';
+  const rb = await waitFor(() => $('#rpRbSlides'));
+  check('the report screen has Add the runbook slides, ticked', rb && rb.checked && /Add the runbook slides/.test(rb.closest('label').textContent));
+  const ppt = $('.rpFmt[value="pptx"]');
+  if (ppt && !ppt.checked) { ppt.click(); ppt.dispatchEvent(new dom.window.Event('change', { bubbles: true })); await sleep(200); }
+  rb.click(); rb.dispatchEvent(new dom.window.Event('change', { bubbles: true })); await sleep(200);
+  check('unticking it is remembered', dom.window.localStorage.getItem('vtb.rp.rbslides') === '0');
+  ppt.click(); ppt.dispatchEvent(new dom.window.Event('change', { bubbles: true })); await sleep(200);
+  check('it is greyed out when PowerPoint is not ticked', $('#rpRbSlides').disabled === true);
+  ppt.click(); ppt.dispatchEvent(new dom.window.Event('change', { bubbles: true })); await sleep(200);
+  rb.click(); rb.dispatchEvent(new dom.window.Event('change', { bubbles: true })); await sleep(200);
+  check('ticking it again is remembered', dom.window.localStorage.getItem('vtb.rp.rbslides') === '1' && !$('#rpRbSlides').disabled);
   const errs = errors.filter((e) => !/Not implemented: HTMLCanvasElement/.test(e));
   check('no page errors', !errs.length, errs.join(' / '));
   dom.window.close();

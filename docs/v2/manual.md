@@ -669,7 +669,8 @@ each machine's value.
 The **Word and PowerPoint reports** carry the same runbook when they cover test plan runs: the last chapter in Word,
 the last slides in PowerPoint. With several runs, each goal comes from the run with the best steady figure among them.
 The runbook shows the machines' addresses, mount commands and paths, so check them before you send a report outside
-your team.
+your team. To keep the deck short, untick **Add the runbook slides** under PowerPoint on the Reports screen: the deck then
+has one slide that points to the runbook in the Word report.
 
 Where the commands come from: runs from 2.1.19 keep them with the run. For runs made with 2.1.14 to 2.1.18 they come
 from the command log (Logs › Every command on the machines). Anything neither has shows as **not recorded**: the

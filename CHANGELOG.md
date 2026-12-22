@@ -4,6 +4,18 @@ The app's version is in [`VERSION`](VERSION) and shows next to the title in the 
 Bump it with every change you push: **major** for changes that break existing sites or configs,
 **minor** for new features, **patch** for fixes and docs.
 
+## 2.1.21
+A tick box for the runbook slides, as Alex chose: **Add the runbook slides** under PowerPoint on the Reports screen.
+
+- Ticked (the default), the PowerPoint has the runbook slides as in 2.1.20. Unticked, it leaves them out and has one
+  slide that says where the runbook is: the Word report made with it, or Results > Export runbook when no Word report
+  was made. The Word report always has the whole runbook.
+- The box is greyed out when PowerPoint isn't ticked, and the app remembers the last choice. The outline says where
+  the runbook goes.
+- English only; the 6 new labels are held for the next language pass.
+- Tests: checks in `tests/ui_runbook.js` (the box, greyed out, remembered) and `tests/e2e_mock.py` (a report with the
+  box unticked: fewer slides, the note slide, the runbook still in Word).
+
 ## 2.1.20
 The runbook explains every command, as Alex asked: under each code block, a table with each parameter, its value and
 what it does, in plain words. The runbook is also in the Word and PowerPoint reports.

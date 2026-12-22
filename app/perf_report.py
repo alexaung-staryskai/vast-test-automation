@@ -649,7 +649,7 @@ def prepare(runs: list[dict]) -> dict:
 def build(runs: list[dict], out: Path, *, site: str, unit: str = "GB", vms: str = "", tenant: dict | None = None,
           clients: list[dict] | None = None, mount: dict | None = None, version: str = "",
           expected: dict | None = None, cluster: dict | None = None, arch: dict | None = None,
-          labels: dict | None = None, runbook: str | None = None) -> dict:
+          labels: dict | None = None, runbook: str | None = None, runbook_elsewhere: str = "") -> dict:
     """runs: elbencho run dicts (the .json files). Writes out (.pptx) and out.with_suffix('.md'). Returns a summary.
     expected: targets {read_gbps, write_gbps, read_iops, write_iops, p99_ms, basis} for Estimated vs Actual.
     cluster: {"info": {name, version, cnodes, dboxes}, "runs": {run_id: [sample, ...]}} from the VMS analytics API,
@@ -1049,6 +1049,14 @@ def build(runs: list[dict], out: Path, *, site: str, unit: str = "GB", vms: str 
     if runbook:          # 2.1.21: the runbook (the exported one's own text), after the commands
         from . import runbook_report
         rb_slides = runbook_report.to_pptx(deck, runbook, _text, _table)
+    elif runbook_elsewhere:      # 2.1.21: left out of the slides on purpose: one slide says where it is
+        s = deck.content("Runbook", "The steps to repeat the best figures")
+        where = ("It is in the Word report made with this deck, as its last chapter." if runbook_elsewhere == "word"
+                 else "Export it in VAST Test Bench: Results, Export runbook on the run's card.")
+        _text(s, L, T, W, Inches(1.2),
+              [[("The step-by-step runbook (the mount, read-ahead and elbencho commands of the best read and write, "
+                 "with what each parameter does) is not in these slides. ", {"size": 14}), (where, {"size": 14, "bold": True})]],
+              size=14, name="Runbook note")
 
     out.parent.mkdir(parents=True, exist_ok=True)
     deck.prs.core_properties.title = f"Performance Report - {site}"
