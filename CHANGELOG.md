@@ -4,6 +4,30 @@ The app's version is in [`VERSION`](VERSION) and shows next to the title in the 
 Bump it with every change you push: **major** for changes that break existing sites or configs,
 **minor** for new features, **patch** for fixes and docs.
 
+## 2.1.19
+**Export runbook**, as Alex asked: the mount command, read-ahead and elbencho command that gave the best read and the
+best write, step by step, from the Results screen. English only; the new labels are held for the next language pass.
+
+- **Export runbook** on each run card of Results (next to Open the plan): every measured goal of that run, write and
+  read, with its steady figure. A run with no read (or no write) goal says so and names the best one on the site.
+- **Runbook of the best runs** at the top of Results: for each goal the run with the highest steady figure on the
+  site, so the best read and the best write can come from different runs.
+- **What's in it:** what "best" means (the steady figure; the best single round for information only), then for each
+  goal numbered steps to paste: mount point and each machine's own mount command (shown once when they are all the
+  same, per machine when they differ, for example localports), read-ahead with a check, the elbencho service and the
+  hostsfile, for reads the dataset write (no time limit) and the wait before reading, the kept elbencho command (or
+  fio command per machine), the figure to expect in MiB/s, the best single round's command when it differs, and
+  clean-up. A window shows it with **Copy** and **Save as .md**.
+- **Recorded from now on:** each round keeps every machine's mount command (as it ran, after a remount too) and
+  read-ahead, the elbencho port, hostsfile and coordinator; each goal keeps those of its kept round and the dataset
+  write; fio goals keep the mounts too.
+- **Older runs (2.1.14 to 2.1.18):** the mount commands, read-ahead, services and dataset write come from the site's
+  command log, between the run's start and the kept round. Runs older than the command log, or a log that has rolled
+  over, show **not recorded** for those steps; the kept command is always there. Text the log hid because it matched
+  a saved password is pointed out.
+- **Secrets:** S3 keys are never written (placeholders in two `export` lines); key-like values are hidden.
+- Tests: `tests/test_v2119_runbook.py` (9), `tests/ui_runbook.js`, and a runbook check in `tests/e2e_mock.py`.
+
 ## 2.1.18
 The manual and the translations are up to date again, as Alex asked: every label and message in all 8 languages,
 and the app's own run-log messages now show in the user's language.

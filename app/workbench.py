@@ -639,6 +639,10 @@ class Workbench:
         self.proposal: dict | None = None
         self._decision = asyncio.Event()
         self._opts: dict[str, str] = {}  # proto -> mount options after an approved remount
+        # 2.1.19: what each round ran with, for the runbook: proto -> machine -> {command, path, read_ahead_kb, options}
+        self.mounts: dict[str, dict] = {}
+        self.setup: dict = {}           # elbencho services: port, coordinator, hosts (host:port), hostsfile
+        self.dataset_cmds: dict[str, str] = {}   # proto -> the dataset write (the files the reads use)
         self._written: dict[str, float] = {}   # bytes written per protocol since the last settle wait
         self.spread_ab: dict | None = None   # NFSv3 with/without spread_reads,spread_writes (a plan setting)
         self._cooled = 0.0              # seconds spent cooling down (not taken from the budgets)
@@ -1564,6 +1568,7 @@ class Workbench:
         self._skip = ""
         self.error = ""
         self.series, self.sseq, self.rounds, self.results, self.proposal, self._opts = [], 0, [], {}, None, {}
+        self.mounts, self.setup, self.dataset_cmds = {}, {}, {}
         self.spread_ab = None
         self.phase = "checking"
         self.task = asyncio.create_task(self._src("test run", self._flow()))
@@ -1703,6 +1708,9 @@ class Workbench:
         text = "".join(f"{x.client['host']}:{port}\n" for x in sessions)
         await self._must(coord, write_file_cmd(HOSTS), "writing the hostsfile", input=text,
                          display=f"write {HOSTS}: " + " ".join(f"{x.client['host']}:{port}" for x in sessions))
+        self.setup = {"port": port, "coordinator": coord.client["name"], "hostsfile": HOSTS,
+                      "hosts": [f"{x.client['host']}:{port}" for x in sessions],
+                      "machines": [{"name": x.client["name"], "host": x.client["host"]} for x in sessions]}
         self.log(f"Services running; {coord.client['name']} coordinates", "ok")
 
     async def _auto_localports(self, p: str, sessions: list) -> None:
@@ -1754,6 +1762,7 @@ class Workbench:
         c = self.settings["protocols"][p]
         mp, name = c["path"], PROTOS[p]
         await self._auto_localports(p, sessions)
+        self.__dict__.setdefault("mounts", {})[p] = {}
 
         async def one(i: int, x):
             n = x.client["name"]
@@ -1775,6 +1784,7 @@ class Workbench:
             if orig_kb is not None:
                 self._add(kind="read_ahead", proto=p, client=n, host=x.client["host"], path=mp, original=orig_kb)
             await self._must(x, read_ahead_set(mp, c["read_ahead_kb"]), "setting read-ahead", sudo=True)
+            self._mounted_as(p, x, str(m["command"]), mp, c["read_ahead_kb"])
 
         await asyncio.gather(*(one(i, x) for i, x in enumerate(sessions)))
         self.log(f"{name}: mounted at {mp} on {len(sessions)} client(s), read-ahead {c['read_ahead_kb']} KB", "ok")
@@ -2070,7 +2080,11 @@ class Workbench:
                               "start": time.time(), "end": None, "value": None, "gbs": None, "iops": None,
                               "status": "running", "limit": "", "run_id": None, "lat": None,
                               "kind": kind, "spread": spread,
-                              "target": target_for(self.settings, p, area)}
+                              "target": target_for(self.settings, p, area),
+                              "mount": copy.deepcopy((getattr(self, "mounts", None) or {}).get(p) or {}) if p != "s3" else {},
+                              "setup": copy.deepcopy(getattr(self, "setup", None) or {})}
+        if area == "dataset":
+            self.__dict__.setdefault("dataset_cmds", {})[p] = display
         self.rounds.append(rd)
         self.stage = {**self.stage, "area": area, "round": n}
         await self.d.sh(coord, f'rm -f "{LIVE}"', timeout=15)
@@ -2085,7 +2099,8 @@ class Workbench:
         async def post(run: dict) -> None:
             run["workbench"] = {"proto": p, "area": area, "round": n, "label": label, "cfg": dict(cfg),
                                 "kind": rd.get("kind") or "", "spread": spread,
-                                "target": rd["target"], "clients": [x.client["name"] for x in sessions]}
+                                "target": rd["target"], "clients": [x.client["name"] for x in sessions],
+                                "mounts": rd.get("mount") or {}, "setup": rd.get("setup") or {}}
             for row in run.get("summary") or []:
                 row["clients"] = [x.client["name"] for x in sessions]    # elbencho already added the services up
 
@@ -2317,7 +2332,8 @@ class Workbench:
             r["dataset"] = {"bytes": ds.get("bytes"), "target": ds.get("target"), "capped_by": ds.get("capped_by")}
         r["rounds"] += 1
         if rd.get("value") is not None and (r["best"] is None or rd["value"] > r["best"]["value"]):
-            r["best"] = {k: rd.get(k) for k in ("n", "value", "gbs", "iops", "cfg", "command", "limit", "run_id", "lat")}
+            r["best"] = {k: rd.get(k) for k in ("n", "value", "gbs", "iops", "cfg", "command", "limit", "run_id", "lat",
+                                                "mount", "setup")}
         return r
 
     def _keep(self, p: str, a: str, rd: dict, cfg: dict | None = None) -> None:
@@ -2325,7 +2341,7 @@ class Workbench:
         r = self._result_entry(p, a)
         r["kept"] = {"n": rd.get("n"), "value": rd.get("value"), "cfg": dict(cfg or rd["cfg"]),
                      "command": rd.get("command"), "limit": rd.get("limit") or "", "run_id": rd.get("run_id"),
-                     "lat": rd.get("lat")}
+                     "lat": rd.get("lat"), "mount": rd.get("mount"), "setup": rd.get("setup")}
         r["limit"] = r["kept"]["limit"] or r["limit"]
 
     def _result_entry(self, p: str, a: str) -> dict:
@@ -2596,7 +2612,15 @@ class Workbench:
             await self._must(x, cmd, "mounting again", sudo=True, timeout=120)
             await self._must(x, f"findmnt -n -o SOURCE,FSTYPE,OPTIONS -M {shlex.quote(mp)}", "checking the mount")
             await self._must(x, read_ahead_set(mp, c["read_ahead_kb"]), "setting read-ahead", sudo=True)
+            self._mounted_as(p, x, cmd, mp, c["read_ahead_kb"])
         await asyncio.gather(*(one(i, x) for i, x in enumerate(sessions)))
+
+    def _mounted_as(self, p: str, x, cmd: str, mp: str, ra: int) -> None:
+        """2.1.19: what this machine is mounted with now (the runbook's mount and read-ahead steps)."""
+        self.__dict__.setdefault("mounts", {}).setdefault(p, {})[x.client["name"]] = {
+            # the command as it ran (the runbook hides key-like values itself)
+            "command": cmd, "path": mp, "read_ahead_kb": ra, "options": self._options(p),
+            "host": x.client.get("host", "")}
 
     async def _spread_ab(self, p: str, sessions: list, ds: dict, todo: list[str]) -> None:
         """NFSv3: the kept settings of each measured goal again with the other spread_reads,spread_writes setting

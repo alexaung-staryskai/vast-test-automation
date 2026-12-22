@@ -220,6 +220,23 @@ for tool, plan, limit in plans:
                f"{tool}: the comparison rounds ran with the other spread setting ({len(ab)} rounds)")
     stored = c.get("/api/v2/plans").json()["plans"]
     ok(any(p["id"] == pid and p.get("runs") for p in stored), f"{tool} run kept in the plan's history")
+    # 2.1.19: the runbook of this run: mounts, read-ahead and the kept commands, recorded with the run
+    nfs_goals = [g for g in run.get("results") or [] if g["protocol"] in ("nfs3", "nfs4")]
+    ok(nfs_goals and all(g.get("mounts") and all((m.get("command") or "").strip() and m.get("read_ahead_kb")
+                                                 for m in g["mounts"].values()) for g in nfs_goals),
+       f"{tool}: every NFS goal records each machine's mount command and read-ahead")
+    rbr = c.get("/api/v2/runbook", params={"run_id": run["run_id"]})
+    rb = rbr.json() if rbr.status_code == 200 else {}
+    txt = rb.get("text") or ""
+    ok(rbr.status_code == 200 and "recorded with this run" in txt and "mount -t nfs" in txt
+       and "read_ahead_kb" in txt and not rb.get("not_recorded") and not rb.get("older"),
+       f"{tool}: the runbook has the recorded mount, read-ahead and commands ({rbr.status_code}, "
+       f"not recorded: {rb.get('not_recorded')}, older: {rb.get('older')})")
+    if tool.startswith("elbencho"):
+        kept = [g.get("command") for g in run.get("results") or [] if g.get("command")]
+        ok(kept and all(k in txt for k in kept) and "elbencho --service --port" in txt and "workbench.hosts" in txt
+           and ("Write the files the reads use" in txt) == any(g["area"].startswith("read") for g in run.get("results") or []),
+           f"{tool}: the runbook has the kept elbencho commands, the services, the hostsfile and the dataset write")
     if tool == "elbencho manual":
         sp = next(p for p in stored if p["id"] == pid)["settings"]["nfs3"].get("spread_rw")
         ok(sp is (sab.get("winner") == "with"), f"{tool}: the plan keeps the faster setting for its next run ({sp})")

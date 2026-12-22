@@ -3659,6 +3659,49 @@ def v2_sites() -> dict:
     return out
 
 
+@app.get("/api/v2/runbook")
+def v2_runbook(run_id: str = "", best: bool = False) -> dict:
+    """2.1.19: a runbook (Markdown) of one plan run's best read and write, or of the best run of each goal on this
+    site (best=true): the mount commands, read-ahead and elbencho commands that ran, step by step."""
+    from . import runbook as rbm
+    runs = [r for r in _plan_store().all_runs() if any(rbm.done(g) for g in r.get("results") or [])]
+    if best:
+        chosen = rbm.best_per_goal(runs)
+        missing = [] if chosen else ["No goal has been measured on this site yet."]
+        if chosen and not any(r["area"].startswith("read") for _, r in chosen):
+            missing.append("No read goal has been measured on this site yet.")
+        if chosen and not any(r["area"].startswith("write") for _, r in chosen):
+            missing.append("No write goal has been measured on this site yet.")
+        title, stem = "Runbook: the best run of each goal", "best-runs"
+    else:
+        run = next((r for r in _plan_store().all_runs() if r.get("run_id") == run_id), None)
+        if run is None:
+            raise HTTPException(404, "No such test plan run on this site")
+        chosen = rbm._ordered([(run, g) for g in run.get("results") or [] if rbm.done(g)])
+        if not chosen:
+            raise HTTPException(400, "This run has no measured goal, so there is nothing to put in a runbook")
+        missing = rbm.missing_lines([g for _, g in chosen], runs)
+        title, stem = f"Runbook: {run.get('plan_name') or 'test plan'}, best read and write", run.get("run_id", "run")
+    rows = journal.read(limit=10 ** 7)
+    hosts = {c.get("name"): c.get("host") for c in state.cfg.get("clients") or [] if isinstance(c, dict)}
+
+    def round_file(rid: str) -> dict | None:
+        try:
+            return json.loads((results.RESULTS_DIR / f"{rid}.json").read_text())
+        except (OSError, ValueError):
+            return None
+    items = [(run, g, rbm.facts(run, g, rows, round_file, dict(hosts))) for run, g in chosen]
+    site = (_site_info() or {}).get("name") or ""
+    text = rbm.render(title, site, items, missing, "site" if best else "run")
+    name = re.sub(r"[^\w.-]+", "-", f"runbook-{site or 'site'}-{stem}").strip("-") + ".md"
+    return {"name": name, "text": text, "goals": len(items), "missing": missing,
+            "older": sorted({f"{rbm.PROTOS.get(g['protocol'])} {rbm.AREAS.get(g['area'])}" for _, g, f in items
+                             if f["mount_src"] == "log" or f["setup_src"] == "log"}),
+            "not_recorded": sorted({f"{rbm.PROTOS.get(g['protocol'])} {rbm.AREAS.get(g['area'])}" for _, g, f in items
+                                    if (g["protocol"] in ("nfs3", "nfs4") and (not f["mounts"] or not f["ra"]))
+                                    or (f["tool"] != "fio" and not f["port"])})}
+
+
 @app.get("/api/v2/plans")
 def v2_plans() -> dict:
     store = _plan_store()

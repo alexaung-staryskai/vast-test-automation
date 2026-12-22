@@ -27,7 +27,7 @@ given in `code`, for example `#/site/plans`. You can type the route after the ap
 10. [Troubleshooting](#10-troubleshooting)
 11. [Glossary](#11-glossary)
 12. [Record sheet](#12-record-sheet)
-13. [Known limits of 2.1.18](#13-known-limits-of-2118)
+13. [Known limits of 2.1.19](#13-known-limits-of-2119)
 
 ---
 
@@ -648,6 +648,24 @@ The Live run's **Full log** card has **Copy** and **Export to .txt** for the who
 
 **Download as CSV** and **Download as JSON** save the figures of the goals you see.
 
+### 6.7 Export a runbook (repeat the best run by hand)
+
+A runbook is the list of steps that gave a goal's figure, to paste into the machines' terminals yourself: the mount
+command of each machine, the read-ahead, the elbencho service and hostsfile, the dataset write (for reads) and the
+elbencho command, then clean-up.
+
+- **Export runbook** on a run card: the best read and the best write of that run (every measured goal of the run).
+  If the run has no read or no write goal, the runbook says so and names the best one on the site.
+- **Runbook of the best runs** at the top of Results: for each goal, the run with the highest steady figure on this
+  site, so the read and the write can come from different runs.
+
+"Best" is the **steady figure** (6.1), the figure the report uses; the best single round is shown for information.
+The window has **Copy** and **Save as .md**. S3 keys are never written; put your own in the two `export` lines.
+
+Where the commands come from: runs from 2.1.19 keep them with the run. For runs made with 2.1.14 to 2.1.18 they come
+from the command log (Logs › Every command on the machines). Anything neither has shows as **not recorded**: the
+runbook never rebuilds a command from today's settings.
+
 ---
 
 ## 7. Report and present
@@ -818,7 +836,7 @@ Fill in one sheet per site and plan. Keep it with the report.
 
 ---
 
-## 13. Known limits of 2.1.18
+## 13. Known limits of 2.1.19
 
 These limits are still open. Each one is tracked in the project's Notion. Check the CHANGELOG for what a later
 version fixed.
@@ -832,3 +850,5 @@ version fixed.
 - **The site clean-up stops if you reload its page.** Removing the test area from the cluster runs only while the
   **Clean up** page is open. Tests, checks and vperfcheck keep running.
 - **The deck shows drawings of the screens**, not screenshots.
+- **The runbook and its new labels are in English.** The runbook (6.7) is written in English in every language, and
+  its buttons wait for the next translation pass.

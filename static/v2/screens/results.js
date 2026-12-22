@@ -105,6 +105,22 @@ tr.rs-steady td:first-child{box-shadow:inset 3px 0 0 var(--cyan)}
     a.download = name; document.body.appendChild(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   }
+  /* 2.1.19: the runbook of a run (run_id) or of the best run of each goal (best=1), shown to read, copy or save */
+  async function openRunbook(q) {
+    let rb;
+    try { rb = await V2.get('/api/v2/runbook?' + q); } catch (e) { return; }
+    const d = V2.dialog(t('Runbook'), h`<p class="small muted" style="margin-top:0">${t('The mount commands, read-ahead and elbencho commands that gave the steady figure of each goal, step by step. Paste each box on the machine it names.')}</p>
+      ${rb.older && rb.older.length ? h`<p class="small">${t('From the command log (the run is older than 2.1.19): {0}', rb.older.join(', '))}</p>` : ''}
+      ${rb.not_recorded && rb.not_recorded.length ? h`<p class="small" style="color:var(--amber)">${t('Some steps are not recorded for: {0}. The runbook says which.', rb.not_recorded.join(', '))}</p>` : ''}
+      <div style="display:flex;gap:8px;margin:8px 0"><button class="btn sm" id="rbCopy">${t('Copy')}</button><button class="pri sm" id="rbSave">${t('Save as .md')}</button>
+        <span class="small muted" style="align-self:center">${rb.name}</span></div>
+      <pre class="mono" id="rbText" style="max-height:60vh;overflow:auto;white-space:pre-wrap;font-size:12px;background:var(--bg2, rgba(127,127,127,.08));padding:10px;border-radius:8px">${rb.text}</pre>`, { wide: true });
+    V2.$('#rbCopy', d).onclick = async () => {
+      try { await navigator.clipboard.writeText(rb.text); V2.toast(t('Runbook copied.'), 'ok'); }
+      catch (e) { V2.toast(t('Select the text and copy it.')); }
+    };
+    V2.$('#rbSave', d).onclick = () => { download(rb.name, rb.text, 'text/markdown'); V2.toast(t('Saved {0}.', rb.name), 'ok'); };
+  }
   const csvCell = (v) => { const s = String(v == null ? '' : v); return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
   const csv = (rows) => rows.map((r) => r.map(csvCell).join(',')).join('\r\n') + '\r\n';
 
@@ -298,6 +314,7 @@ tr.rs-steady td:first-child{box-shadow:inset 3px 0 0 var(--cyan)}
     V2.set(main, h`${V2.header({ crumb: V2.crumb(t('Results')), title: t('Results'),
       lead: t('Every goal this site has run, with the steady figure that goes in the report. Throughput is summed over all test machines.'),
       actions: h`<button class="btn" id="rsCsv">${t('Download as CSV')}</button><button class="btn" id="rsJson">${t('Download as JSON')}</button>
+        ${data.all.some((x) => (x.run.results || []).some((r) => r.status === 'done' && r.value != null)) ? h`<button class="btn" id="rsBestRb" title="${t('The best steady figure of each goal on this site, with the commands that gave it')}">${t('Runbook of the best runs')}</button>` : ''}
         <a class="${data.all.length ? 'pri' : 'btn'}" href="#/site/report">${t('Make a report')}</a>` })}
       <div class="rs-tiles">
         <div class="tile"><div class="h">${t('Goals met')}</div><b>${lres.length ? t('{0} of {1}', met.length, lres.length) : '–'}</b>
@@ -407,7 +424,9 @@ tr.rs-steady td:first-child{box-shadow:inset 3px 0 0 var(--cyan)}
         return h`<section class="tile rs-run" aria-label="${planName(x)} ${when(x.run.started)}">
           <div class="top"><h2>${planName(x)}</h2>${runPill(x.run.status)}
             <span class="muted small">${when(x.run.started)} · ${t('tool: {0}', x.run.tool || '–')} · ${V2.plural(res.length, '{1} of {0} goal met', '{1} of {0} goals met', m)}</span>
-            ${x.plan ? h`<a class="btn sm" style="margin-left:auto" href="#/site/plan/${encodeURIComponent(pid)}">${t('Open the plan')}</a>` : ''}</div>
+            <span style="margin-left:auto;display:flex;gap:8px">${(x.run.results || []).some((r) => r.status === 'done' && r.value != null)
+              ? h`<button class="btn sm" data-runbook="${x.run.run_id}" title="${t('The mount, read-ahead and elbencho commands of this run\'s best read and write')}">${t('Export runbook')}</button>` : ''}
+            ${x.plan ? h`<a class="btn sm" href="#/site/plan/${encodeURIComponent(pid)}">${t('Open the plan')}</a>` : ''}</span></div>
           ${steps.length ? h`<div class="small muted">${steps.map((s) => h`<span style="margin-right:14px"><span class="dot ${s.status === 'ok' ? 'ok' : s.status === 'warn' ? 'warn' : s.status === 'failed' ? 'bad' : ''}"></span> ${t('{0}: {1}', t(s.name), s.detail || t(s.status))}</span>`)}</div>` : ''}
           ${x.run.error ? h`<div class="why" style="border-left-color:var(--red)">${V2.errorHtml(x.run.error)}</div>` : ''}
           <div style="overflow-x:auto"><table><thead><tr><th>${t('Goal')}</th><th class="rs-num">${t('Target')}</th><th class="rs-num">${t('Steady result')}</th>
@@ -421,6 +440,7 @@ tr.rs-steady td:first-child{box-shadow:inset 3px 0 0 var(--cyan)}
               <td class="rs-num">${fmtV(r.area, r.best, st.unit)}</td>
               <td><a class="btn sm" href="${goalHref(pid, x.run.run_id, r.goal_id)}">${t('Details')}</a></td></tr>`; })}
           </tbody></table></div></section>`; })}</div>`);
+      V2.$$('[data-runbook]', list).forEach((b) => { b.onclick = () => openRunbook('run_id=' + encodeURIComponent(b.dataset.runbook)); });
     }
 
     /* ----- older single results (1.17.0): /api/logs groups the results folder per run; /api/runs lists runs in progress ----- */
@@ -518,6 +538,7 @@ tr.rs-steady td:first-child{box-shadow:inset 3px 0 0 var(--cyan)}
             cv(r.target), cv(r.value), cv(r.best), r.steady_rounds == null ? '' : r.steady_rounds, r.spread_pct == null ? '' : r.spread_pct, ...['avg', 'p99', 'p99.9'].map((k) => (r.lat && r.lat[k] != null ? +(r.lat[k] / 1000).toFixed(3) : '')), r.reached ? 'yes' : 'no',
             r.status, r.minutes, r.limit || '', r.settings ? cfgText(r.settings) : '', r.command || '']; })]), 'text/csv');
     };
+    const bestRb = V2.$('#rsBestRb', main); if (bestRb) bestRb.onclick = () => openRunbook('best=1');
     V2.$('#rsJson', main).onclick = () => {
       const runs = filtered().map((x) => ({ plan: planName(x), ...x.run }));
       if (!runs.length) { V2.toast(t('No plan results to download yet.')); return; }
