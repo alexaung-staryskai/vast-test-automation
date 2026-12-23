@@ -37,16 +37,17 @@ def test_a_goal_without_a_profile_is_refused():
 class VpcFakes(Fakes):
     """vperfcheck runs that end with a summary row for their profile."""
 
-    def __init__(self, ready=(), secs=0.2):
+    def __init__(self, install=(True, "2.4.0, already installed"), secs=0.2):
         super().__init__(secs)
-        self.ready = list(ready)
+        self.install = install
         self.vpc_calls = []
 
-    async def vpc_ready(self, coord, hosts, s3):
-        return self.ready
+    async def vpc_install(self, coord, install, mp):
+        self.install_args = (install, mp)
+        return self.install
 
-    async def vpc_goal(self, coord, hosts, mode, folder, profile, tm, prep):
-        self.vpc_calls.append((mode, folder, profile, tm, prep))
+    async def vpc_goal(self, coord, hosts, mode, folder, profile, tm, prep, install=None, mp=None, opts=None):
+        self.vpc_calls.append((mode, folder, profile, tm, prep, install, mp))
         self.n += 1
         rid = f"run{self.n}-vperfcheck"
         run = {"run_id": rid, "group": "vperfcheck", "status": "running", "clients": []}
@@ -72,7 +73,8 @@ def runner(tmp_path, fakes, wb):
     deps = {"wb": lambda: wb, "store": lambda: store, "start_group": fakes.start_group, "runs": lambda: fakes.runs,
             "sessions_for": lambda names: (fakes.sessions, []), "stop_run": fakes.stop_run,
             "vperfcheck": fakes.vperfcheck, "stop_vperfcheck": fakes.stop_vperfcheck,
-            "vpc_ready": fakes.vpc_ready, "vpc_goal": fakes.vpc_goal}
+            "vpc_goal": fakes.vpc_goal, "vpc_install": fakes.vpc_install, "vpc_trust": fakes.vpc_trust,
+            "vpc_mount_point": lambda: "/mnt/demo-tnt-01_vperf", "vpc_export": lambda: "/demo-view"}
     return FastRunner(deps), store
 
 
@@ -99,19 +101,56 @@ def test_each_goal_is_one_vperfcheck_run_and_the_clients_are_restored(tmp_path):
     # write before read (VAST's order), the first goal of each protocol lays the files out, the next reuses them
     assert [(c[2], c[4]) for c in fk.vpc_calls] == [("file-write-bw", "auto"), ("file-read-bw", "keep"), ("s3-read-iops", "auto")]
     assert fk.vpc_calls[0][3] == "60s" and fk.vpc_calls[1][3] == "120s"     # the goal's minutes as vperfcheck's --time
-    assert fk.vpc_calls[0][1].endswith("/benchmark-test-files/nfs3/vperfcheck") and fk.vpc_calls[2][1] == ""
-    assert "mount nfs3" in wb.calls and "restore" in wb.calls and not wb.ledger
+    assert fk.vpc_calls[0][1] == "/mnt/demo-tnt-01_vperf/benchmark-test-files/nfs3/vperfcheck" and fk.vpc_calls[2][1] == ""
+    # 2.1.26: one mount point of its own, vperfcheck installed under it, S3 uses the same mount for vperfcheck itself
+    assert {c[5] for c in fk.vpc_calls} == {"/mnt/demo-tnt-01_vperf/vperfcheck"} and fk.vpc_calls[2][6] == "/mnt/demo-tnt-01_vperf"
+    assert wb.calls.count("mount nfs3") == 1 and wb.settings["protocols"]["nfs3"]["path"] == "/mnt/demo-tnt-01_vperf"
+    assert "restore" in wb.calls and not wb.ledger
+    st = {x["key"]: x["status"] for x in run["steps"]}
+    assert [x["key"] for x in run["steps"]] == ["vpc_folder", "vpc_check", "vpc_mount", "vpc_install", "vpc_trust",
+                                                 "goals", "vpc_cleanup"]
+    assert all(v == "ok" for v in st.values()) and run["vpc_mount_point"] == "/mnt/demo-tnt-01_vperf"
     assert any(g[0]["id"] == "vperfcheck-cleanup" for g in fk.groups)     # the NFS test files are deleted
     assert run["ignored_settings"] == plansm.VPC_IGNORES
     assert not any(s["key"] == "vperfcheck" for s in run["steps"])
 
 
-def test_not_ready_stops_before_anything_runs_and_says_what_is_missing(tmp_path):
-    fk, wb = VpcFakes(ready=["it is not installed in /mnt/v/vperfcheck on c1", "c1 → c2: no SSH sign-in without a password"]), FakeWB()
+def test_a_failed_install_stops_before_the_goals_and_puts_the_machines_back(tmp_path):
+    fk, wb = VpcFakes(install=(False, "neither c1 nor this computer could download vperfcheck")), FakeWB()
     r, store = runner(tmp_path, fk, wb)
     run = asyncio.run(_run(r, store.upsert(plansm.validate(vpc_raw()))))
-    assert run["status"] == "failed" and "not installed" in run["error"] and "Set up SSH trust" in run["error"]
-    assert not fk.vpc_calls and "mount nfs3" not in wb.calls
+    assert run["status"] == "failed" and "could download vperfcheck" in run["error"]
+    st = {x["key"]: x["status"] for x in run["steps"]}
+    assert st["vpc_mount"] == "ok" and st["vpc_install"] == "failed" and st["vpc_trust"] == "skipped"
+    assert st["vpc_cleanup"] == "ok" and "restore" in wb.calls and not wb.ledger     # unmounted, folder removed
+    assert all(r["status"] == "skipped" and r.get("not_started") for r in run["results"])
+    assert not fk.vpc_calls
+
+
+def test_a_folder_holding_other_files_stops_and_changes_nothing(tmp_path):
+    class WB(FakeWB):
+        async def _run(self, s, cmd, display=None, **kw):
+            return 0, "FILES"
+    fk, wb = VpcFakes(), WB()
+    r, store = runner(tmp_path, fk, wb)
+    run = asyncio.run(_run(r, store.upsert(plansm.validate(vpc_raw()))))
+    assert run["status"] == "failed" and "holds other files" in run["error"]
+    assert "mount nfs3" not in wb.calls and not fk.vpc_calls
+
+
+def test_the_mount_point_is_the_tenant_name_with_vperf():
+    assert plansm.vpc_mount_point("demo-tnt-01") == "/mnt/demo-tnt-01_vperf"
+    assert plansm.vpc_mount_point("Demo Tnt/01") == "/mnt/Demo-Tnt-01_vperf"
+    assert plansm.vpc_mount_point("") == "/mnt/vast_vperf"
+
+
+def test_vperfcheck_options_are_checked_when_the_plan_is_saved():
+    p = plansm.validate(vpc_raw(settings={**plan_raw()["settings"], "vperfcheck": {"prep": "size", "prep_size": "100g",
+                                                                                   "threads": "16", "block": "1m"}}))
+    assert p["settings"]["vperfcheck"] == {"prep": "size", "prep_size": "100g", "threads": "16", "block": "1m",
+                                           "iodepth": "", "extra": ""}
+    with pytest.raises(ValueError, match="Extra elbencho options"):
+        plansm.validate(vpc_raw(settings={**plan_raw()["settings"], "vperfcheck": {"extra": "--x; rm -rf /"}}))
 
 
 def test_stop_during_a_goal_stops_vperfcheck_and_restores(tmp_path):

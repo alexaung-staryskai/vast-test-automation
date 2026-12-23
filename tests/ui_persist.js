@@ -159,7 +159,7 @@ async function openTab(hash) {
     check('presenter: a goal page uses the same scale', pctOf($('.vp-slide .vp-m'), 'left') === marks[0], String(pctOf($('.vp-slide .vp-m'), 'left')));
     tab.close();
     /* 2.1.10: Compare runs opens on "Show all goals": one group per goal, each with its own goal line, on one scale */
-    tab = await openTab('#/site/results'); ({ $, text, waitFor, w } = tab);
+    tab = await openTab('#/site/results/compare'); ({ $, text, waitFor, w } = tab);   // 2.1.26: Compare runs has its own page
     const planSel = await waitFor(() => $('#rsPlan'));
     if (planSel) { planSel.value = pid; planSel.dispatchEvent(new w.Event('change')); await sleep(400); }
     const gsel = await waitFor(() => $('#rsGoal'));

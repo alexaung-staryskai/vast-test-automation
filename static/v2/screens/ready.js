@@ -1228,8 +1228,6 @@
         ${row(envSt, t('Environment check'), t('Signs in to each machine and reads its network card, MTU, software and whether it reaches the address pool.'), when(envRunning(), wb && wb.checked_at),
           h`<button class="btn sm" data-run="env"${anyRun ? raw(envRunning() ? ' disabled aria-busy="true"' : ' disabled') : ''}>${envRunning() ? t('Running…') : t('Run')}</button><a class="btn sm" href="#/site/preflight">${t('Details')}</a>`)}
         ${envRunning() ? V2.progressHtml(prog('env'), wb.now, { label: t('Environment check') }) : ''}
-        ${row('', t('VAST health check (vperfcheck)'), t('VAST\'s own short test of read and write speed. Runs elbencho on the machines for a few minutes and writes test data.'), t('opens on its own screen'),
-          h`<a class="btn sm" href="#/site/vperfcheck">${t('Open')}</a>`)}
         ${row(pathSt, t('Network path'), t('Measures the largest packet that reaches the cluster (path MTU) and the speed between the machines (iperf3, 5 seconds each).'), when(pathRunning(), P.at),
           h`<button class="btn sm" data-run="path"${anyRun ? raw(pathRunning() ? ' disabled aria-busy="true"' : ' disabled') : ''}>${pathRunning() ? t('Running…') : t('Run')}</button><button class="btn sm" id="pathDet"${(P.rows || []).length ? '' : raw(' disabled')} aria-expanded="${showPath}">${showPath ? t('Hide details') : t('Details')}</button>`)}
         ${pathRunning() ? V2.progressHtml(prog('path'), wb.now, { label: t('Network path') }) : ''}

@@ -257,6 +257,14 @@ class FakeWB:
         self.calls.append("restore")
         self.ledger = [e for e in self.ledger if not pick(e)]
 
+    async def _run(self, s, cmd, display=None, sudo=False, input=None, timeout=120, quiet=False):
+        self.calls.append(f"run {display or cmd}")
+        return 0, "MISSING"     # 2.1.26: vperfcheck's own folder is not there yet
+
+    async def _must(self, s, cmd, what, **kw):
+        rc, out = await self._run(s, cmd, **kw)
+        return out
+
 
 class Fakes:
     """start_group / runs / stop_run of main.py, with SSH runs that end after `secs` unless stopped."""
@@ -281,7 +289,7 @@ class Fakes:
         return run
 
     async def _finish(self, run, group, sids):
-        await asyncio.sleep(self.secs)
+        await asyncio.sleep(min(self.secs, 0.05) if str(group.get("id", "")).endswith("-cleanup") else self.secs)
         if run["status"] != "running":
             return
         cmd = group["commands"][0]["run"]
@@ -296,7 +304,13 @@ class Fakes:
         run["clients"] = [client(f"c{i + 1}", "fio: terminating on signal 2", 130) for i in range(len(sids))]
         run["status"] = "failed"
 
-    async def vperfcheck(self, coord, hosts):
+    async def vpc_install(self, coord, install, mp):
+        return True, "2.4.0, already installed"
+
+    async def vpc_trust(self, coord, hosts):
+        return True, "already set up"
+
+    async def vperfcheck(self, coord, hosts, folder=None, install=None, mp=None):
         return self.start_group({"id": "vperfcheck", "commands": [{"run": "vperfcheck"}]}, [coord])
 
     async def stop_vperfcheck(self, coord, hosts):
@@ -315,7 +329,9 @@ def make_runner(tmp_path, fakes, wb):
     store = plansm.PlanStore(tmp_path)
     deps = {"wb": lambda: wb, "store": lambda: store, "start_group": fakes.start_group, "runs": lambda: fakes.runs,
             "sessions_for": lambda names: (fakes.sessions, []), "stop_run": fakes.stop_run,
-            "vperfcheck": fakes.vperfcheck, "stop_vperfcheck": fakes.stop_vperfcheck}
+            "vperfcheck": fakes.vperfcheck, "stop_vperfcheck": fakes.stop_vperfcheck,
+            "vpc_install": fakes.vpc_install, "vpc_trust": fakes.vpc_trust,
+            "vpc_mount_point": lambda: "/mnt/demo-tnt-01_vperf", "vpc_export": lambda: "/demo-view"}
     return FastRunner(deps), store
 
 
@@ -415,7 +431,9 @@ def test_stop_during_vperfcheck(tmp_path):
     v = asyncio.run(run())
     assert fakes.vpc_stopped == ["s1"] and fakes.stopped
     st = {s["key"]: s["status"] for s in v["steps"]}
-    assert st == {"vperfcheck": "stopped", "goals": "skipped"}
+    assert st == {"vpc_folder": "ok", "vpc_check": "ok", "vpc_mount": "ok", "vpc_install": "ok", "vpc_trust": "ok",
+                  "vperfcheck": "stopped", "vpc_cleanup": "ok", "goals": "skipped"}
+    assert "restore" in wb.calls and not wb.ledger      # 2.1.26: unmounted after Stop too
     assert v["status"] == "stopped"
 
 

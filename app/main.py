@@ -2331,6 +2331,8 @@ class VpcIn(BaseModel):
     s3_endpoint: str | None = None
     s3_access_key: str | None = None
     s3_secret_key: str | None = None
+    install_dir: str | None = None       # 2.1.26: a plan run's own mount (/mnt/<tenant>_vperf/vperfcheck)
+    mount_point: str | None = None
 
 
 def _vpc_sessions(b: VpcIn, need_hosts: bool = True) -> tuple[Session, list[Session]]:
@@ -2362,7 +2364,7 @@ def _vpc_plan(b: VpcIn) -> dict:
                             (f" ({'; '.join(problems)})" if problems else ""))
     if not s3 and not target.startswith("/"):
         raise HTTPException(400, "The data directory must be an absolute path on the mounted VAST view")
-    install = str(st["install_dir"])
+    install = (b.install_dir or "").strip() or str(st["install_dir"])
     if "${" in install:
         raise HTTPException(400, f"vperfcheck.install_dir is not resolved: {'; '.join(problems)}")
     stamp = __import__("time").strftime("%Y%m%d-%H%M%S")
@@ -2382,7 +2384,7 @@ def _vpc_plan(b: VpcIn) -> dict:
     cmd = vpc.run_command(install, args, bool(s3))
     return {"coord": coord, "hosts": hosts, "host_names": host_names, "st": st, "ctx": ctx, "s3": s3,
             "target": target, "install": install, "resdir": resdir, "args": args, "cmd": cmd, "opts": opts,
-            "mount_point": str((ctx.get("mount") or {}).get("mount_point") or "")}
+            "mount_point": (b.mount_point or "").strip() or str((ctx.get("mount") or {}).get("mount_point") or "")}
 
 
 @app.get("/api/vperfcheck/info")
@@ -2849,12 +2851,26 @@ def _perf_groups() -> set[str]:
 
 class LogsActionIn(BaseModel):
     include_performance: bool = False   # also archive/purge elbencho (performance) results
+    keep_plan_files: bool = True        # 2.1.26: leave the files a kept test plan run uses (Results shows them)
+
+
+def _plan_kept_files() -> set[str]:
+    """2.1.26: the result files that kept test plan runs use: the Logs clean-up leaves them."""
+    from . import plan_results as prm
+    if not state.site:
+        return set()
+    try:
+        return prm.kept_files(results.RESULTS_DIR, _plan_store().all_runs())
+    except Exception:  # noqa: BLE001 - a broken plans.yaml keeps nothing extra
+        return set()
 
 
 @app.get("/api/logs")
 def get_logs() -> dict:
     logs = results.list_logs(_perf_groups())
-    return {"logs": logs, "archives": results.list_archives(), "dir": str(results.RESULTS_DIR)}
+    kept = _plan_kept_files()
+    return {"logs": logs, "archives": results.list_archives(), "dir": str(results.RESULTS_DIR),
+            "plan_kept": sorted(e["id"] for e in logs if e["id"] in kept)}
 
 
 def _no_running_runs() -> None:
@@ -2865,13 +2881,17 @@ def _no_running_runs() -> None:
 @app.post("/api/logs/archive")
 def archive_logs(body: LogsActionIn) -> dict:
     _no_running_runs()
-    return results.archive_logs(_perf_groups(), body.include_performance, state.site.name if state.site else "site")
+    keep = _plan_kept_files() if body.keep_plan_files else set()
+    return {**results.archive_logs(_perf_groups(), body.include_performance, state.site.name if state.site else "site",
+                                   keep), "kept": results.kept_count(_perf_groups(), body.include_performance, keep)}
 
 
 @app.post("/api/logs/purge")
 def purge_logs(body: LogsActionIn) -> dict:
     _no_running_runs()
-    return results.purge_logs(_perf_groups(), body.include_performance)
+    keep = _plan_kept_files() if body.keep_plan_files else set()
+    return {**results.purge_logs(_perf_groups(), body.include_performance, keep),
+            "kept": results.kept_count(_perf_groups(), body.include_performance, keep)}
 
 
 @app.get("/api/logs/archives/{name}")
@@ -3369,58 +3389,268 @@ def _plan_store() -> plansm.PlanStore:
     return plansm.PlanStore(_need_site())
 
 
-async def _plan_vperfcheck(coord_sid: str, host_sids: list[str]) -> dict:
-    return await _vperfcheck_run(VpcIn(coordinator=coord_sid, hosts=host_sids))
+async def _plan_vperfcheck(coord_sid: str, host_sids: list[str], folder: str | None = None,
+                           install: str | None = None, mount_point: str | None = None) -> dict:
+    return await _vperfcheck_run(VpcIn(coordinator=coord_sid, hosts=host_sids, dir=folder, install_dir=install,
+                                       mount_point=mount_point))
 
 
-async def _plan_vpc_ready(coord_sid: str, host_sids: list[str], s3: bool) -> list[str]:
-    """vperfcheck as a plan's tool (2.1.25): what stops it from running, in plain words (empty = ready).
-    The same checks as the Pre-check, in short: installed, jq (and aws-cli for S3), the install folder mounted on
-    every machine, and SSH from the coordinator to every machine with no password."""
+def _plan_vpc_mount_point() -> str:
+    """2.1.26: /mnt/<tenant name>_vperf, vperfcheck's own mount point (Alex's design)."""
+    try:
+        v = state.provisioner.effective_vars(state.cfg, state.vars)
+    except Exception:  # noqa: BLE001
+        v = state.vars or {}
+    return plansm.vpc_mount_point(str(v.get("tenant_name") or ""))
+
+
+def _plan_vpc_export() -> str:
+    """The test area's view (mount.export_path), to tell our own earlier mount from another view's."""
+    for sess in state.sessions.sessions.values():
+        try:
+            _, ctx, _ = _vpc_settings(sess)
+            exp = str((ctx.get("mount") or {}).get("export_path") or "")
+            return "" if "${" in exp else exp
+        except Exception:  # noqa: BLE001
+            continue
+    return ""
+
+
+async def _plan_vpc_install(coord_sid: str, install: str, mount_point: str) -> tuple[bool, str]:
+    """Install vperfcheck on the view (only if missing): the first machine downloads it; if it can't (no internet
+    there), this computer downloads it and copies it over. Then jq is checked. (ok, what happened)."""
     coord = state.sessions.sessions.get(coord_sid)
-    hosts = [state.sessions.sessions[h] for h in host_sids if h in state.sessions.sessions]
     if coord is None or coord.status != "connected":
-        return ["the first machine's console is not connected"]
-    st, ctx, problems = _vpc_settings(coord)
-    install = str(st["install_dir"])
-    if "${" in install:
-        return [f"its install folder is not set ({'; '.join(problems) or install})"]
-    out: list[str] = []
+        return False, "the first machine's console is not connected (Machines: Connect)"
+    cname = coord.client["name"]
     q = vpc.q
     rc, txt = await vpc._sh(coord, f"cat {q(install)}/.version && ls {q(install)}/profiles")
     lines = [ln.strip() for ln in txt.splitlines() if ln.strip()]
-    if rc != 0 or not lines:
-        out.append(f"it is not installed in {install} on {coord.client['name']}")
-    else:
+    if rc == 0 and lines:
         _vpc_state_update(version=lines[0], profiles=lines[1:], install_dir=install)
+        detail = f"{lines[0]}, already installed"
+    else:
+        st, _, _ = _vpc_settings(coord)
+        group = {"id": "vperfcheck-install", "label": "Install vperfcheck", "delay_between_commands_seconds": 0,
+                 "per_session": {coord.id: vpc.install_commands(str(st["url"]), install, coord.client["username"],
+                                                                mount_point)}}
+        run = await _wait_session_run(_start(group, [coord.id])["run_id"])
+        tail = _run_tail(run)
+        good, how = run.get("status") == "done", f"downloaded on {cname}"
+        if not good and NO_NET_RE.search(tail or ""):
+            good, tail = await _vpc_install_from_laptop(coord, str(st["url"]), install)
+            how = f"{cname} has no internet access, so this computer downloaded it and copied it over"
+            if not good:
+                return False, (f"neither {cname} nor this computer could download vperfcheck ({tail}). Download it "
+                               f"on a computer with internet access and unpack it into {install}, then run the plan again")
+        if not good:
+            return False, f"on {cname}: {tail}"
+        rc, out = await vpc._sh(coord, f"cat {q(install)}/.version 2>/dev/null; echo; ls {q(install)}/profiles 2>/dev/null")
+        lines = [ln.strip() for ln in out.splitlines() if ln.strip()]
+        if lines:
+            _vpc_state_update(version=lines[0], profiles=lines[1:], install_dir=install)
+        detail = f"{lines[0] if lines else 'vperfcheck'}, {how} (it was not there)"
     rc, _ = await vpc._sh(coord, "command -v jq")
     if rc != 0:
-        out.append(f"jq is missing on {coord.client['name']} (Machines > Missing packages)")
-    if s3:
-        rc, _ = await vpc._sh(coord, "command -v aws")
+        return False, f"jq is missing on {cname}; vperfcheck needs it. Install it on Machines (Missing packages, Install), then run the plan again"
+    return True, detail
+
+
+async def _plan_vpc_trust(coord_sid: str, host_sids: list[str]) -> tuple[bool, str]:
+    """SSH sign-in from the first machine to every machine with no password, set up only if the test fails."""
+    coord = state.sessions.sessions.get(coord_sid)
+    hosts = [state.sessions.sessions[h] for h in host_sids if h in state.sessions.sessions]
+    up = [h for h in hosts if h.status == "connected"]
+    others = ", ".join(h.client["name"] for h in up if h.id != coord_sid) or "itself"
+    bad = False
+    async for e in vpc.trust_test(coord, up):
+        bad = bad or e.get("status") == "failed"
+    if not bad:
+        return True, f"{coord.client['name']} to {others}: already set up"
+    good = True
+    async for e in vpc.trust_setup(coord, up):
+        good = good and e.get("status") != "failed"
+    _vpc_state_update(trust={"coordinator": coord.client["name"], "hosts": [h.client["host"] for h in up],
+                             "ok": good, "at": results_now()})
+    bad = False
+    async for e in vpc.trust_test(coord, up):
+        bad = bad or e.get("status") == "failed"
+    if bad or not good:
+        return False, (f"{coord.client['name']} still can't sign in to {others} after adding the key (SSH there may "
+                       "allow passwords only: PubkeyAuthentication must be yes in /etc/ssh/sshd_config)")
+    return True, f"{coord.client['name']} to {others}: set up, one key added"
+
+
+def _vpc_plan_sessions(plan: dict) -> tuple:
+    sessions, missing = _wb()._sessions_for(plan["settings"]["clients"])
+    return sessions, missing
+
+
+def _vpc_commands(plan: dict, mp: str) -> list[str]:
+    """What Run plan will run for vperfcheck's set-up and clean-up, in order (the dry run; nothing runs)."""
+    q = vpc.q(mp)
+    names = plan["settings"]["clients"] or ["client-01"]
+    first = names[0]
+    install = mp.rstrip("/") + "/vperfcheck"
+    try:
+        url = str(vpc.merged(state.cfg.get("vperfcheck"))["url"])
+    except Exception:  # noqa: BLE001
+        url = "<vperfcheck download address>"
+    others = [n for n in names[1:]]
+    return [f"every machine: mountpoint -q {q}; ls -A {q}   (check: empty or already this test area)",
+            f"every machine: sudo mkdir -p {q}   (only where it is missing)",
+            f"every machine: sudo mount -t nfs -o <this plan's mount options> <VIP>:<the test area's view> {q}",
+            f"{first}: cat {install}/.version   (installed already?)",
+            f"{first}: download {url} and unpack it into {install}   (only if it is not there)",
+            f"{first}: command -v jq",
+            (f"{first}: ssh -o BatchMode=yes <each of {', '.join(others)}> true; only if that fails: make a key and add "
+             f"it to ~/.ssh/authorized_keys there") if others else f"{first}: SSH sign-in to itself (only if it fails)",
+            f"{first}: cd {install} && ./vperfcheck.sh --dir {mp}/benchmark-test-files/<protocol>/vperfcheck "
+            "--test <each goal's profile> --time <goal minutes> ...",
+            f"{first}: delete the test files in {mp}/benchmark-test-files/<protocol>/vperfcheck",
+            f"every machine: sudo umount {q}; sudo rmdir {q}   (rmdir only where the run made it)"]
+
+
+@app.get("/api/v2/plans/{pid}/vperfcheck-ready")
+async def v2_vpc_ready(pid: str) -> dict:
+    """2.1.26 Check the machines: what Run plan would find for vperfcheck's set-up (folder, mount, install, SSH
+    sign-in), and the commands it would run. It only reads: nothing changes on the machines."""
+    plan = _plan_store().get(pid)
+    if not plan:
+        raise HTTPException(404, "No such plan")
+    mp = _plan_vpc_mount_point()
+    out = {"mount_point": mp, "install_dir": mp.rstrip("/") + "/vperfcheck", "items": [],
+           "commands": _vpc_commands(plan, mp), "coordinator": (plan["settings"]["clients"] or [""])[0]}
+    sessions, missing = _vpc_plan_sessions(plan)
+    for n in missing:
+        out["items"].append({"step": "console", "machine": n, "state": "problem",
+                             "text": f"{n}'s console is not open (Machines: Connect). Run plan needs it"})
+    if not sessions:
+        return {**out, "ready": False}
+    q = vpc.q(mp)
+    export = _plan_vpc_export()
+    check = (f'if mountpoint -q {q}; then echo "MOUNTED $(findmnt -n -o SOURCE -M {q})"; '
+             f'elif [ -d {q} ]; then if [ -z "$(ls -A {q} 2>/dev/null)" ]; then echo EMPTY; else echo FILES; fi; '
+             'else echo MISSING; fi')
+    mounted_coord = False
+    for x in sessions:
+        n = x.client["name"]
+        if x.status != "connected":
+            out["items"].append({"step": "console", "machine": n, "state": "problem",
+                                 "text": f"{n}'s console is not connected (Machines: Connect)"})
+            continue
+        rc, txt = await vpc._sh(x, check)
+        line = (txt.strip().splitlines() or [""])[-1].strip()
+        if line.startswith("MOUNTED"):
+            src = line[7:].strip()
+            same = bool(export) and src.split(":", 1)[-1].rstrip("/") == export.rstrip("/")
+            out["items"].append({"step": "folder", "machine": n, "state": "ok" if same else "problem",
+                                 "text": f"{mp} is already mounted with this test area; Run plan mounts it again with "
+                                         "this plan's settings" if same else
+                                 f"{mp} is mounted with another view ({src}); Run plan would stop here"})
+            mounted_coord = mounted_coord or (same and x.id == sessions[0].id)
+        elif line == "FILES":
+            out["items"].append({"step": "folder", "machine": n, "state": "problem",
+                                 "text": f"{mp} holds other files; Run plan would stop here"})
+        elif line in ("EMPTY", "MISSING"):
+            out["items"].append({"step": "folder", "machine": n, "state": "todo",
+                                 "text": (f"{mp} is there and empty" if line == "EMPTY" else f"{mp} is missing; Run plan makes it")
+                                 + ", then mounts the view there"})
+        else:
+            out["items"].append({"step": "folder", "machine": n, "state": "problem",
+                                 "text": f"could not check {mp}: {txt.strip()[-200:]}"})
+    coord = sessions[0]
+    if coord.status == "connected":
+        cname = coord.client["name"]
+        if mounted_coord:
+            rc, txt = await vpc._sh(coord, f"cat {vpc.q(out['install_dir'])}/.version")
+            out["items"].append({"step": "install", "machine": cname, "state": "ok" if rc == 0 and txt.strip() else "todo",
+                                 "text": f"vperfcheck {txt.strip()} is installed" if rc == 0 and txt.strip() else
+                                 "vperfcheck is not installed; Run plan installs it"})
+        else:
+            out["items"].append({"step": "install", "machine": cname, "state": "todo",
+                                 "text": f"whether vperfcheck is installed shows once {mp} is mounted; Run plan "
+                                         "installs it only if it is missing"})
+        rc, _ = await vpc._sh(coord, "command -v jq")
         if rc != 0:
-            out.append(f"the AWS CLI (aws) is missing on {coord.client['name']}; vperfcheck needs it for S3")
-    mp = str((ctx.get("mount") or {}).get("mount_point") or "")
-    if mp and "${" not in mp and install.startswith(mp.rstrip("/") + "/"):
-        for h in hosts:
-            if h.status != "connected":
-                out.append(f"{h.client['name']}'s console is not connected")
-                continue
-            rc, _ = await vpc._sh(h, f"mountpoint -q {q(mp)}")
-            if rc != 0:
-                out.append(f"{h.client['name']} has not mounted {mp}, where vperfcheck is installed (Network and mounts)")
-    async for e in vpc.trust_test(coord, hosts):
-        if e.get("status") == "failed":
-            out.append(f"{e.get('label', 'a machine')}: no SSH sign-in without a password (Set up SSH trust)")
-    return out
+            out["items"].append({"step": "jq", "machine": cname, "state": "problem",
+                                 "text": f"jq is missing on {cname} (Machines: Missing packages, Install); Run plan "
+                                         "would stop here"})
+        up = [h for h in sessions if h.status == "connected"]
+        bad: list[str] = []
+        labels: dict = {}
+        async for e in vpc.trust_test(coord, up):
+            if e.get("label"):
+                labels[e.get("step")] = e["label"]
+            if e.get("status") == "failed":
+                bad.append(labels.get(e.get("step"), "a machine").split(" (")[0])
+        out["items"].append({"step": "trust", "machine": cname, "state": "todo" if bad else "ok",
+                             "text": (f"{cname} can't sign in to {', '.join(bad)} over SSH without a password yet; "
+                                      "Run plan sets it up") if bad else f"SSH sign-in from {cname} works"})
+    return {**out, "ready": not any(x["state"] == "problem" for x in out["items"])}
+
+
+async def _wait_session_run(rid: str, timeout: float = 900) -> dict:
+    loop = asyncio.get_event_loop()
+    end = loop.time() + timeout
+    while loop.time() < end:
+        run = state.sessions.runs.get(rid) or {}
+        if run.get("status") not in (None, "running", "queued", "pending"):
+            return run
+        await asyncio.sleep(0.5)
+    return state.sessions.runs.get(rid) or {}
+
+
+def _run_tail(run: dict) -> str:
+    outs = [c.get("error") or c.get("output") or "" for cl in run.get("clients") or [] for c in cl.get("commands") or []]
+    txt = next((o for o in reversed(outs) if o.strip()), "") or run.get("error") or ""
+    return ANSI_STRIP.sub("", txt).strip()[-400:]
+
+
+ANSI_STRIP = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+NO_NET_RE = re.compile(r"Could not resolve host|Failed to connect|Connection timed out|Network is unreachable|"
+                       r"unable to resolve host|Temporary failure in name resolution|curl: \(\d+\)|wget: ", re.I)
+
+
+async def _vpc_install_from_laptop(coord, url: str, install: str) -> tuple[bool, str]:
+    """2.1.26: the first machine could not download vperfcheck (no internet there): this computer downloads it and
+    copies it over SSH, then the first machine unpacks it into the install folder."""
+    import httpx
+    import time as _t
+    try:
+        async with httpx.AsyncClient(follow_redirects=True, timeout=180) as c:
+            r = await c.get(url)
+            r.raise_for_status()
+            data = r.content
+    except Exception as e:  # noqa: BLE001
+        return False, f"this computer could not download it either ({type(e).__name__}: {str(e)[:200]})"
+    tmp = f"/tmp/vtb-vperfcheck-{int(_t.time())}.tar.gz"
+    try:
+        async with coord.conn.start_sftp_client() as sftp:
+            async with sftp.open(tmp, "wb") as f:
+                await f.write(data)
+    except Exception as e:  # noqa: BLE001
+        return False, f"could not copy it to {coord.client['name']} ({type(e).__name__}: {str(e)[:200]})"
+    d = vpc.q(install)
+    rc, out = await vpc._sh(coord, f"mkdir -p {d} && tar -xzf {tmp} -C {d} --strip-components=1 && rm -f {tmp} "
+                                   f"&& chmod +x {d}/vperfcheck.sh && cat {d}/.version", timeout=300)
+    return rc == 0, out.strip()[-300:]
 
 
 async def _plan_vpc_goal(coord_sid: str, host_sids: list[str], mode: str, folder: str, profile: str, tm: str,
-                         prep: str) -> dict:
-    """One vperfcheck run for one plan goal: one profile, the goal's time, the plan's folder on the mount."""
+                         prep: str, install: str | None = None, mount_point: str | None = None,
+                         opts: dict | None = None) -> dict:
+    """One vperfcheck run for one plan goal: one profile, the goal's time, the folder on vperfcheck's own mount,
+    with the plan's vperfcheck options (2.1.26)."""
+    o = opts or {}
+    adv = {k: str(o[k]) for k in ("block", "iodepth") if o.get(k)}
     try:
         return await _vperfcheck_run(VpcIn(coordinator=coord_sid, hosts=host_sids, mode=mode, dir=folder or None,
-                                           tests=[profile], prep_mode=prep, time=tm, noloop=False))
+                                           tests=[profile], prep_mode=prep, time=tm, noloop=False,
+                                           prep_size=str(o.get("prep_size") or "") if prep == "size" else "",
+                                           threads=str(o["threads"]) if o.get("threads") else None,
+                                           advanced=adv, passthrough=str(o.get("extra") or ""),
+                                           install_dir=install, mount_point=mount_point))
     except HTTPException as e:
         raise RuntimeError(str(e.detail)) from None
 
@@ -3460,8 +3690,11 @@ def _runner() -> plansm.PlanRunner:
             "start_group": lambda g, sids: state.sessions.start_run(
                 state.cfg, g, sids, _ctx_for, _masked_vars(state.provisioner.effective_vars(state.cfg, state.vars))),
             "vperfcheck": _plan_vperfcheck, "sessions_for": lambda names: _wb()._sessions_for(names),
-            "vpc_ready": _plan_vpc_ready, "vpc_goal": _plan_vpc_goal,
+            "vpc_goal": _plan_vpc_goal,
+            "vpc_mount_point": _plan_vpc_mount_point, "vpc_export": _plan_vpc_export,
+            "vpc_install": _plan_vpc_install, "vpc_trust": _plan_vpc_trust,
             "stop_run": _plan_stop_run, "stop_vperfcheck": _plan_stop_vperfcheck,
+            "snapshot": lambda p, r, log: _plan_snapshot(p, r, log),   # 2.1.26: keep more with each run
             "mount_point": lambda sec: (lambda v: v if v and "${" not in v else "")(
                 str((state.cfg.get(sec) or {}).get("mount_point") or ""))})
     return state.plan_runner
@@ -3758,11 +3991,14 @@ def _report_runbook(ids: list[str]) -> str | None:
 
 
 @app.get("/api/v2/runbook")
-def v2_runbook(run_id: str = "", best: bool = False, format: str = "json"):
+def v2_runbook(run_id: str = "", best: bool = False, format: str = "json", plan: str = ""):
     """2.1.19: a runbook (Markdown) of one plan run's best read and write, or of the best run of each goal on this
-    site (best=true): the mount commands, read-ahead and elbencho commands that ran, step by step."""
+    site (best=true): the mount commands, read-ahead and elbencho commands that ran, step by step.
+    2.1.26: plan=<id> with best=true: the best run of each goal of that plan only (Results by test plan)."""
     from . import runbook as rbm
     runs = [r for r in _plan_store().all_runs() if any(rbm.done(g) for g in r.get("results") or [])]
+    if best and plan:
+        runs = [r for r in runs if r.get("plan_id") == plan]
     if best:
         chosen = rbm.best_per_goal(runs)
         missing = [] if chosen else ["No goal has been measured on this site yet."]
@@ -3778,7 +4014,7 @@ def v2_runbook(run_id: str = "", best: bool = False, format: str = "json"):
         chosen = rbm._ordered([(run, g) for g in run.get("results") or [] if rbm.done(g)])
         if not chosen:
             raise HTTPException(400, "This run has no measured goal, so there is nothing to put in a runbook")
-        missing = rbm.missing_lines([g for _, g in chosen], runs)
+        missing = rbm.missing_lines([g for _, g in chosen], runs, rbm.tool(run))
         title, stem = f"Runbook: {run.get('plan_name') or 'test plan'}, best read and write", run.get("run_id", "run")
     site = (_site_info() or {}).get("name") or ""
     text, items = _runbook_text(chosen, missing, title, "site" if best else "run")
@@ -3797,10 +4033,31 @@ def v2_runbook(run_id: str = "", best: bool = False, format: str = "json"):
                                     or (f["tool"] == "elbencho" and not f["port"])})}
 
 
+def _health_plan(store: "plansm.PlanStore") -> None:
+    """2.1.26 (Alex's pick): every site gets one ready-made "VAST health check" plan with vperfcheck as its tool and
+    vperfcheck's default NFS profiles as its goals, made once (deleting it does not bring it back)."""
+    flag = store.path.parent / ".vtb-health-plan-made"
+    if flag.exists():
+        return
+    try:
+        if not any(p.get("tool") == "vperfcheck" for p in store.load()):
+            raw = {"name": "VAST health check", "tool": "vperfcheck",
+                   "note": "VAST's own standard test. Run plan mounts its own folder and sets vperfcheck up by itself.",
+                   "goals": [{"protocol": "nfs3", "area": "write_tp", "minutes": 5},
+                             {"protocol": "nfs3", "area": "read_tp", "minutes": 5}],
+                   "steps": {"env_check": False, "vperfcheck": False},
+                   "settings": {"clients": [c.get("name") for c in state.cfg.get("clients") or [] if c.get("name")]}}
+            store.upsert(plansm.validate(raw, get_expected()))
+        flag.write_text("made\n")
+    except Exception:  # noqa: BLE001 - a site without machines or targets yet: try again next time
+        pass
+
+
 @app.get("/api/v2/plans")
 def v2_plans() -> dict:
     store = _plan_store()
-    return {"plans": store.load(), "deleted_plans": store.load_deleted(), "starters": plansm.STARTERS,
+    _health_plan(store)
+    return {"plans": store.load(), "vpc_mount_point": _plan_vpc_mount_point(), "deleted_plans": store.load_deleted(), "starters": plansm.STARTERS,
             "running": _runner().view(), "ignored_settings": {"fio": plansm.FIO_IGNORES, "elbencho": [], "vperfcheck": plansm.VPC_IGNORES},
             "tools": list(plansm.TOOLS), "areas": {k: {"label": v[0], "unit": v[1]} for k, v in wbm.AREAS.items()},
             "protocols": wbm.PROTOS, "clients": [c.get("name") for c in state.cfg.get("clients") or []],
@@ -3911,6 +4168,184 @@ def v2_advice(b: AdviceIn) -> dict:
     return {"advice": advice, "checked": bool(wb.facts),
             "suggest": wb.cluster.get("suggest") or {}, "realistic": wb.cluster.get("realistic") or {},
             "sources": advisor.SOURCES}
+
+
+# ---------------------------------------------------------------- v2: Results by test plan (2.1.26)
+# One plan at a time: the best result per goal, then every phase of the run in the order it ran, with its commands
+# and output per machine (app/plan_results.py puts it together from the run record, its snapshot, the result files
+# and the command log).
+import time  # noqa: E402 - the Results routes below need the clock
+
+def _results_secrets() -> list[str]:
+    """Passwords and keys the site knows, so the Results page and its zip never show them."""
+    out: set[str] = set()
+
+    def walk(node, key: str = "") -> None:
+        if isinstance(node, dict):
+            for k, v in node.items():
+                walk(v, str(k))
+        elif isinstance(node, list):
+            for v in node:
+                walk(v, key)
+        elif isinstance(node, str) and re.search(r"password|secret|passwd|token", key, re.I) and len(node) >= 4 \
+                and "*" not in node and not node.startswith("${"):
+            out.add(node)
+    walk(state.cfg or {})
+    try:
+        walk(state.provisioner.effective_vars(state.cfg, state.vars) or {})
+    except Exception:  # noqa: BLE001 - no site, no vars
+        pass
+    for s in list(state.sessions.sessions.values()):
+        out |= {x for x in getattr(s, "extra_secrets", ()) if len(x) >= 4}
+    return sorted(out, key=len, reverse=True)
+
+
+def _results_mask():
+    from . import runbook as rbm
+    secrets_ = _results_secrets()
+
+    def mask(text: str) -> str:
+        text = rbm.mask(text)
+        for sec in secrets_:
+            text = text.replace(sec, "********")
+        return text
+    return mask
+
+
+def _results_plans() -> list[dict]:
+    store = _plan_store()
+    out = [{**p, "deleted": False} for p in store.load()]
+    out += [{**p, "deleted": True, "goals": [], "settings": {}} for p in store.load_deleted() if p.get("runs")]
+    return out
+
+
+def _results_wb_live() -> dict | None:
+    wb = state.workbench
+    if wb is None:
+        return None
+    return {"rounds": copy.deepcopy(list(getattr(wb, "rounds", None) or [])),
+            "events": [dict(e) for e in list(getattr(wb, "events", None) or [])]}
+
+
+def _results_page(plan: dict, run: str, mask: bool = True) -> dict:
+    from . import plan_results as prm
+    rd = results.RESULTS_DIR
+    return prm.assemble(
+        plan, list(plan.get("runs") or []), run,
+        load_file=lambda rid: prm.load_result_file(rd, rid),
+        read_journal=lambda r: prm.read_journal(rd, r.get("plan_name") or plan.get("name") or "",
+                                                prm.ts(r.get("started")) or 0,
+                                                prm.ts(r.get("finished")) or time.time()),
+        load_snapshot=lambda rid: prm.load_snapshot(rd, rid),
+        list_files=lambda r: prm.list_plan_files(rd, prm.ts(r.get("started")) or 0, prm.ts(r.get("finished")) or time.time()),
+        wb_live=_results_wb_live(), mask=_results_mask() if mask else None)
+
+
+def _results_plan(pid: str) -> dict:
+    plan = next((p for p in _results_plans() if p["id"] == pid), None)
+    if plan is None:
+        raise HTTPException(404, "No such test plan on this site (a deleted plan shows only while it has runs)")
+    return plan
+
+
+def _plan_snapshot(plan: dict, run: dict, log_all: list | None = None):
+    """PlanRunner dep (2.1.26): when a plan run ends, keep its full log, its command log rows and the tuner's reasons
+    with the run (results/plan-runs/<run id>.json). Runs in a thread so the event loop doesn't wait for the disk."""
+    from . import plan_results as prm
+    return asyncio.to_thread(prm.save_snapshot, results.RESULTS_DIR, copy.deepcopy(plan), copy.deepcopy(run),
+                             list(log_all or []), _results_wb_live())
+
+
+@app.get("/api/v2/results/plans")
+def v2_results_plans() -> dict:
+    """The plan picker: every plan with runs (deleted plans too, marked), newest run first, with its tool and the
+    date of its last run. Plans that never ran come last. Also: is a plan running now."""
+    from . import plan_results as prm
+    rows = []
+    for p in _results_plans():
+        runs = p.get("runs") or []
+        last = max(runs, key=lambda r: prm.ts(r.get("started")) or 0, default=None)
+        rows.append({"id": p["id"], "name": p.get("name"), "tool": p.get("tool"), "deleted": p.get("deleted", False),
+                     "runs": len(runs), "last_run": last.get("started") if last else None,
+                     "last_status": last.get("status") if last else None})
+    rows.sort(key=lambda r: (r["last_run"] is not None, prm.ts(r["last_run"]) or 0), reverse=True)
+    live = _runner().view() if state.site else None
+    return {"plans": rows, "running": {k: live.get(k) for k in ("run_id", "plan_id", "plan_name", "status", "started")}
+            if live and live.get("status") == "running" else None}
+
+
+@app.get("/api/v2/results/plan")
+def v2_results_plan(plan: str, run: str = "") -> dict:
+    """One plan's results: the run picker, the best result per goal and every phase with its commands and output.
+    run: a run id, or empty / "best" for the best run of each goal (a part per run when they differ)."""
+    return _results_page(_results_plan(plan), run)
+
+
+@app.get("/api/v2/results/plan/output")
+def v2_results_output(plan: str, run: str, kind: str, file: str = "", client: str = "", i: int = 0, id: str = "",
+                      t: float = 0) -> dict:
+    """The whole output of one command of a plan run (the page shows the first and last 2,000 characters)."""
+    from . import plan_results as prm
+    p = _results_plan(plan)
+    r = next((x for x in p.get("runs") or [] if x.get("run_id") == run), None)
+    if r is None:
+        raise HTTPException(404, "No such run of this plan")
+    rd = results.RESULTS_DIR
+    if kind == "file" and file not in (prm.referenced_files(r) | set(prm.list_plan_files(
+            rd, prm.ts(r.get("started")) or 0, prm.ts(r.get("finished")) or time.time())) |
+            set((prm.load_snapshot(rd, run) or {}).get("files") or [])):
+        jrows, _ = prm.read_journal(rd, r.get("plan_name") or p.get("name") or "", prm.ts(r.get("started")) or 0,
+                                    prm.ts(r.get("finished")) or time.time())
+        if file not in {str(x.get("run_id")) for x in jrows if x.get("run_id")}:
+            raise HTTPException(404, "That file is not part of this run")
+    out = prm.full_output({"kind": kind, "file": file, "client": client, "i": i, "id": id, "t": t},
+                          load_file=lambda rid: prm.load_result_file(rd, rid), snapshot=prm.load_snapshot(rd, run),
+                          journal_rows=lambda tt: prm.read_journal(rd, r.get("plan_name") or p.get("name") or "",
+                                                                   tt - 1, tt + 1, slack=0)[0])
+    if out is None:
+        raise HTTPException(404, "This output is no longer kept")
+    return {"output": _results_mask()(out)}
+
+
+@app.get("/api/v2/results/plan/download")
+def v2_results_download(plan: str, run: str = "") -> Response:
+    """Download all logs and results of the run shown (or of each run the best results came from) as one .zip:
+    the page as text, the run records, their snapshots, every result file they used and their command log rows.
+    Passwords and keys are hidden as on the page."""
+    import io
+    import zipfile
+    from . import plan_results as prm
+    p = _results_plan(plan)
+    page = _results_page(p, run)
+    mask = _results_mask()
+    rd = results.RESULTS_DIR
+    buf = io.BytesIO()
+    by_id = {r.get("run_id"): r for r in p.get("runs") or []}
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("README.txt", mask(prm.as_text(page)))
+        for part in page["parts"]:
+            rid = part["run_id"]
+            r = by_id.get(rid) or {}
+            z.writestr(f"{rid}/plan-run.json", mask(json.dumps(r, indent=1, ensure_ascii=False)))
+            snap = prm.load_snapshot(rd, rid)
+            if snap:
+                z.writestr(f"{rid}/recorded-with-the-run.json", mask(json.dumps(snap, indent=1, ensure_ascii=False)))
+            else:
+                rows, _ = prm.read_journal(rd, r.get("plan_name") or p.get("name") or "", prm.ts(r.get("started")) or 0,
+                                           prm.ts(r.get("finished")) or time.time())
+                if rows:
+                    z.writestr(f"{rid}/command-log.jsonl",
+                               mask("".join(json.dumps(x, ensure_ascii=False) + "\n" for x in rows if not prm.noise(x))))
+            files = {ph.get("file") for ph in part["phases"] if ph.get("file")}
+            files |= {it.get("file") for ph in part["phases"] for it in ph.get("items") or [] if it.get("file")}
+            for fid in sorted(f for f in files if f):
+                for suf in (".json", ".txt"):
+                    fp = rd / f"{fid}{suf}"
+                    if fp.is_file() and fp.resolve().parent == rd.resolve():
+                        z.writestr(f"{rid}/result-files/{fid}{suf}", mask(fp.read_text(errors="replace")))
+    stem = re.sub(r"[^\w.-]+", "-", f"results-{p.get('name') or 'plan'}-{page['pick']}").strip("-")
+    return Response(buf.getvalue(), media_type="application/zip",
+                    headers={"Content-Disposition": f'attachment; filename="{stem}.zip"'})
 
 
 @app.get("/")

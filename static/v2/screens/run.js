@@ -1,5 +1,5 @@
 /* VAST Test Bench v2: running a plan. Routes: /site/run (live view of the plan run with the tuner's reasons),
-   /site/preflight (environment check), /site/vperfcheck (VAST's health check). */
+   /site/preflight (environment check). /site/vperfcheck (the old VAST health check page) opens Test plans. */
 (function () {
   'use strict';
   const t = V2.t, h = V2.html, $ = V2.$, $$ = V2.$$;
@@ -126,8 +126,13 @@
 
   /* ---------- /site/run ---------- */
   V2.route('/site/run', { nav: 'plans', site: true, title: 'Live run', render: async (main) => {
-    const st = { seq: 0, sseq: 0, events: [], points: [], run: null, wb: null, sessions: [], lastFull: 0, logLast: 0 };
+    const st = { seq: 0, sseq: 0, events: [], points: [], run: null, wb: null, sessions: [], lastFull: 0, logLast: 0, cmds: [], cmdT: 0, cmdRun: '', cmdBad: false };
     V2.set(main, h`<div id="rhead"></div><div id="rleft" class="stack"></div><div id="rbody" class="stack"></div>
+      <section class="tile" id="rcmd-box" aria-label="${t('Command log')}"><h2 class="h">${t('Command log')}
+        <span style="float:right;text-transform:none;letter-spacing:0"><button class="btn sm" type="button" data-cmd="all" aria-pressed="true">${t('Every command')}</button>
+          <button class="btn sm" type="button" data-cmd="bad" aria-pressed="false">${t('Only problems')}</button></span></h2>
+        <p class="small muted" style="margin:0 0 8px">${t('Each line is one command on one machine, with its result. Full output opens under a line. The same log is in the download at the end; passwords and keys show as ********.')}</p>
+        <div id="rcmd" style="max-height:420px;overflow:auto"></div></section>
       <details class="tile" id="rwhy-box" open><summary class="h" style="cursor:pointer">${t('Why the tuner did what it did')}</summary>
         <p class="small muted" style="margin:6px 0 10px">${t('Each tuning step comes with its reason, so you can explain the result to the customer.')}</p><div id="rwhy" style="display:flex;flex-direction:column;gap:6px"></div></details>
       <details class="tile" id="rrounds-box"><summary class="h" style="cursor:pointer">${t('Rounds')} <span id="rnrounds" class="muted"></span></summary><div class="adv-only" style="margin:8px 0">${V2.cmdAllButtons()}</div><div id="rrounds" style="overflow:auto"></div></details>
@@ -171,12 +176,12 @@
         actions: active ? h`${tuning ? h`<button class="btn" data-act="next-area" ${wb.skip ? V2.raw('disabled') : ''} title="${t('Ends the current goal after this round and moves on')}">${t('Skip to next goal')}</button>` : ''}
             ${tuning && protosLeft > 1 ? h`<button class="btn" data-act="next-proto" ${wb.skip ? V2.raw('disabled') : ''}>${t('Skip to next protocol')}</button>` : ''}
             <button class="danger" data-act="stop">${t('Stop and put machines back')}</button>`
-          : h`<a class="btn" href="#/site/plan/${encodeURIComponent(run.plan_id)}">${t('Open plan')}</a><a class="btn" href="#/site/results">${t('All results')}</a><a class="${wb.leftover ? 'btn' : 'pri'}" href="#/site/report">${t('Make a report')}</a>` }));
+          : h`<a class="btn" href="#/site/plan/${encodeURIComponent(run.plan_id)}">${t('Open plan')}</a><a class="btn" href="/api/v2/results/plan/download?plan=${encodeURIComponent(run.plan_id)}&run=${encodeURIComponent(run.run_id)}" download>${t('Download all logs and results (.zip)')}</a><a class="btn" href="#/site/results/plan/${encodeURIComponent(run.plan_id)}/${encodeURIComponent(run.run_id)}">${t('Open in Results')}</a><a class="${wb.leftover ? 'btn' : 'pri'}" href="#/site/report">${t('Make a report')}</a>` }));
       V2.set(left, leftoverHtml(wb));
 
       // steps: the checks, then each goal
-      const segs = run.steps.filter((s) => s.key !== 'goals').map((s) => ({ name: t(s.name), st: s.status, detail: s.detail, key: s.key, run_id: s.run_id }))
-        .concat(run.results.map((r) => ({ name: goalLabel(r), st: r.status === 'done' ? (r.reached ? 'ok' : 'warn') : r.status, goal: r })));
+      const goalSegs = run.results.map((r) => ({ name: goalLabel(r), st: r.status === 'done' ? (r.reached ? 'ok' : 'warn') : r.status, goal: r }));
+      const segs = [].concat(...run.steps.map((s) => (s.key === 'goals' ? goalSegs : [{ name: t(s.name), st: s.status, detail: s.detail, key: s.key, run_id: s.run_id }])));
       const segCls = (s) => (s === 'ok' ? 'ok' : s === 'running' ? 'run' : s === 'failed' ? 'bad' : '');
       const leftSec = stage.ends_at ? stage.ends_at - Date.now() / 1000 : null;
       const coolSec = stage.cool_until ? stage.cool_until - Date.now() / 1000 : null;
@@ -196,14 +201,13 @@
             ${s.goal && s.goal.value != null ? h`<span class="mono small">${V2.value(s.goal.area, s.goal.value)}</span>` : ''}
             ${s.goal ? goalPill(s.goal) : pill(s.st)}
             ${s.key === 'env_check' ? h`<a class="small" href="#/site/preflight">${t('Details')}</a>` : ''}
-            ${s.key === 'vperfcheck' ? h`<a class="small" href="#/site/vperfcheck">${t('Details')}</a>` : ''}
             ${s.goal && !active && s.goal.status === 'done' ? h`<a class="small" href="${goalLink(run, s.goal)}">${t('Result')}</a>` : ''}</div>`)}</div>
           ${run.error ? h`<div class="why" style="border-left-color:var(--red);margin-top:10px" role="alert"><b>${t('Stopped because:')}</b> ${V2.errorHtml(run.error)}</div>` : ''}</section>
         ${pr ? h`<section class="tile" style="border-color:var(--pri)" role="alert"><h2>${pr.title}</h2><p class="small">${pr.detail}</p>
           <div class="mono small">${pr.from}<br>→ ${pr.to}</div><p class="small muted">${t('{0} s left, then it is skipped by itself.', Math.max(0, Math.round(pr.expires_at - Date.now() / 1000)))}</p>
           <button class="pri" data-act="approve" data-id="${pr.id}">${t('Approve and remount')}</button> <button class="btn" data-act="skip" data-id="${pr.id}">${t('Skip')}</button></section>` : ''}
         ${active && cur.key === 'env_check' ? h`<div class="tile"><b>${t('Checking the machines, the network and the cluster…')}</b> <span class="muted small">${V2.plural((wb.checks || []).length, '{0} check so far', '{0} checks so far')}</span> <a href="#/site/preflight">${t('See the checks')}</a></div>` : ''}
-        ${active && cur.key === 'vperfcheck' ? h`<div class="tile"><b>${t('VAST\'s health check is running.')}</b> <a href="#/site/vperfcheck">${t('See its progress')}</a></div>` : ''}
+        ${active && cur.key === 'vperfcheck' ? h`<div class="tile"><b>${t('VAST\'s health check is running.')}</b> <span class="small muted">${t('Its commands show in the command log below.')}</span></div>` : ''}
         ${active && curRes && run.tool === 'fio' ? h`<div class="tile"><b>${t('fio runs for {0} on each machine at the same time.', V2.fmt.mins(curRes.minutes))}</b>
           <span class="small muted">${t('The result is added up over the machines when the run ends. Open "Watch a machine" to see fio working.')}</span></div>` : ''}
         ${active && curRes && run.tool === 'vperfcheck' ? h`<div class="tile"><b>${t('vperfcheck runs its {0} profile for {1} on all machines at once.', curRes.profile || '', V2.fmt.mins(curRes.minutes))}</b>
@@ -279,6 +283,40 @@
       st.logLast = fresh[fresh.length - 1].i;
       if (atEnd) box.scrollTop = box.scrollHeight;
     };
+    /* 2.1.26: the run's commands on the same screen (the app's command log, this plan's lines only) */
+    const cmdLine = (r) => {
+      const ok = r.exit === 0, run = r.exit == null;
+      const last = String(r.output || '').trim().split('\n').pop() || '';
+      return h`<details class="cmdline" style="border-bottom:1px solid var(--line);padding:4px 0"><summary style="cursor:pointer;display:flex;gap:10px;align-items:baseline">
+        <span class="mono small muted">${timeOf(r.t)}</span><span class="small" style="min-width:80px">${r.client}</span>
+        <span class="mono small" style="flex:1;word-break:break-all">$ ${r.command}</span>
+        <span class="small ${ok ? 'muted' : run ? '' : 'bad'}" style="max-width:30%;text-align:right">${run ? t('running') : ok ? (last ? last.slice(0, 80) : t('ok')) : t('exit {0}', r.exit) + (last ? ': ' + last.slice(0, 80) : '')}</span></summary>
+        <pre class="small" style="white-space:pre-wrap;margin:6px 0 0">${r.output || t('(no output)')}</pre></details>`;
+    };
+    const drawCmds = () => {
+      const box = $('#rcmd', main); if (!box) return;
+      const rows = st.cmdBad ? st.cmds.filter((r) => r.exit != null && r.exit !== 0) : st.cmds;
+      const atEnd = box.scrollHeight - box.scrollTop - box.clientHeight < 30;
+      V2.set(box, rows.length ? h`${rows.map(cmdLine)}` : h`<p class="small muted" style="margin:0">${st.cmdBad ? t('No command has failed in this run.') : t('No command has run yet in this run.')}</p>`);
+      if (atEnd) box.scrollTop = box.scrollHeight;
+    };
+    const loadCmds = async () => {
+      const run = st.run; if (!run) return;
+      if (st.cmdRun !== run.run_id) { st.cmdRun = run.run_id; st.cmds = []; st.cmdT = isoMs(run.started) / 1000 - 5; }
+      const src = 'Test plan: ' + run.plan_name;
+      const d = await V2.get('/api/v2/commands?since=' + st.cmdT + '&limit=500&q=' + encodeURIComponent(src), { quiet: true }).catch(() => null);
+      if (!d) return;
+      const fresh = (d.entries || []).filter((r) => String(r.source || '').startsWith(src));
+      fresh.forEach((r) => { const i = st.cmds.findIndex((x) => x.id === r.id); if (i >= 0) st.cmds[i] = r; else st.cmds.push(r); });
+      if (st.cmds.length > 1000) st.cmds.splice(0, st.cmds.length - 1000);
+      drawCmds();
+    };
+    $('#rcmd-box', main).addEventListener('click', (e) => {
+      const b = e.target.closest('button[data-cmd]'); if (!b) return;
+      st.cmdBad = b.dataset.cmd === 'bad';
+      $$('button[data-cmd]', main).forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+      drawCmds();
+    });
     const tick = async () => {
       const [pr, wb] = await Promise.all([V2.get('/api/v2/plan-run', { quiet: true }), V2.get('/api/workbench?since=' + st.seq + '&ssince=' + st.sseq, { quiet: true })]);
       if (wb.seq < st.seq) { st.events = []; st.logLast = 0; }
@@ -287,6 +325,10 @@
       st.points.push(...(wb.points || [])); if (st.points.length > 20000) st.points.splice(0, st.points.length - 20000);
       st.seq = wb.seq; st.sseq = wb.sseq; st.wb = wb; st.run = pr.run;
       draw(); appendLog();
+      if (st.run && (st.run.status === 'running' || st.cmdRun !== st.run.run_id || !st.cmdDone)) {
+        await loadCmds();
+        st.cmdDone = st.run.status !== 'running';
+      }
       if (Date.now() - st.lastFull > 15000) {
         st.lastFull = Date.now();
         const ss = await V2.get('/api/sessions', { quiet: true }).catch(() => []);
@@ -373,7 +415,7 @@
           <table><tbody>${wb.plan.steps.map((s, i) => h`<tr><td class="muted">${i + 1}</td><td>${s.what}</td><td class="mono small adv-only">${s.detail || ''}</td></tr>`)}</tbody></table>
           <ul class="small muted">${(wb.plan.notes || []).map((n) => h`<li>${n}</li>`)}</ul></details>` : ''}` : (!checking ? h`<div class="empty">${t('No check has run yet for this site.')} <div style="margin-top:12px"><button class="btn" data-act="check" ${busyNow ? V2.raw('disabled') : ''}>${t('Run environment check')}</button></div></div>` : '')}
         <div class="tile"><h2 class="h">${t('After the plan')}</h2><p class="small" style="margin:0">${t('The app puts the machines back the way it found them: test data removed, read-ahead restored, its own mounts removed. You can stop at any time and the same clean-up runs.')}</p></div>
-        ${plan ? h`<div><a class="btn" href="#/site/plan/${encodeURIComponent(plan.id)}">${t('Back to the plan')}</a> ${plan.steps.vperfcheck ? h`<a class="btn" href="#/site/vperfcheck">${t('Next: VAST health check')}</a>` : ''}</div>` : ''}`);
+        ${plan ? h`<div><a class="btn" href="#/site/plan/${encodeURIComponent(plan.id)}">${t('Back to the plan')}</a> </div>` : ''}`);
     };
     let polling = false;
     const poll = () => {
@@ -425,266 +467,8 @@
     });
   } });
 
-  /* ---------- /site/vperfcheck ---------- */
-  const ADV = [['block', 'Block size', '8m / 1m / 4k'], ['filesize', 'File size', '1g'], ['iodepth', 'I/O depth', '16'], ['autosize', 'Auto start size', '16g'], ['autotime', 'Auto minimum time', '1m']];
-  /* body null: follow a check that is already running on the server (GET), e.g. after a refresh */
-  async function streamNdjson(url, body, onEvent) {
-    const r = body === null ? await fetch(url) : await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-    if (!r.ok) { let d = null; try { d = (await r.json()).detail; } catch (e) { /* not json */ } throw new Error(typeof d === 'string' ? d : 'HTTP ' + r.status); }
-    const rd = r.body.getReader(), dec = new TextDecoder(); let buf = '';
-    for (;;) {
-      const { value, done } = await rd.read(); if (done) break;
-      buf += dec.decode(value, { stream: true }); let i;
-      while ((i = buf.indexOf('\n')) >= 0) { const ln = buf.slice(0, i).trim(); buf = buf.slice(i + 1); if (ln) onEvent(JSON.parse(ln)); }
-    }
-    if (buf.trim()) onEvent(JSON.parse(buf));
-  }
-  V2.route('/site/vperfcheck', { nav: 'plans', site: true, title: 'VAST health check', render: async (main) => {
-    const sessions = (await V2.get('/api/sessions')).filter((s) => s.status === 'connected');
-    const pr = await V2.get('/api/v2/plan-run', { quiet: true }).catch(() => ({ run: null }));
-    const crumb = V2.crumb(h`<a href="#/site/plans">${t('Test plans')}</a>`, t('VAST health check'));
-    const lead = t('vperfcheck is VAST\'s own standard test. It gives a baseline to compare the plan\'s goals with, and VAST support recognises it. One machine (the coordinator) runs it and drives the others.');
-    if (!sessions.length) {
-      V2.set(main, h`${V2.header({ crumb, title: t('VAST health check (vperfcheck)'), lead })}<div class="empty">${t('Open the consoles of the machines first: vperfcheck runs over them.')}
-        <div style="margin-top:12px"><a class="pri" href="#/site/machines">${t('Go to machines')}</a></div></div>`);
-      return;
-    }
-    const sname = (id) => (sessions.find((s) => s.id === id) || {}).name || id;
-    let info = await V2.get('/api/vperfcheck/info');
-    const saved = (info.state && info.state.saved_config && info.state.saved_config.form) || {};
-    const F = Object.assign({}, saved);       // the vpc:* fields (shared with the classic screens)
-    const get = (k, d) => (F['vpc:' + k] != null && F['vpc:' + k] !== '' ? F['vpc:' + k] : d);
-    const json = (k, d) => { try { return F['vpc:' + k] ? JSON.parse(F['vpc:' + k]) : d; } catch (e) { return d; } };
-    let mode = get('mode', 'file');
-    let coord = (sessions.find((s) => s.name === get('coord') || s.id === get('coordId')) || sessions[0]).id;
-    info = await V2.get('/api/vperfcheck/info?coordinator=' + encodeURIComponent(coord));
-    let dirty = false, runId = sessionStorage.getItem('vtb.v2.vpcRun') || '', runRec = null, stepsHtml = '';
-    const planRunId = pr.run && (pr.run.steps.find((s) => s.key === 'vperfcheck') || {}).run_id;
-    if (!runId && planRunId) runId = planRunId;
-    // a run started in another tab, or before the browser was closed, is still the one to show
-    const [allRuns, jobs] = await Promise.all([V2.get('/api/runs', { quiet: true }).catch(() => []),
-      V2.get('/api/jobs?kind=vperfcheck', { quiet: true }).then((x) => x.jobs || []).catch(() => [])]);
-    const liveVpc = (allRuns || []).find((r) => r.group === 'vperfcheck');
-    if (liveVpc && liveVpc.run_id !== runId) runId = liveVpc.run_id;
-
-    const body = () => {
-      const v = (id) => { const el = $('#' + id, main); return el ? el.value.trim() : ''; };
-      const b = { coordinator: coord, hosts: $$('.vh:checked', main).map((x) => x.value), mode, tests: $$('.vp:checked', main).map((x) => x.value),
-        prep_mode: v('vprep') || 'auto', prep_size: v('vsize'), time: v('vtime') || null, threads: v('vthreads') || null,
-        noloop: !!($('#vnoloop', main) || {}).checked, lat: !!($('#vlat', main) || {}).checked,
-        advanced: Object.fromEntries($$('.vadv', main).map((e) => [e.dataset.k, e.value.trim()]).filter(([, x]) => x)), passthrough: v('vpass') };
-      if (mode === 'file') b.dir = v('vdir') || null;
-      else Object.assign(b, { s3_bucket: v('vbucket') || null, s3_prefix: $('#vprefix', main) ? $('#vprefix', main).value.trim() : null, s3_endpoint: v('vendpoint') || null,
-        s3_access_key: v('vak') || null, s3_secret_key: v('vsk') || null });
-      return b;
-    };
-    const toForm = () => {     // the screen -> vpc:* keys (never the S3 keys)
-      const b = body(), set = (k, x) => { F['vpc:' + k] = x == null ? '' : String(x); };
-      set('mode', mode); set('coord', sname(coord)); set('coordId', coord);
-      const off = new Set(json('off', [])); $$('.vh', main).forEach((i) => { if (i.checked) off.delete(i.dataset.name); else off.add(i.dataset.name); }); set('off', JSON.stringify([...off]));
-      set('tests:' + mode, JSON.stringify(b.tests)); set('prep:' + mode, b.prep_mode);
-      [['dir', 'vdir'], ['bucket', 'vbucket'], ['endpoint', 'vendpoint'], ['size', 'vsize'], ['time', 'vtime'], ['threads', 'vthreads'], ['pass', 'vpass']].forEach(([k, id]) => { if ($('#' + id, main)) set(k, $('#' + id, main).value.trim()); });
-      if ($('#vprefix', main)) set('prefix', $('#vprefix', main).value.trim());
-      set('noloop', b.noloop ? '1' : ''); set('lat', b.lat ? '1' : ''); set('adv', JSON.stringify(b.advanced));
-      return F;
-    };
-    const saveCfg = async (log) => {
-      const form = toForm(); const run = Object.assign({}, body()); delete run.s3_access_key; delete run.s3_secret_key;
-      const r = await V2.post('/api/vperfcheck/config', { form, run, log });
-      dirty = false; return r;
-    };
-    let pvTimer = null;
-    const preview = () => {
-      clearTimeout(pvTimer);
-      pvTimer = setTimeout(async () => {
-        const box = $('#vcmd', main); if (!box) return;
-        try { const r = await V2.post('/api/vperfcheck/preview', body(), { quiet: true }); V2.set(box, V2.cmdCard(r.command)); box.style.color = '';
-          const hint = $('#vprephint', main);
-          if (hint && $('#vprep', main).value === 'keep' && r.last_target && r.last_target !== r.target) hint.textContent = t('The last dataset is on {0}: choose Auto size for a new target.', r.last_target);
-        } catch (e) { box.textContent = e.message; box.style.color = 'var(--red)'; }
-      }, 300);
-    };
-    V2.onLeave(() => clearTimeout(pvTimer));
-    const prepHint = (x) => (x === 'auto' ? t('Grows the dataset until the write phase lasts the auto minimum time; use it first and after adding machines.')
-      : x === 'keep' ? t('Checks the dataset vperfcheck laid out last; nothing is written.') : t('Lays out this total size (skipped if it already exists).'));
-    const summaryHtml = (rec) => {
-      if (!rec) return '';
-      const rows = rec.summary || [];
-      const files = rec.files || [];
-      const vp = rec.vperfcheck || {};
-      return h`<section class="tile" aria-live="polite"><h2 class="h">${t('Result')} ${pill(rec.status === 'running' ? 'running' : rec.status === 'done' ? 'done' : rec.status)}</h2>
-        <div class="small muted">${rec.label || ''} · ${t('started {0}', V2.fmt.when(isoMs(rec.started_at)))}${rec.finished_at ? ' · ' + t('ended {0}', V2.fmt.when(isoMs(rec.finished_at))) : ''}</div>
-        ${rec.status === 'running' ? h`<p class="small">${t('Running on the coordinator. Its console shows each step; this page updates by itself.')}</p>` : ''}
-        ${rows.length ? h`<table style="margin-top:10px"><thead><tr><th>${t('Profile')}</th><th>${t('Phase')}</th><th>${t('Throughput')}</th><th>IOPS</th><th>${t('Latency (average)')}</th><th>${t('Threads')}</th></tr></thead><tbody>
-          ${rows.map((r) => { const tot = r.totals_last_done || {}; const mib = tot['Throughput MiB/s']; return h`<tr><td class="mono">${r.profile}</td><td>${r.operation}</td>
-            <td><b>${mib != null ? V2.fmt.gbs(mib * 1048576 / 1e9) : '–'}</b></td><td>${tot.IOPS != null ? V2.fmt.iops(tot.IOPS) : '–'}</td>
-            <td>${r.lat && r.lat.avg != null ? (r.lat.avg / 1000).toFixed(2) + ' ms' : '–'}</td><td>${r.threads != null ? r.threads : '–'}</td></tr>`; })}</tbody></table>
-          <p class="small muted">${t('Compare these with the plan\'s goals: if vperfcheck reaches about the same figure, the plan\'s test is sound.')} <a href="#/site/results">${t('All results')}</a></p>`
-          : rec.status !== 'running' ? h`<p class="small">${/dry/i.test(rec.label || '') ? t('Dry run done: the commands it would run are in the coordinator\'s console.') : t('No results came back. See the coordinator\'s console or Logs.')}</p>` : ''}
-        ${files.length ? h`<div class="small">${t('Files:')} ${files.map((f) => h`<a href="/api/results/${encodeURIComponent(f)}">${f}</a> `)}</div>` : ''}
-        ${vp.results_txt ? h`<details style="margin-top:10px"><summary class="small" style="cursor:pointer">${t('vperfcheck\'s own summary')}</summary><pre>${vp.results_txt}</pre></details>` : ''}
-        ${vp.command ? h`<details class="adv-only" style="margin-top:10px"><summary class="small" style="cursor:pointer">${t('Command')}</summary>${V2.cmdCard(vp.command)}</details>` : ''}</section>`;
-    };
-    const draw = () => {
-      const st = info.settings || {}, prof = (info.profiles || {})[mode] || [], s3 = info.s3 || {}, state = info.state || {};
-      const defTests = mode === 's3' ? ((st.s3 || {}).tests || []) : (st.file_tests || []);
-      const tests = new Set(json('tests:' + mode, defTests));
-      const off = new Set(json('off', []));
-      const adv = json('adv', {});
-      const prep = get('prep:' + mode, 'auto');
-      const trust = state.trust;
-      V2.set(main, h`${V2.header({ crumb, title: t('VAST health check (vperfcheck)'), lead,
-        actions: h`<span class="pill warn" id="vdirty" ${dirty ? '' : V2.raw('hidden')}>${t('Unsaved changes')}</span>
-          <button class="btn" data-act="save">${t('Save settings')}</button>
-          <button class="btn" data-act="precheck">${t('Pre-check')}</button><button class="btn" data-act="dry">${t('Dry run')}</button>
-          ${runRec && runRec.status === 'running' ? h`<button class="danger" data-act="stop">${t('Stop vperfcheck')}</button>` : h`<button class="pri" data-act="run">${t('Run vperfcheck')}</button>`}` })}
-        ${(info.problems || []).length ? h`<div class="why" style="border-left-color:var(--amber)">${info.problems.join('; ')}</div>` : ''}
-        <section class="tile"><h2 class="h">${t('What to run')}</h2><div class="form">
-          <label class="fld">${t('Coordinator')}<select class="in" id="vcoord">${sessions.map((s) => h`<option value="${s.id}" ${s.id === coord ? V2.raw('selected') : ''}>${s.name} - ${s.username}@${s.host}</option>`)}</select>
-            <span class="hint">${t('Runs vperfcheck.sh and signs in to the others over SSH.')}</span></label>
-          <fieldset class="fld" style="border:0;padding:0;margin:0"><legend>${t('Machines that make load')}</legend><div class="tabs">${sessions.map((s) => h`<label class="btn sm"><input type="checkbox" class="vh" value="${s.id}" data-name="${s.name}" ${off.has(s.name) ? '' : V2.raw('checked')}> ${s.name}</label>`)}</div></fieldset></div>
-          <fieldset style="border:0;padding:0;margin:14px 0 0"><legend class="h">${t('Run against')}</legend><div class="tabs">
-            <label class="btn sm"><input type="radio" name="vmode" value="file" ${mode === 'file' ? V2.raw('checked') : ''}> ${t('Files (NFS)')}</label>
-            <label class="btn sm"><input type="radio" name="vmode" value="s3" ${mode === 's3' ? V2.raw('checked') : ''}> S3</label></div></fieldset>
-          <div class="form" style="margin-top:10px">${mode === 'file'
-            ? h`<label class="fld">${t('Data folder on the mounted view')}<input class="in mono" id="vdir" value="${get('dir', '')}" placeholder="${st.dir || ''}"><span class="hint">${t('Empty uses {0}.', st.dir || '–')}</span></label>`
-            : h`<label class="fld">${t('Bucket')}<input class="in mono" id="vbucket" value="${get('bucket', '')}" placeholder="${s3.bucket || ''}"><span class="hint">${t('Created if missing.')}</span></label>
-              <label class="fld">${t('Prefix')}<input class="in mono" id="vprefix" value="${get('prefix', s3.prefix || '')}"></label>
-              <label class="fld">${t('S3 endpoint')}<input class="in mono" id="vendpoint" value="${get('endpoint', '')}" placeholder="${s3.endpoint || ''}"><span class="hint">${t('Empty uses the test area\'s VIP pool. Brackets expand: http://10.0.0.[1-8]')}</span></label>
-              <div class="fld"><span>${t('S3 keys')}</span><span class="small ${s3.keys_from ? '' : 'pill bad'}">${s3.keys_from ? t('from {0}', s3.keys_from) + (s3.user ? ' (' + s3.user + ')' : '') + ' · ' + (s3.access_key_hint || '') : t('none yet: run the test area set-up, or type a key pair below')}</span>
-                <details><summary class="small" style="cursor:pointer">${t('Use other S3 keys')}</summary><div style="display:flex;flex-direction:column;gap:6px;margin-top:6px">
-                  <input class="in mono" id="vak" autocomplete="off" spellcheck="false" placeholder="${t('access key')}" aria-label="${t('access key')}">
-                  <input class="in mono" id="vsk" type="password" autocomplete="off" placeholder="${t('secret key')}" aria-label="${t('secret key')}"><span class="hint">${t('Used for this run only, never saved.')}</span></div></details></div>`}
-            <label class="fld">${t('Dataset')}<select class="in" id="vprep"><option value="auto" ${prep === 'auto' ? V2.raw('selected') : ''}>${t('Prepare automatically')}</option><option value="keep" ${prep === 'keep' ? V2.raw('selected') : ''}>${t('Keep the existing dataset')}</option><option value="size" ${prep === 'size' ? V2.raw('selected') : ''}>${t('Fixed size')}</option></select>
-              <span class="hint" id="vprephint">${prepHint(prep)}</span></label>
-            ${prep === 'size' ? h`<label class="fld">${t('Total size')}<input class="in mono" id="vsize" value="${get('size', '')}" placeholder="1t"><span class="hint">${t('For example 500g or 1t.')}</span></label>` : ''}</div>
-          <fieldset style="border:0;padding:0;margin:14px 0 0"><legend class="h">${t('Profiles')}</legend><div class="tabs">${prof.map((p) => h`<label class="btn sm"><input type="checkbox" class="vp" value="${p}" ${tests.has(p) ? V2.raw('checked') : ''}> <span class="mono">${p}</span></label>`)}</div>
-            <p class="small muted">${t('bw = big-file throughput, iops = small random I/O, lat = latency. Each profile runs for the time below.')}</p></fieldset>
-          <div class="form"><label class="fld">${t('Time per profile')}<input class="in mono" id="vtime" value="${get('time', '')}" placeholder="${st.time || '1m'}"><span class="hint">${t('For example 30s, 1m, 5m.')}</span></label>
-            <label class="fld">${t('Threads per machine')}<input class="in mono" id="vthreads" value="${get('threads', '')}" placeholder="${st.threads || t('the profile\'s own')}"></label>
-            <label class="fld" style="justify-content:center"><span><input type="checkbox" id="vnoloop" ${get('noloop', st.noloop ? '1' : '') ? V2.raw('checked') : ''}> ${t('Run once')}</span><span><input type="checkbox" id="vlat" ${get('lat', st.lat ? '1' : '') ? V2.raw('checked') : ''}> ${t('Record latency')}</span></label></div>
-          <details style="margin-top:12px"><summary class="small" style="cursor:pointer">${t('More options')}</summary><div class="form" style="margin-top:10px">
-            ${ADV.map(([k, l, ph]) => h`<label class="fld">${t(l)}<input class="in mono vadv" data-k="${k}" value="${adv[k] || ''}" placeholder="${ph}"></label>`)}
-            ${[['direct', 'Direct I/O'], ['rand', 'Random']].map(([k, l]) => h`<label class="fld">${t(l)}<select class="in vadv" data-k="${k}"><option value="">${t('as the profile')}</option><option value="1" ${adv[k] === '1' ? V2.raw('selected') : ''}>${t('on')}</option><option value="0" ${adv[k] === '0' ? V2.raw('selected') : ''}>${t('off')}</option></select></label>`)}
-            <label class="fld adv-only">${t('Extra elbencho options')}<input class="in mono" id="vpass" value="${get('pass', '')}" placeholder="--cpu --lathisto"><span class="hint">${t('Passed straight to elbencho.')}</span></label></div></details>
-          <details class="adv-only" style="margin-top:12px"><summary class="small" style="cursor:pointer">${t('Show the command')}</summary><div id="vcmd">…</div></details></section>
-        <div id="vsteps">${V2.raw(stepsHtml)}</div>
-        <div id="vresult">${summaryHtml(runRec)}</div>
-        <section class="tile"><h2 class="h">${t('Set up vperfcheck')}</h2><p class="small muted" style="margin-top:0">${t('The Pre-check tells you which of these are needed.')}</p>
-          <div class="row"><span class="dot ${state.version ? 'ok' : ''}"></span><span style="flex:1">${t('Installed on the shared folder')} <span class="small muted">${state.version ? t('version {0}', state.version) : t('not checked yet')} · ${st.install_dir || ''}</span></span><button class="btn sm" data-act="install">${t('Install or update')}</button></div>
-          <div class="row"><span class="dot ${trust ? (trust.ok ? 'ok' : 'bad') : ''}"></span><span style="flex:1">${t('The coordinator can sign in to the others')} <span class="small muted">${trust ? t('set up from {0} {1}', trust.coordinator, V2.fmt.when(trust.at)) : t('not set up yet')} · ${t('its own key; nothing else is changed')}</span></span>
-            <button class="btn sm" data-act="trust">${t('Set up')}</button><button class="btn sm" data-act="trusttest">${t('Test')}</button><button class="btn sm" data-act="trustremove">${t('Remove')}</button></div>
-          <div class="row"><span class="dot"></span><span style="flex:1">${t('Results package for VAST support')} <span class="small muted">${t('.tar.gz of the results and the tool settings')}</span></span><button class="btn sm" data-act="package">${t('Download')}</button></div></section>`);
-      preview();
-    };
-    const steps = async (url, b, title) => {
-      const box = $('#vsteps', main);
-      const rows = {}; let ok = null, meta = '';
-      const render = () => {
-        stepsHtml = h`<section class="tile" aria-live="polite"><h2 class="h">${title} <span class="small muted">${meta}</span></h2>
-          ${Object.values(rows).map((r) => h`<div class="row"><span class="dot ${r.status === 'ok' ? 'ok' : r.status === 'failed' ? 'bad' : r.status === 'warn' ? 'warn' : 'run'}"></span><span style="flex:1">${r.label || ''}<div class="small muted">${V2.errorHtml(r.detail)}</div></span>${pill(r.status)}</div>`)}
-          ${ok === null ? h`<p class="small muted">${t('Working…')}</p>` : ok ? h`<p><span class="pill ok">${t('All good')}</span></p>` : h`<p><span class="pill bad">${t('Something needs attention: see the steps above.')}</span></p>`}</section>`.s;
-        if (box.isConnected) box.innerHTML = stepsHtml;
-      };
-      render();
-      try {
-        await streamNdjson(url, b, (ev) => {
-          if (ev.t === 'start') meta = t('coordinator {0}', ev.coordinator) + (ev.hosts ? ' → ' + ev.hosts.join(', ') : '');
-          if (ev.t === 'step') { const k = ev.step || ev.label; rows[k] = Object.assign(rows[k] || {}, ev); }
-          if (ev.t === 'done') ok = ev.ok;
-          render();
-        });
-      } catch (e) { ok = false; rows._err = { label: t('Could not run'), detail: e.message, status: 'failed' }; render(); }
-      return ok;
-    };
-    const track = (id) => {
-      runId = id; sessionStorage.setItem('vtb.v2.vpcRun', id);
-      repeat(2000, async () => {
-        let rec;
-        try { rec = await V2.get('/api/runs/' + encodeURIComponent(runId), { quiet: true }); }
-        catch (e) { if (e.status === 404) { runId = ''; sessionStorage.removeItem('vtb.v2.vpcRun'); return false; } return true; }
-        const was = runRec && runRec.status;
-        runRec = rec;
-        if (was !== rec.status) draw(); else V2.set($('#vresult', main), summaryHtml(rec));
-        return rec.status === 'running';
-      });
-    };
-    draw();
-    if (runId) track(runId);
-    // a pre-check or SSH trust step that is still running (or ended in the last 15 minutes) shows again
-    const lastJob = jobs[0];
-    if (lastJob && (lastJob.running || Date.now() / 1000 - (lastJob.ended || 0) < 900)) {
-      const b = lastJob.running ? $('[data-act=' + ({ precheck: 'precheck', setup: 'trust', test: 'trusttest', remove: 'trustremove' }[(lastJob.meta || {}).action] || 'precheck') + ']', main) : null;
-      const follow = () => steps('/api/jobs/' + encodeURIComponent(lastJob.id) + '/follow', null, t(lastJob.title));
-      if (b) busy(b, follow); else follow();
-    }
-    const mark = () => { dirty = true; const d = $('#vdirty', main); if (d) d.hidden = false; };
-    on(main, 'input', (e) => { if (e.target.closest('.tile') && !['vak', 'vsk'].includes(e.target.id)) mark(); preview(); });
-    on(main, 'change', async (e) => {
-      const id = e.target.id;
-      if (e.target.name === 'vmode') { toForm(); mode = e.target.value; mark(); draw(); return; }
-      if (id === 'vprep') { toForm(); F['vpc:prep:' + mode] = e.target.value; mark(); draw(); return; }
-      if (id === 'vcoord') { toForm(); coord = e.target.value; info = await V2.get('/api/vperfcheck/info?coordinator=' + encodeURIComponent(coord)); mark(); draw(); return; }
-      if (!['vak', 'vsk'].includes(id)) mark();
-      preview();
-    });
-    on(main, 'click', async (e) => {
-      const b = e.target.closest('button[data-act]'); if (!b) return;
-      const act = b.dataset.act, names = () => $$('.vh:checked', main).map((x) => x.dataset.name);
-      if (act === 'save') return busy(b, async () => { await saveCfg(true); V2.toast(t('vperfcheck settings saved and logged in Logs'), 'ok'); draw(); });
-      if (act === 'precheck') return busy(b, async () => { await steps('/api/vperfcheck/precheck', body(), t('Pre-check')); info = await V2.get('/api/vperfcheck/info?coordinator=' + encodeURIComponent(coord)); });
-      if (act === 'run' || act === 'dry') {
-        const bd = body();
-        if (!bd.hosts.length) { V2.toast(t('Tick at least one machine that makes load.'), 'bad'); return; }
-        if (act === 'run') {
-          const ok = await V2.ask({ title: t('Run vperfcheck?'), body: t('{0} runs vperfcheck on {1} against {2}: {3}, then {4}. This writes test data to the VAST cluster.', sname(coord), names().join(', '),
-            mode === 's3' ? 'S3' : (bd.dir || (info.settings || {}).dir || ''), prepHint(bd.prep_mode), bd.tests.join(', ') || t('the default profiles')), ok: t('Run') });
-          if (!ok) return;
-        }
-        return busy(b, async () => {
-          if (dirty) await saveCfg(false);
-          const r = await V2.post('/api/vperfcheck/run', Object.assign(bd, { dryrun: act === 'dry' }));
-          V2.toast(act === 'dry' ? t('Dry run started on {0}.', sname(coord)) : t('vperfcheck started on {0}; its console shows the progress.', sname(coord)), 'ok');
-          runRec = { status: 'running', label: act === 'dry' ? 'vperfcheck (dry run)' : 'vperfcheck', started_at: new Date().toISOString() };
-          stepsHtml = ''; draw(); track(r.run_id);
-        });
-      }
-      if (act === 'stop') {
-        const ok = await V2.ask({ title: t('Stop vperfcheck?'), body: t('Stops vperfcheck on the coordinator and the elbencho services on the machines.'), ok: t('Stop'), danger: true });
-        if (ok) return busy(b, async () => { const bd = body(); await V2.post('/api/vperfcheck/stop', { coordinator: bd.coordinator, hosts: bd.hosts }); V2.toast(t('vperfcheck stopped'), 'ok'); });
-        return;
-      }
-      if (act === 'install') return busy(b, async () => {
-        const r = await V2.post('/api/vperfcheck/install', { coordinator: coord });
-        V2.toast(t('Installing vperfcheck from {0}; its console shows the progress.', sname(coord)), 'ok');
-        repeat(2000, async () => {
-          const rec = await V2.get('/api/runs/' + encodeURIComponent(r.run_id), { quiet: true });
-          if (rec.status === 'running') return true;
-          info = await V2.get('/api/vperfcheck/info?coordinator=' + encodeURIComponent(coord));
-          V2.toast(info.state && info.state.version ? t('vperfcheck {0} is installed.', info.state.version) : t('Install finished: see the coordinator\'s console.'), info.state && info.state.version ? 'ok' : 'bad');
-          draw(); return false;
-        });
-      });
-      const hosts = $$('.vh:checked', main).map((x) => x.value);
-      if (act === 'trusttest') return busy(b, () => steps('/api/vperfcheck/trust', { coordinator: coord, hosts, action: 'test' }, t('SSH from the coordinator to each machine')));
-      if (act === 'trust') {
-        if (!hosts.length) { V2.toast(t('Tick at least one machine that makes load.'), 'bad'); return; }
-        const ok = await V2.ask({ title: t('Set up SSH trust?'), body: t('{0} will be able to sign in to {1} without a password, as vperfcheck needs. On {0}: a new key ~/.ssh/vast_test_bench_vperfcheck (your keys are not touched) and a marked block in ~/.ssh/config for these machines only. On each machine: that public key is added once to ~/.ssh/authorized_keys. Remove takes all of it out again.', sname(coord), names().join(', ')), ok: t('Set up') });
-        if (ok) return busy(b, async () => { await steps('/api/vperfcheck/trust', { coordinator: coord, hosts, action: 'setup' }, t('Set up SSH trust')); info = await V2.get('/api/vperfcheck/info?coordinator=' + encodeURIComponent(coord)); });
-        return;
-      }
-      if (act === 'trustremove') {
-        const ok = await V2.ask({ title: t('Remove SSH trust?'), body: t('Removes the app\'s key from ~/.ssh/authorized_keys on {0}, and the key and the marked ~/.ssh/config block on {1} once no machine is left in it. Other keys and settings stay.', names().join(', ') || '–', sname(coord)), ok: t('Remove'), danger: true });
-        if (ok) return busy(b, () => steps('/api/vperfcheck/trust', { coordinator: coord, hosts, action: 'remove' }, t('Remove SSH trust')));
-        return;
-      }
-      if (act === 'package') return busy(b, async () => {
-        V2.toast(t('Packaging the vperfcheck results on {0}…', sname(coord)));
-        const r = await fetch('/api/vperfcheck/package', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ coordinator: coord }) });
-        if (!r.ok) { let d = null; try { d = (await r.json()).detail; } catch (x) { /* not json */ } throw new Error(typeof d === 'string' ? d : 'HTTP ' + r.status); }
-        const name = ((r.headers.get('content-disposition') || '').match(/filename="?([^";]+)/) || [])[1] || 'vperfcheck-package.tar.gz';
-        const a = document.createElement('a'); a.href = URL.createObjectURL(await r.blob()); a.download = name; document.body.appendChild(a); a.click(); a.remove();
-      });
-    });
-  } });
+  /* ---------- /site/vperfcheck: gone in 2.1.26 ----------
+     The VAST health check is a vperfcheck test plan now: it mounts its own folder and sets itself up when it runs.
+     Old links open Test plans. */
+  V2.route('/site/vperfcheck', { nav: 'plans', site: true, title: 'Test plans', render: async () => { V2.go('/site/plans'); } });
 })();

@@ -26,7 +26,7 @@
   const vpcProfile = (g) => VPC_PROFILE[(g.protocol === 's3' ? 's3' : 'file') + ':' + g.area] || '';
   const fioFacts = () => h`<div class="why" style="margin-top:10px"><b>${t('What fio results can and cannot do')}</b>
     <ul class="small" style="margin:6px 0 0;padding-left:18px">
-      <li>${t('fio runs each goal once with fixed settings. It does not tune, so there are no rounds, no spread and no "what held it back".')}</li>
+      <li>${t('fio runs each goal 3 times with the same fixed settings, and the figure is the median of the 3 runs. It does not tune, so there is no "what held it back".')}</li>
       <li>${t('The figure is the sum of every machine\'s fio result. It shows in Results and on the Goal result screen.')}</li>
       <li>${FIO_IN_REPORTS ? t('fio results go in the PowerPoint and Word report as one figure per goal, without round charts.') : t('fio results cannot go in the PowerPoint or Word report yet. Use elbencho for goals you need in the report.')}</li>
       <li>${t('fio cannot test S3.')}</li></ul></div>`;
@@ -36,7 +36,7 @@
       <li>${t('It does not tune, so there are no rounds, no spread and no "what held it back". The figure is the total of all machines, as vperfcheck reports it.')}</li>
       <li>${t('Each goal\'s minutes become vperfcheck\'s run time for that profile. The first goal of each protocol also lays the test files out first, which adds time that the estimate does not show.')}</li>
       <li>${t('The profile sets the threads and block size, so the plan\'s round length and elbencho settings are not used.')}</li>
-      <li>${t('It needs vperfcheck installed and SSH trust from the first machine to the others. The plan checks both first and says what is missing. Set them up on the VAST health check screen.')}</li>
+      <li>${t('The run sets vperfcheck up by itself: it mounts its own folder, installs vperfcheck there if it is missing and sets up SSH sign-in between the machines if it is missing. See What Run plan does on the machines below.')}</li>
       <li>${t('Results go in Results, on the Goal result screen and in the reports as one figure per goal.')}</li></ul></div>`;
   /* tuning rounds a goal's minutes buy: the workbench's clock stops during cool-downs, so they add time outside the minutes */
   const roundsFor = (plan, g) => Math.max(1, Math.floor((+g.minutes || 0) * 60 / Math.max(15, +(plan.settings && plan.settings.round_seconds) || 60)));
@@ -100,6 +100,7 @@
     if (res.status === 'done' && res.reached) return h`<span class="pill ok">${t('met')}</span>`;
     if (res.status === 'done') return h`<span class="pill warn">${t('missed')}</span>`;
     if (res.status === 'failed') return h`<span class="pill bad">${t('failed')}</span>`;
+    if (res.not_started) return h`<span class="pill warn">${t('not started')}</span>`;
     return h`<span class="pill">${t('not measured')}</span>`;
   }
   /* "apply.path" from the advisor: workbench-style paths (protocols.nfs3.nconnect, round_seconds) or plan paths. */
@@ -239,7 +240,7 @@
       const below = allGoals.filter((r) => r && r.status === 'done' && !r.reached).length;
       V2.set(main, h`${V2.header({ crumb: V2.crumb(t('Test')), title: t('Test plans'),
         lead: t('A plan is a set of goals the customer cares about, for example "read big files at 50 GB/s". One plan runs at a time.'),
-        actions: h`<a class="btn" href="#/site/preflight">${t('Environment check')}</a><a class="btn" href="#/site/vperfcheck">${t('VAST health check')}</a><a class="${running || !data.plans.length ? 'btn' : 'pri'}" href="#/site/plans/new">${t('New plan')}</a>` })}
+        actions: h`<a class="btn" href="#/site/preflight">${t('Environment check')}</a><a class="${running || !data.plans.length ? 'btn' : 'pri'}" href="#/site/plans/new">${t('New plan')}</a>` })}
         ${running ? h`<div class="tile" style="border-color:var(--cyan)" role="status"><div class="row" style="border:0;padding:0">
           <span class="dot run"></span><b>${t('Running now: {0}', running.plan_name)}</b>
           <span class="muted">${(running.steps.find((s) => s.status === 'running') || {}).name ? t((running.steps.find((s) => s.status === 'running') || {}).name) : ''}</span>
@@ -258,7 +259,7 @@
       return h`<div class="card" data-plan="${p.id}">
         <div style="display:flex;gap:10px;align-items:flex-start"><div style="flex:1"><h2><a href="#/site/plan/${encodeURIComponent(p.id)}" style="color:inherit;text-decoration:none">${p.name}</a></h2>
           <div class="small muted">${protos} · <span class="mono">${p.tool}</span> · ${V2.plural((p.settings.clients || []).length, '{0} machine', '{0} machines')} · ${t('about {0}', V2.fmt.mins(estimate(p)))}</div></div>
-          ${isRun ? h`<span class="pill run">${t('running')}</span>` : lr ? h`<span class="pill ${lr.status === 'done' ? (lr.results.every((r) => r.reached) ? 'ok' : 'warn') : lr.status === 'failed' ? 'bad' : ''}">${t(lr.status === 'done' ? (lr.results.every((r) => r.reached) ? 'all goals met' : 'goals below target') : lr.status)}</span>` : h`<span class="pill">${t('not run')}</span>`}</div>
+          ${isRun ? h`<span class="pill run">${t('running')}</span>` : lr ? (lr.status === 'failed' && (lr.results || []).length && lr.results.every((r) => r.not_started) ? h`<span class="pill warn">${t('not started: set-up needed')}</span>` : h`<span class="pill ${lr.status === 'done' ? (lr.results.every((r) => r.reached) ? 'ok' : 'warn') : lr.status === 'failed' ? 'bad' : ''}">${t(lr.status === 'done' ? (lr.results.every((r) => r.reached) ? 'all goals met' : 'goals below target') : lr.status)}</span>`) : h`<span class="pill">${t('not run')}</span>`}</div>
         ${p.note ? h`<div class="small muted">${p.note}</div>` : ''}
         <div>${p.goals.map((g) => { const res = goalOutcome(lr, g); return h`<div class="row" style="padding:7px 0">
           <span style="flex:1">${t(V2.areaLabel(g.area))} · ${V2.protoLabel(g.protocol)} <span class="muted small">${t('goal {0}', V2.value(g.area, g.target))} · ${V2.fmt.mins(g.minutes)}</span></span>
@@ -278,8 +279,9 @@
       const b = e.target.closest('button[data-act]'); if (!b) return;
       const card = b.closest('[data-plan]'); const p = data.plans.find((x) => x.id === card.dataset.plan); if (!p) return;
       if (b.dataset.act === 'run') {
+        const vNote = p.tool === 'vperfcheck' || (p.steps && p.steps.vperfcheck) ? ' ' + t('It mounts {0} and sets vperfcheck up there by itself where needed, then unmounts it.', data.vpc_mount_point || '/mnt/<tenant>_vperf') : '';
         const ok = await V2.ask({ title: t('Run {0}?', p.name), body: V2.plural(p.goals.length, 'It runs {0} goal on {1}, about {2}. Test data is written to the cluster and removed afterwards.', 'It runs {0} goals on {1}, about {2}. Test data is written to the cluster and removed afterwards.',
-          V2.plural((p.settings.clients || []).length, '{0} machine', '{0} machines'), V2.fmt.mins(estimate(p))), ok: t('Run') });
+          V2.plural((p.settings.clients || []).length, '{0} machine', '{0} machines'), V2.fmt.mins(estimate(p))) + vNote, ok: t('Run') });
         if (!ok) return;
         await busy(b, async () => { await V2.post('/api/v2/plans/' + encodeURIComponent(p.id) + '/run', {}); lastPlan(p.id); V2.go('/site/run'); });
       } else if (b.dataset.act === 'dup') {
@@ -478,6 +480,52 @@
             <div>${ab.winner === 'with' ? t('Kept: with spread_reads and spread_writes') : t('Kept: without spread_reads and spread_writes')}</div></div>` : ''}</div>` : ''}
       </section>`;
     };
+    /* 2.1.26 (Alex's design): vperfcheck sets itself up when the plan runs. The plan lists what Run plan will do on
+       the machines; Check the machines only reads, and the dry run only lists the commands. */
+    const vmp = data.vpc_mount_point || '/mnt/<tenant>_vperf';
+    s.vperfcheck = Object.assign({ prep: 'auto', prep_size: '', threads: '', block: '', iodepth: '', extra: '' }, s.vperfcheck || {});
+    let vpcR = null, vpcBusy = false, vpcCmds = false;
+    const first = () => plan.settings.clients[0] || t('the first machine');
+    const others = () => plan.settings.clients.slice(1);
+    const vpcDoes = () => h`<h2 class="h">${t('What Run plan does on the machines')} <span class="pill">${t('New')}</span></h2>
+      <ol class="small" style="margin:0;padding-left:18px">
+        <li>${t('Makes the folder {0} on {1} if it is missing, and checks that it is empty or already holds this test area.', vmp, plan.settings.clients.join(', ') || t('the plan\'s machines'))}</li>
+        <li>${t('Mounts the test area\'s view there, with the site\'s mount options and this plan\'s NFS settings.')}</li>
+        <li>${t('Installs vperfcheck in {0} if it isn\'t there yet.', vmp + '/vperfcheck')}</li>
+        <li>${others().length ? t('Lets {0} sign in to {1} over SSH without a password, only if it can\'t yet. That adds one key to ~/.ssh/authorized_keys there.', first(), others().join(', ')) : t('Lets {0} sign in to itself over SSH without a password, only if it can\'t yet.', first())}</li>
+        <li>${t('Runs each goal\'s profile, then collects the results and the full command log.')}</li>
+        <li>${t('Deletes the test files and unmounts {0}. vperfcheck stays installed on the view for next time.', vmp)}</li></ol>
+      <p class="small muted" style="margin:6px 0 0">${t('Nothing else changes on the machines. Every command is in the log on Live run and in the download.')}</p>
+      <details style="margin-top:10px"><summary>${t('More vperfcheck options')} <span class="small muted">${t('(from the old VAST health check page; most people leave these)')}</span></summary>
+        <div class="form" style="margin-top:8px">
+          <label class="fld">${t('Test files')}<select class="in" data-f="settings.vperfcheck.prep">
+            ${[['auto', t('Lay them out as needed (auto)')], ['keep', t('Reuse the last ones')], ['size', t('Lay out a set size')]].map(([k, l]) => h`<option value="${k}" ${s.vperfcheck.prep === k ? V2.raw('selected') : ''}>${l}</option>`)}</select></label>
+          <label class="fld">${t('Set size')}<input class="in" data-f="settings.vperfcheck.prep_size" placeholder="100g" value="${s.vperfcheck.prep_size}"><span class="hint">${t('only for Lay out a set size')}</span></label>
+          <label class="fld">${t('Threads per machine')}<input class="in" data-f="settings.vperfcheck.threads" placeholder="${t('profile default')}" value="${s.vperfcheck.threads}"></label>
+          <label class="fld">${t('Block size')}<input class="in" data-f="settings.vperfcheck.block" placeholder="${t('profile default')}" value="${s.vperfcheck.block}"></label>
+          <label class="fld">${t('I/O depth')}<input class="in" data-f="settings.vperfcheck.iodepth" placeholder="${t('profile default')}" value="${s.vperfcheck.iodepth}"></label>
+          <label class="fld">${t('Extra elbencho options')}<input class="in" data-f="settings.vperfcheck.extra" value="${s.vperfcheck.extra}"></label></div>
+        <div style="display:flex;gap:10px;align-items:center;margin-top:10px;flex-wrap:wrap">
+          <button class="btn" data-act="vpc-check" ${vpcBusy ? V2.raw('disabled aria-busy="true"') : ''}>${t('Check the machines without running')}</button>
+          <button class="btn" data-act="vpc-dry">${t('Show the commands only (dry run)')}</button></div>
+        <p class="small muted" style="margin:6px 0 0">${t('Check the machines does steps 1 to 4 as a check only, and changes nothing. The dry run shows each command it would run.')}</p>
+        <div id="vpcOut" aria-live="polite">${vpcOut()}</div></details>`;
+    const vpcOut = () => {
+      const parts = [];
+      if (vpcBusy) parts.push(h`<p class="small muted" aria-busy="true">${t('Checking on the plan\'s machines…')}</p>`);
+      else if (vpcR && vpcR.error) parts.push(h`<p class="small">${t('Could not check: {0}', vpcR.error)}</p>`);
+      else if (vpcR) parts.push(h`<ul class="small" style="margin:8px 0 0;padding-left:18px">${vpcR.items.map((x) => h`<li><span class="dot ${x.state === 'ok' ? 'ok' : x.state === 'problem' ? 'bad' : 'warn'}"></span> ${x.machine}: ${x.text}</li>`)}</ul>
+        <p class="small" style="margin:6px 0 0">${vpcR.ready ? t('Run plan can go ahead: it does the steps marked as to do by itself.') : t('Run plan would stop at the problems marked in red. Fix them first.')}</p>`);
+      if (vpcCmds && vpcR && vpcR.commands) parts.push(h`<pre class="code small" style="margin-top:8px;white-space:pre-wrap">${vpcR.commands.join('\n')}</pre>`);
+      return h`${parts}`;
+    };
+    const vpcDraw = () => { const el = $('#vpcOut', main); if (el) V2.set(el, vpcOut()); };
+    const vpcLoad = async (cmdsOnly) => {
+      if (dirty && !(await save())) return;
+      vpcBusy = !cmdsOnly; vpcCmds = !!cmdsOnly; if (!cmdsOnly) vpcR = null; vpcDraw();
+      try { const r = await V2.get('/api/v2/plans/' + encodeURIComponent(plan.id) + '/vperfcheck-ready', { quiet: true }); if (!cmdsOnly || !vpcR) vpcR = r; else vpcR.commands = r.commands; } catch (e) { vpcR = { error: e.message || String(e), items: [] }; }
+      vpcBusy = false; vpcDraw();
+    };
     /* Can this plan run now? The reasons the server refuses a run for, plus a failed environment check when the
        plan doesn't check first. mine: this plan is running; why: the one-line reason the Run buttons are off. */
     const runState = () => {
@@ -527,12 +575,13 @@
           <label class="fld">${t('Plan name')}<input class="in" data-f="name" maxlength="80" value="${plan.name}"></label>
           <label class="fld">${t('Note (optional)')}<input class="in" data-f="note" maxlength="300" value="${plan.note || ''}"></label></div></section>
         <section class="tile">${toolPicker(plan.tool, 'tool')}</section>
+        ${plan.tool === 'vperfcheck' ? h`<section class="tile" id="vpcReady">${vpcDoes()}</section>` : ''}
         <section class="tile"><h2 class="h">${t('Steps before the goals')}</h2>
           <label class="row" style="border:0"><input type="checkbox" data-f="steps.env_check" ${plan.steps.env_check ? V2.raw('checked') : ''}> <b>${t('Environment check')}</b>
             <span class="small muted">${t('machines, network, mounts, space and tools; a failed check stops the plan before any test data is written')}</span> <a class="small" href="#/site/preflight">${t('Open')}</a></label>
           ${plan.tool !== 'vperfcheck' ? h`<label class="row"><input type="checkbox" data-f="steps.vperfcheck" ${plan.steps.vperfcheck ? V2.raw('checked') : ''}> <b>${t('VAST health check (vperfcheck)')}</b>
-            <span class="small muted">${t('VAST\'s standard test from the first machine; about 5 minutes; needs SSH trust between the machines')}</span> <a class="small" href="#/site/vperfcheck">${t('Open')}</a></label>`
-            : h`<p class="small muted" style="margin:8px 0 0">${t('vperfcheck is the test tool, so the separate VAST health check step is off.')} <a href="#/site/vperfcheck">${t('Set up vperfcheck')}</a></p>`}</section>
+            <span class="small muted">${t('VAST\'s standard test, about 5 minutes. It mounts {0}, installs vperfcheck and sets up SSH sign-in by itself where needed, then unmounts', vmp)}</span></label>`
+            : h`<p class="small muted" style="margin:8px 0 0">${t('vperfcheck is the test tool, so the separate VAST health check step is off.')}</p>`}</section>
         <section class="tile"><h2 class="h">${t('Goals')}</h2><div id="goals">${goalsTable(plan)}</div>
           ${lr ? h`<div class="small muted" style="margin-top:10px">${t('Last run {0}:', V2.fmt.when(lr.started))} ${plan.goals.map((g) => { const r = goalOutcome(lr, g); return r ? h`<span style="margin-right:12px">${V2.goalName(g)} ${outcomePill(r)}${r.value != null ? ' ' + V2.value(g.area, r.value) : ''} <a href="#/site/goal/${encodeURIComponent(plan.id)}/${encodeURIComponent(lr.run_id)}/${encodeURIComponent(r.goal_id)}">${t('Result')}</a></span>` : ''; })}</div>` : ''}
           ${plan.goals.length > 1 ? h`<div class="small muted" style="margin-top:10px">${t('Run one goal only:')} ${plan.goals.map((g, i) => g.id ? h`<button class="btn sm" data-act="run-one" data-gid="${g.id}" ${running ? V2.raw('disabled') : ''}>${V2.goalName(g)}</button> ` : '')}</div>` : ''}</section>
@@ -551,7 +600,7 @@
             ${!FIXED(plan.tool) ? h`<label class="fld" data-opt="settings.cooldown.settle_max">${t('Longest wait for the cluster to settle before reads (s)')}<input class="in" type="number" min="0" max="3600" data-f="settings.cooldown.settle_max" value="${num(s.cooldown && s.cooldown.settle_max != null ? s.cooldown.settle_max : 600)}">
               <span class="hint">${t('Before reads that follow writes, the run waits at least 30 s per TB written (the cluster moves new writes to flash in the background), then until VMS shows the cluster near idle, at most this long. 0: only the cool-down above.')}</span></label>` : ''}</div>
           ${['nfs3', 'nfs4'].map((p) => h`<h3 class="h" style="margin-top:18px">${V2.protoLabel(p)}</h3><div class="form">
-            <label class="fld" data-opt="settings.${p}.path">${t('Mount point on the machines')}<input class="in mono" data-f="settings.${p}.path" value="${(s[p] || {}).path || ''}"><span class="hint">${t('An empty folder the test mounts and removes again.')}</span></label>
+            <label class="fld" data-opt="settings.${p}.path">${t('Mount point on the machines')}<input class="in mono" data-f="settings.${p}.path" value="${(s[p] || {}).path || ''}"><span class="hint">${t('An empty folder the test mounts and removes again.')} ${t('It is meant to differ from the site\'s own mount point on Network and mounts: that one stays mounted (vperfcheck is installed there), this one is the test\'s own and is unmounted after it. Both show the same VAST view. Do not make them the same.')}</span></label>
             <label class="fld" data-opt="settings.${p}.read_ahead_kb">${t('Read-ahead (KB)')}<input class="in" type="number" min="0" data-f="settings.${p}.read_ahead_kb" value="${num((s[p] || {}).read_ahead_kb)}"><span class="hint">${t('How much the machine reads ahead for big files; 16384 is a good start.')}</span></label>
             <label class="fld" data-opt="settings.${p}.nconnect">${t('Connections per mount (nconnect)')}<input class="in" type="number" min="1" max="64" data-f="settings.${p}.nconnect" value="${num((s[p] || {}).nconnect)}" placeholder="${t('as in the mount settings')}"><span class="hint">${t('More TCP connections carry more data; empty keeps the site\'s mount settings.')}</span></label>
             <label class="fld" data-opt="settings.${p}.spread" style="justify-content:center"><span><input type="checkbox" data-f="settings.${p}.spread" ${(s[p] || {}).spread ? V2.raw('checked') : ''}> ${t('Use the whole address pool (VAST multipath)')}</span><span class="hint">${t('Spreads each mount over every address of the address pool (VIP pool), so every CNode serves it; needs the VAST NFS driver on the machines.')}</span></label></div>`)}
@@ -605,13 +654,15 @@
       if (probs.length) { V2.toast(t('Fix the goals marked "Fix" first.'), 'bad'); return null; }
       const p = await savePlan(plan);
       Object.assign(plan, clone(p)); Object.assign(s, plan.settings); plan.settings = s;
-      dirty = false; draw(); V2.toast(t('Plan saved'), 'ok');
+      dirty = false; Object.assign(orig, clone(p)); draw(); V2.toast(t('Plan saved'), 'ok');
       return p;
     };
     draw();
     on(main, 'click', async (e) => {
       const b = e.target.closest('button[data-act]'); if (!b) return;
       const act = b.dataset.act;
+      if (act === 'vpc-check') { await vpcLoad(false); return; }
+      if (act === 'vpc-dry') { await vpcLoad(true); return; }
       if (act === 'add-goal') { read(); addGoal(plan); markDirty(); draw(); return; }
       if (act === 'del-goal') { read(); plan.goals.splice(+b.closest('tr').dataset.i, 1); markDirty(); draw(); return; }
       if (act === 'save') { await busy(b, save); return; }
@@ -625,7 +676,8 @@
         const only = act === 'run-one' ? [b.dataset.gid] : [];
         const g = only.length ? plan.goals.find((x) => x.id === only[0]) : null;
         const ok = await V2.ask({ title: g ? t('Run one goal: {0}?', V2.goalName(g)) : t('Run {0}?', plan.name),
-          body: t('Test data is written to the cluster and removed afterwards; the machines are put back the way they were. You can stop at any time.'), ok: t('Run') });
+          body: (plan.tool === 'vperfcheck' || plan.steps.vperfcheck ? t('On {0} it makes and mounts {1}, installs vperfcheck there if it is missing and sets up SSH sign-in from {2} if it is missing. ', plan.settings.clients.join(', '), vmp, first()) : '')
+            + t('Test data is written to the cluster and removed afterwards; the machines are put back the way they were. You can stop at any time.'), ok: t('Run') });
         if (!ok) return;
         await busy(b, async () => { await V2.post('/api/v2/plans/' + encodeURIComponent(plan.id) + '/run', { only }); V2.go('/site/run'); });
       }

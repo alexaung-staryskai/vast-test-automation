@@ -4,6 +4,104 @@ The app's version is in [`VERSION`](VERSION) and shows next to the title in the 
 Bump it with every change you push: **major** for changes that break existing sites or configs,
 **minor** for new features, **patch** for fixes and docs.
 
+## 2.1.26
+Three changes Alex asked for on 23 Dec: the runbook keeps each test tool apart, vperfcheck sets itself up, and Results
+shows one plan at a time with every phase, its commands and their output.
+
+**The runbook no longer mixes test tools.** His "Runbook of the best runs" took the write from an elbencho run and
+the read from a fio run and never said which tool each part used.
+- A runbook of several runs now gives each test tool its own part ("Part 1 of 2: the elbencho runs"), with that
+  tool's own best write and read and its own clean-up. A runbook of one run holds only that run's tool.
+- The tool is named in the summary table and in every goal heading ("NFSv3 read throughput with fio"), and "what
+  best means" is said per tool (elbencho: median of the rounds at the kept settings; fio: median of its timed runs;
+  vperfcheck: one run of VAST's profile).
+- Each goal's commands are checked against the app's command log: the runbook says when they match, and warns
+  ("Check before you run this") when the log or the recorded command shows another tool.
+- The same in the .md, PDF, Word and PowerPoint runbooks, the report's runbook, and the advice for a run with no
+  read or write (it points only at a run of the same tool).
+- fio wording: fio runs each goal 3 times and the figure is their median, so Results and the Goal result screen
+  say "runs" (Runs varied by, Best single run) for fio, and the fio facts box no longer says "once, no spread".
+  vperfcheck rows show no spread or rounds.
+
+**vperfcheck sets itself up** (Alex's design: "the mount point should be <tenant name>_vperf ... create the
+appropriate path on the linux, check it, mount it, run vperf related commands, log everything, and allow user to
+download the output. Move the vperf health check screen to test plans of vperf").
+- A vperfcheck plan's run starts with its own set-up, each a step on Live run with its state: **Make the folder**
+  `/mnt/<tenant name>_vperf` (characters a path can't hold become a dash), **Check it** (empty, or already mounted with
+  this test area; mounted with another view or holding other files stops the run and changes nothing), **Mount the
+  test area's view** (the site's mount options with the plan's NFS settings, nconnect included), **Install vperfcheck**
+  in `/mnt/<tenant name>_vperf/vperfcheck` only if it is missing (if the first machine has no internet access, this
+  computer downloads it and copies it over; jq is checked), and **SSH sign-in between the machines** only if it fails.
+  Then each goal's profile runs, and **Clean up** deletes the test files and unmounts (the folder is removed where the
+  run made it); vperfcheck stays installed on the view for next time. Stop or a failure half way cleans up the same.
+- Steps that are already done pass at once and say so ("already installed", "already set up").
+- S3 goals use the same mount for vperfcheck itself. A plan with NFSv3 and NFSv4 goals mounts the folder again for
+  the second protocol.
+- The plan lists **What Run plan does on the machines**, and the Run question names what changes. The old VAST health
+  check page's options sit in the plan, folded under **More vperfcheck options** (test files: auto, reuse or a set
+  size; threads; block size; I/O depth; extra elbencho options), with **Check the machines without running** (reads
+  only) and **Show the commands only (dry run)**.
+- The separate VAST health check page is gone: its button leaves Test plans and Network and mounts, and old links open
+  Test plans. Each site gets one ready-made **VAST health check** plan (vperfcheck, NFSv3 write and read), made once.
+  The **VAST health check** tick on elbencho and fio plans stays and uses the same automatic set-up and clean-up.
+- **Live run** shows a **Command log** of the run (every command with its machine and result, or only problems; full
+  output under each line), and a finished run offers **Download all logs and results (.zip)** and **Open in Results**.
+- The set-up commands carry their step's name in the command log, so Results groups them under the same steps.
+- Removed: the "Is vperfcheck ready?" panel and **Set up vperfcheck** button from the unreleased 2.1.26 work, and the
+  `/api/vperfcheck/ready`, `/api/vperfcheck/setup` and `/api/v2/plans/<id>/vperfcheck-setup` routes.
+  `/api/v2/plans/<id>/vperfcheck-ready` now checks the plan's own mount point and lists the commands.
+- Mock lab: `VTB_MOCK_VPC_EMPTY=1` starts a machine with nothing set up, `VTB_MOCK_NO_INTERNET=1` makes downloads on it
+  fail; the mock knows the folder check and umount.
+- Tests: `tests/test_v2125_vperfcheck_tool.py` (set-up steps, a failed install, a folder with other files, the mount
+  point name, the options), `tests/e2e_vpc_setup.py` (16 checks from an empty lab with no internet),
+  `tests/ui_vpc_setup.js` (14 checks).
+
+**Results by test plan** (Alex's design, from the mockups he approved on 23 Dec).
+
+- **Results is now one plan at a time.** It opens on the plan that ran last. **Test plan** at the top lists every plan
+  newest first, with its tool and last run date (type in the box to filter; deleted plans with runs are marked). **Run**
+  beside it starts with **Best** (the run with the best result of each goal), then every run newest first with its
+  date, status and goals met.
+- The page shows the **best result per goal** against its target (steady figure / median of 3 runs / vperfcheck's
+  result, the spread where the tool has one, met or below, and the run it came from), then **every phase in the order
+  it ran**, laid out like Live run: environment check, VAST health check, mount, read-ahead, elbencho service, each
+  round (elbencho), each of the 3 timed runs (fio, shown as runs, never rounds), each profile run (vperfcheck), the
+  read files, cool-down, settle wait and clean-up. Each phase shows its status, machines and time, and opens in place
+  to its commands and output per machine: 2 clicks from the menu to a command and its output, no download, no Advanced
+  mode. A goal opens on its kept round (or run). Long outputs show their start and end, with **Show the whole output**.
+  **All phases**, **<goal> only** and **Only problems** filter the list. Each phase says where its data came from:
+  recorded with the run, round file / run file, command log or run log; a phase an older run did not keep says so.
+- When the best write and the best read come from different runs, the phases are listed per run, each part naming its
+  run and the goals it is best for.
+- A failed run names the failing phase, the machine and the tool's own message, and goals after it read **not started**.
+  A stopped run says when, and during which phase (and round or run).
+- **Export runbook**, **Download all logs and results** (one .zip: the page as text, the run record, what was recorded
+  with the run, every result file it used and its command log lines; passwords and keys hidden) and **Make report**
+  (Reports opens with the run shown ticked) sit in a bar under the pickers. Export runbook uses the runbook of the run
+  shown (each test tool in its own part); with the best results from different runs, the best run of each goal of this
+  plan (`/api/v2/runbook?best=1&plan=<id>`).
+- Today's run cards and the Goal result screen fold into this page: old `#/site/goal/<plan>/<run>/<goal>` links open
+  Results with that plan, run and goal open, and a goal's **Rounds chart and reasons** (elbencho) or **Goal details**
+  (fio, vperfcheck) show the former Goal result screen inside the page. **Compare runs** stays
+  (`#/site/results/compare`, with Download as CSV / JSON and Runbook of the best runs). **Runs not from a plan**
+  (`#/site/results/runs`) keeps today's lists of console runs, vperfcheck runs on their own and tuning rounds.
+- **Keep more with each run:** when a plan run ends (done, failed or stopped) the app saves its whole log (not only the
+  last 300 lines), its command log lines (commands and outputs; lines that only watch a round are left out), the
+  tuner's rounds and reasons, and the list of result files it used, in `results/plan-runs/<run id>.json`. Results reads
+  it first, so every phase still shows after the command log rolls over.
+- **Logs no longer deletes plan run files:** Archive logs and Delete logs leave the result files a kept plan run uses
+  (its rounds, fio runs and vperfcheck runs), and say so. Clean up › Delete results and logs still deletes everything.
+- New: `app/plan_results.py`; routes `GET /api/v2/results/plans`, `GET /api/v2/results/plan?plan=&run=`,
+  `GET /api/v2/results/plan/output` (a whole output), `GET /api/v2/results/plan/download` (the .zip).
+- Tests: `tests/test_v2126_results_plan.py` (14), `tests/ui_results_plan.js`; `tests/ui_runbook.js` and
+  `tests/ui_persist.js` follow the new pages.
+- Older runs: runs from 2.1.19 to 2.1.25 show mounts and services recorded with the run and the rest from the command
+  log while it holds them; runs from 2.1.14 to 2.1.18 from the command log; older runs show their rounds and fio runs
+  from their result files and say that set-up commands were not recorded. The tuner's reasons and the cool-down /
+  settle wait of elbencho runs before 2.1.26 show only for the latest run, until the app restarts.
+
+- English only: the new labels are in keys.json and wait for translation with the rest (held until the bugs are done).
+
 ## 2.1.25
 **vperfcheck as a third Test tool**, as Alex asked: a plan can now run its goals with elbencho, fio or vperfcheck
 (VAST's own health check).

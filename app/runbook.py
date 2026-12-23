@@ -122,6 +122,50 @@ def _plain(cmd: str) -> str:
 
 # ---------------------------------------------------------------- what ran (recorded, or from the command log)
 
+TOOLS = ("elbencho", "fio", "vperfcheck")
+TOOL_RES = (("vperfcheck", re.compile(r"vperfcheck\.sh")),
+            ("fio", re.compile(r"(?:^|[\s;&|(])fio\s+--")),
+            ("elbencho", re.compile(r"(?:^|[\s;&|(/])elbencho\s+(?!--service|--quit)")))
+BEST_MEANS = {
+    "elbencho": "the median of the rounds at the settings the tuner kept",
+    "fio": "the median of the timed fio runs of the same command (fio does not tune)",
+    "vperfcheck": "the result of one vperfcheck run of VAST's standard profile (vperfcheck does not tune)",
+}
+
+
+def tool_of(cmd: str) -> str | None:
+    """2.1.26: which benchmark tool a command runs (None for a mount, a service start and the like)."""
+    for name, rx in TOOL_RES:
+        if rx.search(cmd or ""):
+            return name
+    return None
+
+
+def log_check(tool: str, command: str, r: dict, rows: list[dict]) -> dict:
+    """2.1.26: compare the goal's tool and command with the app's command log of the runs that measured it.
+    state: ok (the log shows the same tool), mismatch (another tool, or the command is not the run's tool),
+    none (the log has no benchmark command for this goal)."""
+    ids = {x for x in [r.get("run_id"), *(r.get("run_ids") or [])] if x}
+    mine = [x for x in rows if ids and x.get("run_id") in ids]
+    if not any(tool_of(x.get("command") or "") for x in mine):
+        w = r.get("window") or [r.get("started"), r.get("finished")]
+        a, b = _ts(w[0]) if w else None, _ts(w[-1]) if w else None
+        if a and b:
+            mine = [x for x in rows if a - 1 <= x.get("t", 0) <= b + 1]
+    logged = sorted({t for t in (tool_of(x.get("command") or "") for x in mine) if t})
+    recorded = tool_of(command)
+    out = {"state": "ok", "logged": logged, "recorded": recorded or ""}
+    if recorded and recorded != tool:
+        out["state"] = "mismatch"
+        out["why"] = f"the recorded command runs {recorded}"
+    elif logged and tool not in logged:
+        out["state"] = "mismatch"
+        out["why"] = f"the app's command log shows {' and '.join(logged)} for it"
+    elif not logged:
+        out["state"] = "none"
+    return out
+
+
 def vpc_hand_command(cmd: str) -> str:
     """A recorded vperfcheck run as a person runs it by hand: the S3 keys come from the export lines (not the app's
     short-lived file), and the test files are laid out first (--prep auto), so the section works on its own."""
@@ -250,6 +294,7 @@ def facts(run: dict, r: dict, log_rows: Iterable[dict], round_file: Callable[[st
         out["path"] = _mount_path(next(iter(out["mounts"].values())).replace("sudo ", "", 1))
     if p in ("nfs3", "nfs4"):
         out["data_dir"] = test_dir(out["command"] or out["dataset"], out["path"], p)
+    out["log_check"] = log_check(out["tool"], out["command"], r, rows)
     return out
 
 
@@ -259,14 +304,19 @@ def done(r: dict) -> bool:
     return r.get("status") == "done" and r.get("value") is not None
 
 
+def tool(run: dict) -> str:
+    return run.get("tool") or "elbencho"
+
+
 def best_per_goal(runs: list[dict]) -> list[tuple[dict, dict]]:
-    """Across every run: for each protocol and area, the run with the highest steady figure."""
+    """Across every run: for each test tool, protocol and area, the run with the highest steady figure. 2.1.26: per
+    tool, so a runbook never mixes an elbencho write with a fio read (each tool keeps its own best read and write)."""
     top: dict[tuple, tuple[dict, dict]] = {}
     for run in runs:
         for r in run.get("results") or []:
             if not done(r):
                 continue
-            k = (r.get("protocol"), r.get("area"))
+            k = (tool(run), r.get("protocol"), r.get("area"))
             if k not in top or float(r["value"]) > float(top[k][1]["value"]):
                 top[k] = (run, r)
     return _ordered(list(top.values()))
@@ -274,7 +324,8 @@ def best_per_goal(runs: list[dict]) -> list[tuple[dict, dict]]:
 
 def _ordered(items: list[tuple[dict, dict]]) -> list[tuple[dict, dict]]:
     pos = {p: i for i, p in enumerate(PROTOS)}
-    return sorted(items, key=lambda x: (pos.get(x[1].get("protocol"), 9),
+    return sorted(items, key=lambda x: (TOOLS.index(tool(x[0])) if tool(x[0]) in TOOLS else 9,
+                                        pos.get(x[1].get("protocol"), 9),
                                         ORDER.index(x[1]["area"]) if x[1].get("area") in ORDER else 9))
 
 
@@ -345,8 +396,10 @@ def _goal_md(k: int, run: dict, r: dict, f: dict) -> list[str]:
     reading = area.startswith("read")
     tgt = r.get("target")
     state = ("met" if r.get("reached") else "below goal") if tgt else ""
-    out = [f"## {k}. {pname} {aname}: {fig(area, r['value'])} (steady figure)", ""]
-    facts_l = [f"- **Run:** {run.get('plan_name') or 'test plan'}, started {_when(run.get('started'))} (run {run.get('run_id', '-')})"]
+    figword = "result" if f["tool"] == "vperfcheck" else "steady figure"
+    out = [f"## {k}. {pname} {aname} with {f['tool']}: {fig(area, r['value'])} ({figword})", ""]
+    facts_l = [f"- **Run:** {run.get('plan_name') or 'test plan'}, started {_when(run.get('started'))} (run {run.get('run_id', '-')})",
+               f"- **Test tool:** {f['tool']}, as this run used it"]
     if tgt:
         pct = float(r["value"]) / float(tgt) * 100 if tgt else 0
         facts_l.append(f"- **Goal:** {fig(area, tgt)}, {state} ({pct:.0f} % of the goal)")
@@ -370,7 +423,18 @@ def _goal_md(k: int, run: dict, r: dict, f: dict) -> list[str]:
     srcs = {s for s in (f["mount_src"], f["setup_src"]) if s}
     if srcs:
         facts_l.append(f"- **Where the commands come from:** " + "; ".join(sorted({src[s] for s in srcs})))
+    lc = f.get("log_check") or {}
+    if lc.get("state") == "ok":
+        facts_l.append(f"- **Checked against the app's command log:** it shows {f['tool']} for this goal, the same tool "
+                       "as the commands below")
+    elif lc.get("state") == "none":
+        facts_l.append("- **Checked against the app's command log:** the log has no benchmark command for this goal "
+                       "(it may have been cleared), so the tool could not be checked")
     out += facts_l + [""]
+    if lc.get("state") == "mismatch":
+        out += [f"> **Check before you run this:** this goal was measured with {f['tool']}, but {lc.get('why')}. "
+                "The commands below may not be the ones that gave this figure. Compare them with Logs in the app "
+                "before you repeat the test.", ""]
     step = 0
 
     def head(text: str) -> None:
@@ -406,7 +470,7 @@ def _goal_md(k: int, run: dict, r: dict, f: dict) -> list[str]:
         c2 = (f"mountpoint {q(mp) if mp else '<mount point>'} && sudo mkdir -p {q(d)} && "
               f"sudo chmod 0777 {' '.join(q(x) for x in _below(mp, d))}")
         out += [f"The test files go in this folder on the VAST view. Make it right after mounting, on any one machine "
-                f"(the others see it through the mount), before any {'fio' if f['tool'] == 'fio' else 'elbencho'} "
+                f"(the others see it through the mount), before any {f['tool']} "
                 "command. Keeping them in their own folder means the clean-up at the end deletes only this folder, "
                 "never the rest of the view.", ""] + _code([c2], ch.explain(c2))
         head("Set read-ahead on each machine")
@@ -503,15 +567,15 @@ def _goal_md(k: int, run: dict, r: dict, f: dict) -> list[str]:
                 out += [f"Expect about **{fig(area, r['value'])}** on the total line.", ""]
         else:
             out += ["elbencho command: **not recorded** for this run.", ""]
-    if r.get("best_command") and r.get("best_command") != r.get("command") and r.get("best") is not None:
+    if f["tool"] == "elbencho" and r.get("best_command") and r.get("best_command") != r.get("command") and r.get("best") is not None:
         bc = S3_NOTE_RE.sub("", mask(r["best_command"]))
         out += [f"For information, the best single round ({fig(area, r['best'])}) ran with {cfg_words(r.get('best_cfg'))}:", ""]
         out += _code([bc], ch.explain(bc, {**ctx, "tuned": ()}))
     return out
 
 
-def _cleanup_md(items: list[tuple[dict, dict, dict]]) -> list[str]:
-    out = ["## Clean up when you are done", ""]
+def _cleanup_md(items: list[tuple[dict, dict, dict]], label: str = "") -> list[str]:
+    out = [f"## Clean up when you are done{label}", ""]
     ports = sorted({f["port"] for _, _, f in items if f.get("port")})
     if ports:
         out += ["Stop the elbencho service on every machine:", ""]
@@ -548,35 +612,59 @@ def _cleanup_md(items: list[tuple[dict, dict, dict]]) -> list[str]:
 
 def render(title: str, site: str, items: list[tuple[dict, dict, dict]], missing: list[str], scope: str) -> str:
     """items: (run, goal result, facts). missing: sentences for a read or a write that is not in the runbook."""
+    tools = list(dict.fromkeys(f["tool"] for _, _, f in items))
     out = [f"# {title}", "",
-           f"Site: {site or '-'} · made by VAST Test Bench", "",
-           "What **best** means here: each goal's **steady figure**, the median of the rounds at the settings the "
-           "tuner kept. That is the figure the report uses and the one to repeat. The best single round is shown "
-           "for information only.", ""]
+           f"Site: {site or '-'} · made by VAST Test Bench", ""]
+    if len(tools) == 1:
+        out += [f"Test tool: **{tools[0]}**. What **best** means here: each goal's figure is "
+                f"{BEST_MEANS.get(tools[0], BEST_MEANS['elbencho'])}. That is the figure the report uses and the one "
+                "to repeat." + (" The best single round is shown for information only." if tools[0] == "elbencho" else
+                                " The best single run is shown for information only." if tools[0] == "fio" else ""), ""]
+    elif tools:
+        out += [f"These runs used {len(tools)} test tools ({', '.join(tools)}). Their figures are not measured the same "
+                "way, so each tool has its own part with its own best write and read, and each part's commands are "
+                "the ones its own runs recorded. What **best** means:", ""]
+        out += [f"- **{t}:** {BEST_MEANS.get(t, BEST_MEANS['elbencho'])}" for t in tools] + [""]
     if scope == "site":
-        out += ["Each goal below comes from the run with the highest steady figure for it on this site, so read and "
-                "write can come from different runs.", ""]
+        out += ["Each goal below comes from the run with the highest figure for it on this site"
+                + (" with that test tool" if len(tools) > 1 else "") + ", so read and write can come from different "
+                "runs.", ""]
     out += ["How to use it: go through the steps of a goal in order and paste each box into a terminal on the machine "
             "it names. Commands with `sudo` need an account that may use sudo.", ""]
     if items:
-        out += ["| Goal | Steady figure | Best single round | Run |", "|---|---|---|---|"]
-        for run, r, _ in items:
-            out.append(f"| {PROTOS.get(r['protocol'], r['protocol'])} {AREAS.get(r['area'], r['area'])} | "
+        out += ["| Goal | Test tool | Figure | Best single round or run | Run |", "|---|---|---|---|---|"]
+        for run, r, f in items:
+            out.append(f"| {PROTOS.get(r['protocol'], r['protocol'])} {AREAS.get(r['area'], r['area'])} | {f['tool']} | "
                        f"{fig(r['area'], r['value'])} | {fig(r['area'], r.get('best'))} | "
                        f"{run.get('plan_name') or '-'}, {_when(run.get('started'))} |")
         out.append("")
     for m in missing:
         out += [f"> {m}", ""]
-    for k, (run, r, f) in enumerate(items, 1):
-        out += _goal_md(k, run, r, f)
-    if items:
-        out += _cleanup_md(items)
+    k = 0
+    for n, t in enumerate(tools, 1):
+        part = [x for x in items if x[2]["tool"] == t]
+        if len(tools) > 1:
+            out += [f"## Part {n} of {len(tools)}: the {t} runs", "",
+                    f"Every goal in this part was measured with {t}. Run its steps on their own; do not mix them with "
+                    "the other part's commands.", ""]
+            if scope == "site":
+                for kind in ("write", "read"):
+                    if not any(r["area"].startswith(kind) for _, r, _ in part):
+                        out += [f"> No {kind} goal has been measured with {t} on this site, so this part has no "
+                                f"{kind} steps.", ""]
+        for run, r, f in part:
+            k += 1
+            out += _goal_md(k, run, r, f)
+        out += _cleanup_md(part, f" with {t}" if len(tools) > 1 else "")
     return mask("\n".join(out).rstrip()) + "\n"     # once more over the whole text: no key leaves the app
 
 
-def missing_lines(chosen: list[dict], all_runs: list[dict]) -> list[str]:
-    """When the chosen goals have no read (or no write): say so, and name the best one on the site if there is one."""
+def missing_lines(chosen: list[dict], all_runs: list[dict], tool_name: str | None = None) -> list[str]:
+    """When the chosen goals have no read (or no write): say so, and name the best one on the site if there is one.
+    2.1.26: only a run of the same test tool (tool_name), so the advice never sends a fio run to an elbencho runbook."""
     out = []
+    if tool_name:
+        all_runs = [x for x in all_runs if tool(x) == tool_name]
     best = {(r.get("protocol"), r.get("area")): (run, r) for run, r in best_per_goal(all_runs)}
     for kind, word in (("read", "read"), ("write", "write")):
         if any(r.get("area", "").startswith(kind) for r in chosen):
@@ -587,9 +675,10 @@ def missing_lines(chosen: list[dict], all_runs: list[dict]) -> list[str]:
             out.append(f"This run has no measured {word} goal. The best {word} on this site is "
                        f"{PROTOS.get(r['protocol'], r['protocol'])} {AREAS.get(r['area'], r['area'])} "
                        f"{fig(r['area'], r['value'])} from {run.get('plan_name') or 'a test plan'} on "
-                       f"{_when(run.get('started'))}: export that run's runbook, or use Runbook of the best runs.")
+                       f"{_when(run.get('started'))}" + (f" with {tool_name}" if tool_name else "") + ": export that run's runbook, or use Runbook of the best runs.")
         else:
-            out.append(f"This run has no measured {word} goal, and no run on this site has measured one yet.")
+            out.append(f"This run has no measured {word} goal, and no run on this site has measured one yet"
+                       + (f" with {tool_name}." if tool_name else "."))
     return out
 
 

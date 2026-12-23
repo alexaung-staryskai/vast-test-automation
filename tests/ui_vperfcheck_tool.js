@@ -46,7 +46,7 @@ const errors = [];
   pick.checked = true; pick.dispatchEvent(new w.Event('change', { bubbles: true }));
   await waitFor(() => /What vperfcheck results can and cannot do/.test(text(doc.body)));
   const body = text(doc.body);
-  check('picking vperfcheck shows what its results can and cannot do', /What vperfcheck results can and cannot do/.test(body) && /no rounds/.test(body) && /SSH trust/.test(body));
+  check('picking vperfcheck shows what its results can and cannot do', /What vperfcheck results can and cannot do/.test(body) && /no rounds/.test(body) && /SSH sign-in/.test(body));
   check('the separate VAST health check tick is gone, with a line saying why', !$('[data-f="steps.vperfcheck"]') && /separate VAST health check step is off/.test(body));
   check('each goal shows its vperfcheck profile', /vperfcheck profile: file-read-bw/.test(body) && /vperfcheck profile: s3-write-bw/.test(body));
   check('no "about N rounds" under the goals', !doc.querySelector('[data-rounds]'));

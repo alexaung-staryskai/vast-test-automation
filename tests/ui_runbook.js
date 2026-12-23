@@ -33,11 +33,15 @@ async function open(hash) {
 const waitFor = async (fn, ms = 15000) => { const end = Date.now() + ms; let v; while (Date.now() < end) { try { v = fn(); } catch (e) { v = null; } if (v) return v; await sleep(200); } return null; };
 
 (async () => {
-  const dom = await open('#/site/results'); const doc = dom.window.document; const $ = (s) => doc.querySelector(s);
+  /* 2.1.26: Results shows one plan at a time: open an elbencho plan's results (the checks below read elbencho steps) */
+  const pl = await (await fetch(new URL('/api/v2/results/plans', base))).json();
+  const elb = (pl.plans || []).find((x) => x.runs && x.tool === 'elbencho');
+  const dom = await open(elb ? '#/site/results/plan/' + encodeURIComponent(elb.id) : '#/site/results'); const doc = dom.window.document; const $ = (s) => doc.querySelector(s);
   const btns = await waitFor(() => doc.querySelectorAll('[data-runbook]').length && doc.querySelectorAll('[data-runbook]'));
-  check('each run card with a measured goal has Export runbook', btns && [...btns].every((b) => /Export runbook/.test(b.textContent)), btns ? btns.length : 0);
-  const card = btns && btns[0].closest('.rs-run');
-  check('Export runbook sits next to Open the plan on the card', card && card.querySelector('.top [data-runbook]') && (!card.querySelector('.top a.btn') || card.querySelector('.top a.btn').parentNode === btns[0].parentNode));
+  check('Results has Export runbook for the run shown', btns && [...btns].every((b) => /Export runbook/.test(b.textContent)), btns ? btns.length : 0);
+  /* 2.1.26: Results by test plan: Export runbook sits in the bar under the plan and run pickers */
+  const bar = btns && btns[0].closest('.rp-bar');
+  check('Export runbook sits in the bar under the pickers, with Download all logs and results', bar && bar.querySelector('#rpZip') && bar.querySelector('#rpReport'));
   btns[0].click();
   const dlg = await waitFor(() => doc.querySelector('dialog #rbText') && doc.querySelector('dialog'));
   const text = dlg ? dlg.querySelector('#rbText').textContent : '';
@@ -62,7 +66,8 @@ const waitFor = async (fn, ms = 15000) => { const end = Date.now() + ms; let v; 
   if (pblob) head = Buffer.from(await pblob.arrayBuffer()).subarray(0, 5).toString();
   check('Save as PDF saves a PDF named like the .md file', pname && /^runbook-.+\.pdf$/.test(pname) && pname.replace(/\.pdf$/, '.md') === name && head === '%PDF-', `${pname} ${head}`);
   dlg.querySelector('[data-close]').click(); await sleep(200);
-  const best = $('#rsBestRb');
+  dom.window.location.hash = '#/site/results/compare';   // 2.1.26: Runbook of the best runs stays on Compare runs
+  const best = await waitFor(() => $('#rsBestRb'));
   check('the header has Runbook of the best runs', best && /Runbook of the best runs/.test(best.textContent));
   best.click();
   const dlg2 = await waitFor(() => { const d = [...doc.querySelectorAll('dialog')].pop(); return d && d.querySelector('#rbText') && d; });

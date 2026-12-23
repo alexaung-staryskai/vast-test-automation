@@ -21,8 +21,14 @@ UPGRADED: set[str] = set()
 SYSCTL: dict[str, int] = {}     # 2.1.15: ARP values set with sysctl -w (default 0)
 SPREAD: dict[str, bool] = {}     # mount point -> mounted with spread_reads (2.1.13: reads a bit faster)
 MOUNTS: dict[str, str] = {}      # mount point -> fstype (🧪 workbench)
+# 2.1.26: VTB_MOCK_VPC_EMPTY=1 starts a machine with vperfcheck not set up: the site's mount point not mounted,
+# vperfcheck not installed, no SSH trust. VTB_MOCK_NO_INTERNET=1: downloads on the machine fail.
+VPC_EMPTY = os.environ.get("VTB_MOCK_VPC_EMPTY") == "1"
+NO_NET = os.environ.get("VTB_MOCK_NO_INTERNET") == "1"
+VPC = {"installed": not VPC_EMPTY, "trusted": not VPC_EMPTY}
 READ_AHEAD: dict[str, int] = {}
 DIRS: set[str] = set()
+SOURCES: dict[str, str] = {}     # mount point -> what is mounted there (2.1.26)
 
 
 FIO_STOP: set = set()         # running fake fio runs: Ctrl-C or "pkill ... fio" ends them early
@@ -127,9 +133,18 @@ def workbench(cmd: str) -> str | None:
     if m:
         DIRS.add(m.group(1))
         return ""
+    m = re.match(r'^if mountpoint -q \'?([^\' ;]+)\'?; then echo "MOUNTED', cmd.strip())
+    if m:                                   # 2.1.26: vperfcheck's own folder, checked before the run mounts it
+        mp = m.group(1)
+        return (f"MOUNTED {SOURCES.get(mp, '10.20.0.11:/view')}\n" if mp in MOUNTS else "EMPTY\n" if mp in DIRS else "MISSING\n")
+    m = re.match(r"^umount '?([^' ]+)'?$", cmd.strip())
+    if m:
+        MOUNTS.pop(m.group(1), None)
+        return ""
     m = re.match(r"^mount .* (\S+:\S+) (\S+)$", cmd.strip())
     if m:
         MOUNTS[m.group(2)] = "nfs4" if "vers=4" in cmd else "nfs"
+        SOURCES[m.group(2)] = m.group(1)
         SPREAD[m.group(2)] = "spread_reads" in cmd
         READ_AHEAD[m.group(2)] = 128
         return ""
@@ -334,6 +349,38 @@ def mock_vperfcheck(cmd: str, user: str):
     leaves results.json in its --resdir, and reading those results back. None: not a vperfcheck command."""
     import json as _json
     from datetime import datetime as _dt, timezone as _tz
+    if VPC_EMPTY:
+        c = cmd.strip()
+        m = re.match(r"^mountpoint -q '?([^' ;|&]+)'?$", c)
+        if m:                                   # the readiness check
+            return ("out", "", 0 if m.group(1) in MOUNTS else 1)
+        m = re.match(r"^mountpoint -q '?([^' ]+)'? \|\| \{ echo \"(.*?)\"; exit 1; \}; mkdir -p (\S+)", c)
+        if m:                                   # install step 1: the folder on the shared view
+            if m.group(1) not in MOUNTS:
+                return ("out", m.group(2) + "\n", 1)
+            return ("out", f"drwxr-xr-x 2 {user} {user} 4096 {m.group(3)}\n", 0)
+        if "curl -fsSL" in c and "vperfcheck" in c:
+            if NO_NET:
+                return ("out", "curl: (6) Could not resolve host: vast-vperfsanity.s3.amazonaws.com\n"
+                               "wget: unable to resolve host address 'vast-vperfsanity.s3.amazonaws.com'\n", 4)
+            VPC["installed"] = True
+            return ("out", "vperfcheck 2.4.0-mock is in the install folder\nprofiles: file-read-bw file-write-bw\n", 0)
+        if "tar -xzf /tmp/vtb-vperfcheck-" in c:
+            VPC["installed"] = True
+            return ("out", "2.4.0-mock\n", 0)
+        if "/.version" in c and "/profiles" in c and not VPC["installed"]:
+            return ("out", "cat: .version: No such file or directory\n", 1)
+        if c.startswith("ssh -n -o BatchMode=yes") and not VPC["trusted"]:
+            return ("out", "Permission denied (publickey,password).\n", 255)
+        if "ssh-keygen" in c:
+            return ("out", "@@STATE created\n@@PUB ssh-ed25519 AAAAC3NzaC1lZDI1NTE5mockkey vast-test-bench-vperfcheck@mock\n", 0)
+        if "authorized_keys" in c and "read -r KEY" in c:
+            return ("out", "key added to ~/.ssh/authorized_keys\n", 0)
+        if ".vtb-tmp" in c:
+            VPC["trusted"] = True
+            return ("out", "", 0)
+        if "awk -v b=" in c and "~/.ssh/config" in c.replace("C=~/.ssh/config", "~/.ssh/config"):
+            return ("out", "", 0)
     if "/.version && ls " in cmd and "/profiles" in cmd:
         return ("out", "2.4.0-mock\n" + "\n".join(VPC_FIGS) + "\nfile-read-lat\nfile-write-lat\ns3-read-lat\n", 0)
     if cmd.strip() in ("command -v jq", "command -v aws"):
@@ -526,7 +573,8 @@ async def main():
     MY_PORT = port
     if not KEY.exists():
         asyncssh.generate_private_key("ssh-ed25519").write_private_key(str(KEY))
-    await asyncssh.create_server(Server, "127.0.0.1", port, server_host_keys=[str(KEY)], process_factory=handle)
+    await asyncssh.create_server(Server, "127.0.0.1", port, server_host_keys=[str(KEY)], process_factory=handle,
+                                 sftp_factory=VPC_EMPTY or None)   # 2.1.26: copying vperfcheck over from the laptop
     print(f"mock SSH on 127.0.0.1:{port} (password: test)", flush=True)
     await asyncio.Future()
 

@@ -90,7 +90,7 @@
           <button class="btn sm" id="clref" style="align-self:flex-end">${t('Refresh')}</button></div>
         <div id="clrows" style="margin-top:10px"></div></section>
       <section class="tile" aria-labelledby="arH"><h2 class="h" id="arH">${t('Archives')}</h2><div id="archives"></div>
-        <p class="small muted" style="margin-bottom:0">${t('Archive logs zips the logs into the archive folder and takes them out of this list. Delete logs keeps test results unless you tick them.')}</p></section>`);
+        <p class="small muted" style="margin-bottom:0">${t('Archive logs zips the logs into the archive folder and takes them out of this list. Delete logs keeps test results unless you tick them.')} ${t('Logs that a test plan run uses are always kept, so Results can show every phase.')}</p></section>`);
 
     const rows = () => {
       const now = Date.now();
@@ -290,13 +290,16 @@
 
     async function scopeDialog(kind) {
       await load(); draw();
-      const perf = data.logs.filter((l) => l.performance).length, other = data.logs.length - perf;
+      const keptIds = new Set(data.plan_kept || []);
+      const perf = data.logs.filter((l) => l.performance && !keptIds.has(l.id)).length, other = data.logs.filter((l) => !l.performance && !keptIds.has(l.id)).length;
       if (!data.logs.length) { V2.toast(t('There are no logs to {0}.', kind === 'purge' ? t('delete') : t('archive'))); return null; }
       const purge = kind === 'purge';
       return dialog(h`<h2>${purge ? t('Delete logs for good?') : t('Archive logs?')}</h2>
         <p class="lead">${purge ? t('Deletes this site’s logs from the results folder. This can’t be undone. Archives already made are not touched. Use Archive logs instead to keep a zip.')
           : t('Zips this site’s logs into the archive folder and takes them out of this list. The zip stays downloadable under Archives.')}</p>
         <p>${V2.plural(other, '{0} log from setup, machines and consoles.', '{0} logs from setup, machines and consoles.')}</p>
+        <p class="small muted">${(data.plan_kept || []).length ? V2.plural(data.plan_kept.length, 'Kept either way: {0} log that a test plan run uses (its rounds or runs), so Results can still show every phase. They go when the plan run drops out (a plan keeps its last 20 runs).', 'Kept either way: {0} logs that test plan runs use (their rounds and runs), so Results can still show every phase. They go when the plan run drops out (a plan keeps its last 20 runs).')
+          : t('Logs that a test plan run uses (its rounds and runs) are always kept, so Results can still show every phase.')}</p>
         <label class="why" style="display:block"><input type="checkbox" id="incl"> ${t('Also include the {0} test results (performance runs and reports)', perf)}
           <span class="small muted" style="display:block">${t('Results feed the charts and reports. Leave this off to keep them.')}</span></label>
         ${purge ? h`<label class="fld" id="typ" hidden style="margin-top:10px">${t('Type the site name “{0}” to delete test results too', site.name)}<input class="in" id="typin" autocomplete="off"></label>` : ''}
@@ -305,7 +308,7 @@
         const incl = d.querySelector('#incl'), go = d.querySelector('[data-a=go]'), typ = d.querySelector('#typ'), typin = d.querySelector('#typin');
         const check = () => {
           if (typ) typ.hidden = !incl.checked;
-          const n = incl.checked ? data.logs.length : other;
+          const n = incl.checked ? other + perf : other;
           go.disabled = !n || (purge && incl.checked && typin.value.trim() !== site.name);
         };
         incl.onchange = check; if (typin) typin.oninput = check; check();
@@ -316,7 +319,7 @@
     V2.$('#arch', main).onclick = async (e) => {
       const c = await scopeDialog('archive'); if (!c) return;
       const r = await busy(e.target, t('Archiving…'), () => V2.post('/api/logs/archive', c)).catch(() => null);
-      if (r) V2.toast(r.archive ? V2.plural(r.runs, 'Archived {0} log to {1}.', 'Archived {0} logs to {1}.', r.archive) : t('Nothing to archive.'), 'ok');
+      if (r) V2.toast((r.archive ? V2.plural(r.runs, 'Archived {0} log to {1}.', 'Archived {0} logs to {1}.', r.archive) : t('Nothing to archive.')) + (r.kept ? ' ' + V2.plural(r.kept, 'Kept {0} log that a test plan run uses.', 'Kept {0} logs that test plan runs use.') : ''), 'ok');
       await load(); draw();
     };
     V2.$('#purge', main).onclick = async (e) => {
@@ -325,7 +328,7 @@
         body: c.include_performance ? t('Logs and test results of {0} are deleted for good.', site.name) : t('Logs of {0} are deleted for good. Test results are kept.', site.name) });
       if (!ok) return;
       const r = await busy(e.target, t('Deleting…'), () => V2.post('/api/logs/purge', c)).catch(() => null);
-      if (r) V2.toast(V2.plural(r.runs, 'Deleted {0} log ({1}).', 'Deleted {0} logs ({1}).', V2.plural(r.files, '{0} file', '{0} files')), 'ok');
+      if (r) V2.toast(V2.plural(r.runs, 'Deleted {0} log ({1}).', 'Deleted {0} logs ({1}).', V2.plural(r.files, '{0} file', '{0} files')) + (r.kept ? ' ' + V2.plural(r.kept, 'Kept {0} log that a test plan run uses.', 'Kept {0} logs that test plan runs use.') : ''), 'ok');
       await load(); draw();
     };
   } });
@@ -389,7 +392,7 @@
       <div role="menu" id="cm${i}" class="tile" style="position:absolute;z-index:20;top:40px;left:0;min-width:260px;display:flex;flex-direction:column;gap:6px;padding:10px;box-shadow:0 10px 30px rgba(0,0,0,.5)">
         ${gs.map(menuItem)}
         ${m === 'Client Cmds' ? h`<a class="small" href="#/site/machines">${t('Check and install software: Machines')}</a>` : ''}
-        ${m === 'Vast' ? h`<a class="small" href="#/site/vperfcheck">${t('vperfcheck: install, check and run')}</a>` : ''}
+        ${m === 'Vast' ? h`<a class="small" href="#/site/plans">${t('vperfcheck: run the VAST health check plan (Test plans)')}</a>` : ''}
         ${m === 'Customs' ? h`${gs.length ? '' : h`<span class="small muted">${t('No custom commands yet.')}</span>`}
           <div style="display:flex;flex-wrap:wrap;gap:6px;border-top:1px solid var(--line2);padding-top:8px">
           <button type="button" class="btn sm" data-cc="export">${t('Export…')}</button><button type="button" class="btn sm" data-cc="import">${t('Import…')}</button>
@@ -1031,7 +1034,7 @@
         input: t('Type the site name “{0}” to confirm', site.name) });
       if (typed === false) return;
       if (typed.trim() !== site.name) { V2.toast(t('The name did not match, so nothing was deleted.'), 'bad'); return; }
-      const r = await busy(e.target, t('Deleting…'), () => V2.post('/api/logs/purge', { include_performance: true })).catch(() => null);
+      const r = await busy(e.target, t('Deleting…'), () => V2.post('/api/logs/purge', { include_performance: true, keep_plan_files: false })).catch(() => null);
       if (r) { V2.toast(V2.plural(r.runs, 'Deleted {0} log and its results ({1}).', 'Deleted {0} logs and results ({1}).', V2.plural(r.files, '{0} file', '{0} files')), 'ok'); V2.reload(); }
     };
   } });

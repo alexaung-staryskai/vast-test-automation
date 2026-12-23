@@ -44,7 +44,7 @@ def test_recorded_run_has_every_step_per_machine():
     run = recorded_run()
     items = [(run, g, rbm.facts(run, g, [])) for g in run["results"]]
     text = rbm.render("Runbook", "demo-site", items, [], "run")
-    assert "recorded with this run" in text and "command log" not in text
+    assert "recorded with this run" in text and "taken from the app's command log" not in text
     # the machines' mount commands differ (localports), so each machine gets its own
     assert "Run on **demo-client-01**" in text and "Run on **demo-client-02**" in text
     assert "sudo " + mount("10.20.0.11", "ib0~ib1") in text and "sudo " + mount("10.20.0.12", "ib2~ib3") in text

@@ -315,11 +315,15 @@ tr.rs-steady td:first-child{box-shadow:inset 3px 0 0 var(--cyan)}
   };
 
   /* ================================================================ Results ================================================================ */
-  V2.route('/site/results', { nav: 'results', site: true, title: 'Results', render: async (main) => {
+  /* 2.1.26: Results is now one plan at a time (results_plan.js). Today's list stays for two things: mode 'runs'
+     ("Runs not from a plan": consoles, vperfcheck, tuning rounds) and mode 'compare' (Compare runs). */
+  async function renderList(main, mode) {
     styles();
     const data = await loadRuns();
     const st = { plan: sessionStorage.getItem('vtb.rs.plan') || '', proto: sessionStorage.getItem('vtb.rs.proto') || '',
-      src: sessionStorage.getItem('vtb.rs.src') || 'plans', unit: unitNow(), goal: '', hide: new Set() };
+      src: sessionStorage.getItem('vtb.rs.src') || 'console', unit: unitNow(), goal: '', hide: new Set() };
+    if (mode === 'runs' && st.src === 'plans') st.src = 'console';
+    if (mode === 'compare') st.src = 'plans';
     const latest = latestPerPlan(data.all);
     const lres = latest.flatMap((x) => x.run.results || []);
     const met = lres.filter((r) => goalState(r) === 'met'), below = lres.filter((r) => goalState(r) === 'below'),
@@ -327,23 +331,25 @@ tr.rs-steady td:first-child{box-shadow:inset 3px 0 0 var(--cyan)}
     const reads = data.all.flatMap((x) => x.run.results || []).filter((r) => r.area === 'read_tp' && r.status === 'done' && r.value != null);
     const bestRead = reads.length ? Math.max(...reads.map((r) => r.value)) : null;
 
-    V2.set(main, h`${V2.header({ crumb: V2.crumb(t('Results')), title: t('Results'),
-      lead: t('Every goal this site has run, with the steady figure that goes in the report. Throughput is summed over all test machines.'),
-      actions: h`<button class="btn" id="rsCsv">${t('Download as CSV')}</button><button class="btn" id="rsJson">${t('Download as JSON')}</button>
-        ${data.all.some((x) => (x.run.results || []).some((r) => r.status === 'done' && r.value != null)) ? h`<button class="btn" id="rsBestRb" title="${t('The best steady figure of each goal on this site, with the commands that gave it')}">${t('Runbook of the best runs')}</button>` : ''}
+    V2.set(main, h`${V2.header({ crumb: V2.crumb(h`<a href="#/site/results">${t('Results')}</a>`, mode === 'runs' ? t('Runs not from a plan') : t('Compare runs')),
+      title: mode === 'runs' ? t('Runs not from a plan') : t('Compare runs'),
+      lead: mode === 'runs' ? t('Single runs from the consoles, vperfcheck runs on their own and every tuning round. Test plan results are on the Results page.')
+        : t('One goal, every run side by side, so you can see if the figure holds from run to run. Throughput is summed over all test machines.'),
+      actions: mode === 'runs' ? h`<a class="btn" href="#/site/results">${t('Back to results')}</a>` : h`<button class="btn" id="rsCsv">${t('Download as CSV')}</button><button class="btn" id="rsJson">${t('Download as JSON')}</button>
+        ${data.all.some((x) => (x.run.results || []).some((r) => r.status === 'done' && r.value != null)) ? h`<button class="btn" id="rsBestRb" title="${t('The best figure of each goal for each test tool on this site, with the commands that gave it. Each tool gets its own part.')}">${t('Runbook of the best runs')}</button>` : ''}
         <a class="${data.all.length ? 'pri' : 'btn'}" href="#/site/report">${t('Make a report')}</a>` })}
-      <div class="rs-tiles">
+      <div class="rs-tiles"${mode === 'runs' ? V2.raw(' hidden') : ''}>
         <div class="tile"><div class="h">${t('Goals met')}</div><b>${lres.length ? t('{0} of {1}', met.length, lres.length) : '–'}</b>
           <div class="small muted">${lres.length ? t('in the latest run of each plan') : t('no plan has run yet')}</div></div>
         <div class="tile"><div class="h">${t('Below goal')}</div><b>${below.length}</b><div class="small muted">${below.map(gname).join(', ') || t('none')}</div></div>
         <div class="tile"><div class="h">${t('Not measured')}</div><b>${notRun.length}</b><div class="small muted">${notRun.map(gname).join(', ') || t('none')}</div></div>
         <div class="tile"><div class="h">${t('Best read throughput')}</div><b id="rsBestRead">${fmtV('read_tp', bestRead, st.unit)}</b><div class="small muted">${t('steady figure, any plan run')}</div></div>
       </div>
-      <section class="tile" id="rsCompare" aria-labelledby="rsCmpH"></section>
+      <section class="tile" id="rsCompare" aria-labelledby="rsCmpH"${mode === 'runs' ? V2.raw(' hidden') : ''}></section>
       <div class="tile">
         <div class="rs-filters">
-          <div class="tabs" role="group" aria-label="${t('Which results')}" id="rsSrc">
-            ${[['plans', 'Plan runs'], ['console', 'Runs from consoles'], ['vperfcheck', 'vperfcheck runs'], ['rounds', 'Tuning rounds']].map(([k, l]) =>
+          <div class="tabs" role="group" aria-label="${t('Which results')}" id="rsSrc"${mode === 'compare' ? V2.raw(' hidden') : ''}>
+            ${[['console', 'Runs from consoles'], ['vperfcheck', 'vperfcheck runs'], ['rounds', 'Tuning rounds']].map(([k, l]) =>
               h`<button class="btn sm" data-src="${k}" aria-pressed="${st.src === k}">${t(l)}</button>`)}
           </div>
           <label class="fld" id="rsPlanF">${t('Plan')}<select class="in" id="rsPlan"><option value="">${t('All plans')}</option>
@@ -354,7 +360,7 @@ tr.rs-steady td:first-child{box-shadow:inset 3px 0 0 var(--cyan)}
             <span class="hint">${t('decimal: 1 GB/s = 1000 MB/s')}</span></label>
         </div>
       </div>
-      <div id="rsList" aria-live="polite"></div>`);
+      <div id="rsList" aria-live="polite"${mode === 'compare' ? V2.raw(' hidden') : ''}></div>`);
 
     const list = V2.$('#rsList', main);
     const filtered = () => data.all.filter((x) => !st.plan || x.run.plan_id === st.plan);
@@ -441,18 +447,18 @@ tr.rs-steady td:first-child{box-shadow:inset 3px 0 0 var(--cyan)}
           <div class="top"><h2>${planName(x)}</h2>${runPill(x.run.status)}
             <span class="muted small">${when(x.run.started)} · ${t('tool: {0}', x.run.tool || '–')} · ${V2.plural(res.length, '{1} of {0} goal met', '{1} of {0} goals met', m)}</span>
             <span style="margin-left:auto;display:flex;gap:8px">${(x.run.results || []).some((r) => r.status === 'done' && r.value != null)
-              ? h`<button class="btn sm" data-runbook="${x.run.run_id}" title="${t('The mount, read-ahead and elbencho commands of this run\'s best read and write')}">${t('Export runbook')}</button>` : ''}
+              ? h`<button class="btn sm" data-runbook="${x.run.run_id}" title="${t('The mount, read-ahead and test commands of this run\'s best read and write, with the test tool this run used')}">${t('Export runbook')}</button>` : ''}
             ${x.plan ? h`<a class="btn sm" href="#/site/plan/${encodeURIComponent(pid)}">${t('Open the plan')}</a>` : ''}</span></div>
           ${steps.length ? h`<div class="small muted">${steps.map((s) => h`<span style="margin-right:14px"><span class="dot ${s.status === 'ok' ? 'ok' : s.status === 'warn' ? 'warn' : s.status === 'failed' ? 'bad' : ''}"></span> ${t('{0}: {1}', t(s.name), s.detail || t(s.status))}</span>`)}</div>` : ''}
           ${x.run.error ? h`<div class="why" style="border-left-color:var(--red)">${V2.errorHtml(x.run.error)}</div>` : ''}
           <div style="overflow-x:auto"><table><thead><tr><th>${t('Goal')}</th><th class="rs-num">${t('Target')}</th><th class="rs-num">${t('Steady result')}</th>
-            <th>${t('Result')}</th><th class="rs-num">${t('Rounds varied by')}</th><th class="rs-num">${t('Best single round')}</th><th></th></tr></thead><tbody>
+            <th>${t('Result')}</th><th class="rs-num">${x.run.tool === 'fio' ? t('Runs varied by') : t('Rounds varied by')}</th><th class="rs-num">${x.run.tool === 'fio' ? t('Best single run') : t('Best single round')}</th><th></th></tr></thead><tbody>
             ${res.map((r) => { const p = pct(r.value, r.target); return h`<tr>
               <td><a href="${goalHref(pid, x.run.run_id, r.goal_id)}">${gname(r)}</a><div class="small muted">${V2.protoLabel(r.protocol)} · ${t(V2.areaLabel(r.area))} · ${V2.fmt.mins(r.minutes)}</div></td>
               <td class="rs-num">${fmtV(r.area, r.target, st.unit)}</td>
               <td class="rs-num"><b>${fmtV(r.area, r.value, st.unit)}</b>${notConfirmedPill(r)}${p != null ? h`<div class="small muted">${t('{0}% of goal', V2.fmt.num(p, 0))}</div>` : ''}</td>
               <td>${statePill(r)}</td>
-              <td class="rs-num">${spreadText(r)}${r.steady_rounds ? h`<div class="small muted">${V2.plural(r.steady_rounds, '{0} round', '{0} rounds')}</div>` : ''}</td>
+              <td class="rs-num">${x.run.tool === 'vperfcheck' ? '–' : spreadText(r)}${x.run.tool === 'vperfcheck' ? '' : r.steady_rounds ? h`<div class="small muted">${x.run.tool === 'fio' ? V2.plural(r.steady_rounds, '{0} run', '{0} runs') : V2.plural(r.steady_rounds, '{0} round', '{0} rounds')}</div>` : ''}</td>
               <td class="rs-num">${fmtV(r.area, r.best, st.unit)}</td>
               <td><a class="btn sm" href="${goalHref(pid, x.run.run_id, r.goal_id)}">${t('Details')}</a></td></tr>`; })}
           </tbody></table></div></section>`; })}</div>`);
@@ -472,7 +478,7 @@ tr.rs-steady td:first-child{box-shadow:inset 3px 0 0 var(--cyan)}
       const rows = logs.filter(pick);
       const live = st.src === 'console' ? running : [];
       const note = { console: t('Runs started from the consoles menus (elbencho presets and your own command groups). Only runs that save a result file are listed; every log is in Logs.'),
-        vperfcheck: t("VAST's own health check (vperfcheck). Its full results package is in the vperfcheck screen."),
+        vperfcheck: t("VAST's own health check (vperfcheck). Its full results are in each run's download."),
         rounds: t('Every single round the tuner ran. Plan runs above already pick the steady figure from these rounds.') }[st.src];
       V2.set(list, h`<div class="tile"><p class="small muted" style="margin-top:0">${note}</p>
         ${live.length ? h`<div class="why" style="margin-bottom:10px">${t('In progress: {0}', live.map((r) => r.label || r.group).join(', '))}</div>` : ''}
@@ -483,7 +489,7 @@ tr.rs-steady td:first-child{box-shadow:inset 3px 0 0 var(--cyan)}
             <td><button class="btn sm" data-show="${l.id}" aria-expanded="false">${t('Show figures')}</button></td></tr>
             <tr hidden data-fig="${l.id}"><td colspan="6"></td></tr>`)}
           </tbody></table></div>${rows.length > 200 ? h`<p class="small muted">${t('Showing the newest 200 of {0}. Older ones are in Logs.', rows.length)}</p>` : ''}`
-        : h`<div class="empty">${t('No results of this kind on this site yet.')} ${st.src === 'console' ? h`<a class="btn sm adv-only" href="#/site/consoles">${t('Open consoles')}</a>` : st.src === 'vperfcheck' ? h`<a class="btn sm" href="#/site/vperfcheck">${t('Open vperfcheck')}</a>` : ''}</div>`}</div>`);
+        : h`<div class="empty">${t('No results of this kind on this site yet.')} ${st.src === 'console' ? h`<a class="btn sm adv-only" href="#/site/consoles">${t('Open consoles')}</a>` : st.src === 'vperfcheck' ? h`<a class="btn sm" href="#/site/plans">${t('Open Test plans')}</a>` : ''}</div>`}</div>`);
       V2.$$('[data-show]', list).forEach((b) => { b.onclick = () => showFigures(b); });
     }
     /* the figures of one result file, summed over the machines, with a CSV download */
@@ -532,8 +538,7 @@ tr.rs-steady td:first-child{box-shadow:inset 3px 0 0 var(--cyan)}
     function draw() {
       V2.$$('#rsSrc [data-src]', main).forEach((b) => b.setAttribute('aria-pressed', b.dataset.src === st.src));
       V2.$('#rsPlanF', main).style.display = st.src === 'plans' ? '' : 'none';
-      if (st.src === 'plans') drawPlans(); else drawOld();
-      drawCompare();
+      if (mode === 'compare') drawCompare(); else drawOld();
     }
     V2.$('#rsSrc', main).onclick = (e) => { const b = e.target.closest('[data-src]'); if (!b) return; st.src = b.dataset.src; save(); draw(); };
     V2.$('#rsPlan', main).onchange = (e) => { st.plan = e.target.value; save(); draw(); };
@@ -543,7 +548,7 @@ tr.rs-steady td:first-child{box-shadow:inset 3px 0 0 var(--cyan)}
       V2.$('#rsBestRead', main).textContent = fmtV('read_tp', bestRead, st.unit); draw();
     };
     const flat = () => filtered().flatMap((x) => goalsOf(x).map((r) => ({ x, r })));
-    V2.$('#rsCsv', main).onclick = () => {
+    if (V2.$('#rsCsv', main)) V2.$('#rsCsv', main).onclick = () => {
       const u = st.unit, rows = flat();
       if (!rows.length) { V2.toast(t('No plan results to download yet.')); return; }
       download(`results-${(V2.site && V2.site.name) || 'site'}.csv`.replace(/[^\w.-]+/g, '-'), csv([
@@ -555,17 +560,20 @@ tr.rs-steady td:first-child{box-shadow:inset 3px 0 0 var(--cyan)}
             r.status, r.minutes, r.limit || '', r.settings ? cfgText(r.settings) : '', r.command || '']; })]), 'text/csv');
     };
     const bestRb = V2.$('#rsBestRb', main); if (bestRb) bestRb.onclick = () => openRunbook('best=1');
-    V2.$('#rsJson', main).onclick = () => {
+    if (V2.$('#rsJson', main)) V2.$('#rsJson', main).onclick = () => {
       const runs = filtered().map((x) => ({ plan: planName(x), ...x.run }));
       if (!runs.length) { V2.toast(t('No plan results to download yet.')); return; }
       download(`results-${(V2.site && V2.site.name) || 'site'}.json`.replace(/[^\w.-]+/g, '-'), JSON.stringify(runs, null, 2), 'application/json');
     };
     draw();
-    if (data.all.some((x) => x.run.status === 'running')) {
+    if (mode === 'compare' && data.all.some((x) => x.run.status === 'running')) {
       let first = true;
-      V2.every(10000, async () => { if (first) { first = false; return; } const d2 = await loadRuns(); data.all = d2.all; if (st.src === 'plans') drawPlans(); drawCompare(); });
+      V2.every(10000, async () => { if (first) { first = false; return; } const d2 = await loadRuns(); data.all = d2.all; drawCompare(); });
     }
-  } });
+  }
+  V2.route('/site/results/runs', { nav: 'results', site: true, title: 'Runs not from a plan', render: (main) => renderList(main, 'runs') });
+  V2.route('/site/results/compare', { nav: 'results', site: true, title: 'Compare runs', render: (main) => renderList(main, 'compare') });
+  V2.openRunbook = openRunbook;
 
   /* ================================================================ Goal result ================================================================ */
   /* Tuning rounds of one goal: from the workbench (when its last run is this plan run), else rebuilt from the round
@@ -634,13 +642,19 @@ tr.rs-steady td:first-child{box-shadow:inset 3px 0 0 var(--cyan)}
     return out;
   }
 
+  /* 2.1.26: the Goal result screen folds into Results by test plan: the old address opens Results with the plan, the
+     run and the goal open; the goal's rounds chart, reasons and settings show inside that page (embedded). */
   V2.route('/site/goal/:plan/:run/:goal', { nav: 'results', site: true, title: 'Goal result', render: async (main, p) => {
+    history.replaceState(null, '', '#/site/results/plan/' + [p.plan, p.run, p.goal].map(encodeURIComponent).join('/'));
+    V2.reload();
+  } });
+  V2.goalDetail = async function goalDetail(main, p, embedded) {
     styles();
     const data = await loadRuns();
     const x = data.all.find((y) => y.run.run_id === p.run && y.run.plan_id === p.plan) || data.all.find((y) => y.run.run_id === p.run);
     const r = x && (x.run.results || []).find((g) => g.goal_id === p.goal);
     if (!r) {
-      V2.set(main, h`${V2.header({ crumb: V2.crumb(h`<a href="#/site/results">${t('Results')}</a>`), title: t('Goal result') })}
+      V2.set(main, h`${embedded ? '' : V2.header({ crumb: V2.crumb(h`<a href="#/site/results">${t('Results')}</a>`), title: t('Goal result') })}
         <div class="empty"><p>${t('This goal result is no longer kept. A plan keeps its last 20 runs; older runs drop out.')}</p>
         <a class="pri" href="#/site/results">${t('Back to results')}</a></div>`);
       return;
@@ -648,17 +662,18 @@ tr.rs-steady td:first-child{box-shadow:inset 3px 0 0 var(--cyan)}
     const u = unitNow(), run = x.run, plan = x.plan, f = shortV(r.area, u);
     const p100 = pct(r.value, r.target);
     const st = goalState(r);
-    V2.set(main, h`${V2.header({ crumb: V2.crumb(h`<a href="#/site/results">${t('Results')}</a>`, planName(x)),
+    V2.set(main, h`${embedded ? h`<p style="margin:0 0 10px">${statePill(r)}${notConfirmedPill(r)} ${verdict(r)} ${st === 'below' && r.limit ? limitText(r.limit) : ''}</p>` : V2.header({ crumb: V2.crumb(h`<a href="#/site/results">${t('Results')}</a>`, planName(x)),
       title: r.value != null ? t('{0}: {1} of {2}', gname(r), fmtV(r.area, r.value, u), fmtV(r.area, r.target, u)) : gname(r),
       lead: h`${statePill(r)}${notConfirmedPill(r)} ${verdict(r)} ${st === 'below' && r.limit ? limitText(r.limit) : ''} ${V2.glossaryButton()}`,
       actions: h`${plan ? h`<a class="btn" href="#/site/plan/${encodeURIComponent(plan.id)}">${t('Open the plan')}</a>
         <button class="pri" id="grAgain">${t('Run this goal again')}</button>` : ''}` })}
+      ${embedded && plan ? h`<p style="margin:0 0 10px"><button class="btn sm" id="grAgain">${t('Run this goal again')}</button></p>` : ''}
       <div class="rs-tiles">
         <div class="tile"><div class="h">${isFio(r) ? t('fio result') : confirmed(r) ? t('Steady result') : t('Result (not confirmed yet)')}</div><b>${fmtV(r.area, r.value, u)}</b><div class="small muted">${p100 != null ? t('{0}% of the goal', V2.fmt.num(p100, 0)) : t('not measured')}</div></div>
         <div class="tile"><div class="h">${t('Goal')}</div><b>${fmtV(r.area, r.target, u)}</b><div class="small muted">${V2.protoLabel(r.protocol)} · ${t(V2.areaLabel(r.area))}</div></div>
-        ${isFio(r) ? '' : h`<div class="tile"><div class="h">${t('Best single round')}</div><b>${fmtV(r.area, r.best, u)}</b><div class="small muted">${t('the report uses the steady figure, which is fairer')}</div></div>`}
-        <div class="tile"><div class="h">${t('Rounds varied by')}</div><b>${spreadText(r)}</b>
-          <div class="small muted">${isFio(r) ? t('fio runs each goal once') : r.steady_rounds ? V2.plural(r.steady_rounds, '{0} round with the best settings', 'over {0} rounds with the best settings') : t('no repeated rounds')}</div></div>
+        ${isFio(r) || run.tool === 'vperfcheck' ? '' : h`<div class="tile"><div class="h">${run.tool === 'fio' ? t('Best single run') : t('Best single round')}</div><b>${fmtV(r.area, r.best, u)}</b><div class="small muted">${t('the report uses the steady figure, which is fairer')}</div></div>`}
+        ${run.tool === 'vperfcheck' ? '' : h`<div class="tile"><div class="h">${run.tool === 'fio' ? t('Runs varied by') : t('Rounds varied by')}</div><b>${spreadText(r)}</b>
+          <div class="small muted">${isFio(r) ? t('fio runs each goal once') : run.tool === 'fio' && r.steady_rounds ? V2.plural(r.steady_rounds, '{0} fio run of the same command', 'median of {0} fio runs of the same command') : r.steady_rounds ? V2.plural(r.steady_rounds, '{0} round with the best settings', 'over {0} rounds with the best settings') : t('no repeated rounds')}</div></div>`}
         ${bufferedValue(r) != null ? h`<div class="tile"><div class="h">${t('Buffered read (shown apart)')}</div><b>${fmtV(r.area, bufferedValue(r), u)}</b>
           <div class="small muted">${t('read through the machines\' memory cache; not the goal figure, which is direct I/O')}</div></div>` : ''}
       </div>
@@ -726,7 +741,8 @@ tr.rs-steady td:first-child{box-shadow:inset 3px 0 0 var(--cyan)}
         ${rd.source === 'files' ? h`<p class="small muted">${t('Rebuilt from the round result files. Machine CPU per round is only kept for the tuner\'s latest run.')}</p>` : ''}`);
     } else {
       V2.set(box, h`<p class="muted" style="margin:0">${run.tool === 'fio'
-        ? t('fio runs each goal once with fixed settings, so there are no tuning rounds. The figure is the fio result summed over the machines.')
+        ? (isFio(r) ? t('fio runs each goal once with fixed settings, so there are no tuning rounds. The figure is the fio result summed over the machines.')
+          : t('fio runs each goal 3 times with the same fixed settings, so there are no tuning rounds. Each run\'s figure is the fio result summed over the machines; the goal\'s figure is the median of the runs.'))
         : run.tool === 'vperfcheck' ? t('vperfcheck runs VAST\'s standard profile once for each goal, so there are no tuning rounds. The figure is the total of all machines, as vperfcheck reports it.')
         : r.status === 'done' ? (r.rounds == null ? t('The single rounds of this run are no longer kept (they are in the results folder only until the logs are cleaned up). The plan record keeps the summary above.') : V2.plural(r.rounds, 'The single rounds of this run are no longer kept (they are in the results folder only until the logs are cleaned up). The plan record keeps the summary above: {0} round was run.', 'The single rounds of this run are no longer kept (they are in the results folder only until the logs are cleaned up). The plan record keeps the summary above: {0} rounds were run.'))
           : t('No rounds were run for this goal.')}</p>`);
@@ -753,7 +769,7 @@ tr.rs-steady td:first-child{box-shadow:inset 3px 0 0 var(--cyan)}
         ${ff.per.map((q) => h`<div class="row"><span style="flex:1">${q.client}</span><b>${fmtV(r.area, q.value, u)}</b></div>`)}
         <p class="small muted">${t('Machines that differ a lot point to a slow link or a busy machine.')}</p></section>`.s);
     }
-  } });
+  };
 
   /* ================================================================ Reports ================================================================ */
   V2.route('/site/report', { nav: 'report', site: true, title: 'Reports', render: async (main) => {
@@ -763,7 +779,9 @@ tr.rs-steady td:first-child{box-shadow:inset 3px 0 0 var(--cyan)}
     const perf = (logsD.logs || []).filter((l) => l.performance && l.type !== 'report' && l.files.some((f) => f.name.endsWith('.json')));
     const perfIds = new Set(perf.map((l) => l.id));
     const runs = data.all.filter((x) => (x.run.results || []).some((r) => r.status === 'done'));
-    const latestIds = new Set(latestPerPlan(data.all).map((x) => x.run.run_id));
+    /* 2.1.26: Make report on Results ticks the run(s) shown there (vtb.rp.pick, used once) */
+    const pickIds = (() => { try { const v = JSON.parse(sessionStorage.getItem('vtb.rp.pick') || 'null'); sessionStorage.removeItem('vtb.rp.pick'); return Array.isArray(v) ? v : null; } catch (e) { return null; } })();
+    const latestIds = new Set(pickIds && pickIds.length ? pickIds : latestPerPlan(data.all).map((x) => x.run.run_id));
     /* the result files of a plan run: the best round of each measured goal (and, if asked, every round of the run) */
     const filesOf = (x, every) => {
       const ids = (x.run.results || []).filter((r) => r.status === 'done' && r.run_id && perfIds.has(r.run_id)).map((r) => r.run_id);
@@ -785,7 +803,7 @@ tr.rs-steady td:first-child{box-shadow:inset 3px 0 0 var(--cyan)}
       actions: h`<a class="btn" href="#/site/present">${t('Present on screen')}</a><button class="btn" id="rpGo2">${t('Make report')}</button>` })}
       <div class="grid2">
         <section class="tile" aria-labelledby="rpInH"><h2 id="rpInH" style="margin-bottom:6px">${t('1 · What goes in')}</h2>
-          <p class="small muted" style="margin-top:0">${t('Each plan run adds the round with the best settings for each goal it measured. The newest run of each plan is ticked.')}</p>
+          <p class="small muted" style="margin-top:0">${t('Each plan run adds its figure for each goal it measured (for elbencho, the round with the best settings). The newest run of each plan is ticked. When the ticked runs used different test tools, the runbook gives each tool its own part.')}</p>
           <div id="rpRuns">${runs.length ? runs.map((x) => { const res = (x.run.results || []).filter((r) => r.status === 'done'), ids = filesOf(x, false);
             const fio = x.run.tool === 'fio', vpcRun = x.run.tool === 'vperfcheck';
             return h`<label class="rs-pick"><input type="checkbox" data-run="${x.run.run_id}" ${latestIds.has(x.run.run_id) ? 'checked' : ''}>

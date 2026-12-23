@@ -206,19 +206,30 @@ def list_logs(perf_groups: set[str]) -> list[dict]:
     return logs
 
 
-def _selected(perf_groups: set[str], include_performance: bool) -> list[Path]:
+def _selected(perf_groups: set[str], include_performance: bool, keep: set[str] | None = None) -> list[Path]:
+    """The files a clean-up takes. keep (2.1.26): run ids whose files stay, whatever their kind - the files a kept
+    test plan run uses (its rounds, fio runs, vperfcheck runs), so Results can still show them."""
     out: list[Path] = []
     for e in list_logs(perf_groups):
         if e["performance"] and not include_performance:
+            continue
+        if keep and e["id"] in keep:
             continue
         out.extend(RESULTS_DIR / f["name"] for f in e["files"])
     return out
 
 
-def archive_logs(perf_groups: set[str], include_performance: bool, site_name: str) -> dict:
-    """Zip the logs into results/archive/ and remove the originals."""
+def kept_count(perf_groups: set[str], include_performance: bool, keep: set[str] | None) -> int:
+    """How many logs a clean-up leaves because a kept plan run uses them."""
+    if not keep:
+        return 0
+    return sum(1 for e in list_logs(perf_groups) if e["id"] in keep and (include_performance or not e["performance"]))
+
+
+def archive_logs(perf_groups: set[str], include_performance: bool, site_name: str, keep: set[str] | None = None) -> dict:
+    """Zip the logs into results/archive/ and remove the originals (but not the files in keep)."""
     import zipfile
-    files = _selected(perf_groups, include_performance)
+    files = _selected(perf_groups, include_performance, keep)
     if not files:
         return {"archive": None, "runs": 0, "files": 0}
     adir = RESULTS_DIR / ARCHIVE_DIRNAME
@@ -232,9 +243,9 @@ def archive_logs(perf_groups: set[str], include_performance: bool, site_name: st
     return {"archive": name, "runs": len({f.stem for f in files}), "files": len(files)}
 
 
-def purge_logs(perf_groups: set[str], include_performance: bool) -> dict:
-    """Delete the logs for good (archives in results/archive/ are kept)."""
-    files = _selected(perf_groups, include_performance)
+def purge_logs(perf_groups: set[str], include_performance: bool, keep: set[str] | None = None) -> dict:
+    """Delete the logs for good (archives in results/archive/ are kept; so are the files in keep)."""
+    files = _selected(perf_groups, include_performance, keep)
     for f in files:
         f.unlink(missing_ok=True)
     return {"runs": len({f.stem for f in files}), "files": len(files)}

@@ -51,6 +51,9 @@ VPC_PROFILE = {("file", "write_tp"): "file-write-bw", ("file", "read_tp"): "file
                ("file", "write_iops"): "file-write-iops", ("file", "read_iops"): "file-read-iops",
                ("s3", "write_tp"): "s3-write-bw", ("s3", "read_tp"): "s3-read-bw", ("s3", "read_iops"): "s3-read-iops"}
 VPC_IGNORES = ["settings.round_seconds", "settings.elbencho", "settings.nfs3.spread_ab", "settings.s3.bucket"]
+VPC_SETUP_STEPS = (("vpc_folder", "Make the folder {mp}"), ("vpc_check", "Check it"),
+                   ("vpc_mount", "Mount the test area's view"), ("vpc_install", "Install vperfcheck"),
+                   ("vpc_trust", "SSH sign-in between the machines"))
 FIO_ROUNDS = 3                 # fio: each goal's time is split into this many timed runs; the figure is their median
 START_LEAD_S = 8               # fio: every client waits for the same start second, this far ahead
 
@@ -280,7 +283,44 @@ def settings_clean(s: dict, errs: list[str]) -> dict:
                 out_s[proto]["spread_rw"] = None
     out_s["s3"] = {"bucket": str(_dict(s.get("s3"), "S3 settings", errs).get("bucket") or "")}
     out_s["elbencho"] = wbm.elb_clean(_dict(s.get("elbencho"), "elbencho settings", errs), errs)
+    out_s["vperfcheck"] = vpc_options_clean(_dict(s.get("vperfcheck"), "vperfcheck options", errs), errs)
     return out_s
+
+
+VPC_OPT_RE = {"prep_size": (re.compile(r"^\d+[kKmMgGtT]?$"), "Set size: a number with k, m, g or t, such as 100g"),
+              "threads": (re.compile(r"^\d{1,4}$"), "Threads per machine: a whole number"),
+              "block": (re.compile(r"^\d+[kKmMgG]?$"), "Block size: a number with k, m or g, such as 1m"),
+              "iodepth": (re.compile(r"^\d{1,4}$"), "I/O depth: a whole number"),
+              "extra": (re.compile(r"^[A-Za-z0-9 =,._:/+-]{0,200}$"),
+                        "Extra elbencho options: letters, digits, spaces and - = , . _ : / + only")}
+
+
+def vpc_options_clean(d: dict, errs: list[str]) -> dict:
+    """2.1.26: the old VAST health check page's options, kept with a vperfcheck plan (empty = vperfcheck's default)."""
+    prep = str(d.get("prep") or "auto")
+    if prep not in ("auto", "keep", "size"):
+        errs.append("Test files: auto, keep or size")
+        prep = "auto"
+    out: dict[str, Any] = {"prep": prep}
+    for k, (rx, msg) in VPC_OPT_RE.items():
+        v = str(d.get(k) or "").strip()
+        if v and not rx.match(v):
+            errs.append(msg)
+            v = ""
+        out[k] = v
+    if prep == "size" and not out["prep_size"]:
+        errs.append("Test files: give the set size, such as 100g")
+    return out
+
+
+VPC_SAFE_RE = re.compile(r"[^A-Za-z0-9._-]+")
+
+
+def vpc_mount_point(tenant: str) -> str:
+    """2.1.26 (Alex): vperfcheck mounts the test area's view at /mnt/<tenant name>_vperf by itself. Characters a path
+    can't hold become a dash."""
+    name = VPC_SAFE_RE.sub("-", str(tenant or "").strip()).strip("-.") or "vast"
+    return f"/mnt/{name}_vperf"
 
 
 def check_advice_input(plan: Any) -> dict:
@@ -440,7 +480,8 @@ class PlanStore:
 
     def _read(self) -> dict:
         try:
-            data = yaml.safe_load(self.path.read_text()) or {}
+            # 2.1.26: the C loader where PyYAML has it (about 10 times faster on a site with many runs; same result)
+            data = yaml.load(self.path.read_text(), Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader)) or {}
         except FileNotFoundError:
             return {}
         return data if isinstance(data, dict) else {}
@@ -551,6 +592,7 @@ class PlanRunner:
         self._stop = False
         self._cur: dict | None = None      # the SSH run (fio, vperfcheck) going on now: Stop stops it by its run id
         self._stop_stage: dict = {}
+        self._log_all: list[dict] = []     # 2.1.26: the whole log of the run, saved with it when it ends
 
     @property
     def active(self) -> bool:
@@ -589,10 +631,20 @@ class PlanRunner:
         steps = []
         if plan["steps"].get("env_check"):
             steps.append({"key": "env_check", "name": "Environment check", "status": "pending", "detail": ""})
-        if plan["steps"].get("vperfcheck"):
+        vmp = self.d["vpc_mount_point"]() if "vpc_mount_point" in self.d else "/mnt/vast_vperf"
+        uses_vpc = plan["tool"] == "vperfcheck" or plan["steps"].get("vperfcheck")
+        if uses_vpc:
+            steps += [{"key": k, "name": n.format(mp=vmp), "status": "pending", "detail": ""} for k, n in VPC_SETUP_STEPS]
+        if plan["steps"].get("vperfcheck") and plan["tool"] != "vperfcheck":
             steps.append({"key": "vperfcheck", "name": "VAST health check (vperfcheck)", "status": "pending", "detail": ""})
+            steps.append({"key": "vpc_cleanup", "name": f"Clean up: delete the test files, unmount {vmp}",
+                          "status": "pending", "detail": ""})
         steps.append({"key": "goals", "name": f"Goals with {plan['tool']}", "status": "pending", "detail": ""})
+        if plan["tool"] == "vperfcheck":
+            steps.append({"key": "vpc_cleanup", "name": f"Clean up: delete the test files, unmount {vmp}",
+                          "status": "pending", "detail": ""})
         self.run = {"run_id": time.strftime("%Y%m%d-%H%M%S") + "-plan", "plan_id": plan["id"], "plan_name": plan["name"],
+                    **({"vpc_mount_point": vmp} if uses_vpc else {}),
                     "tool": plan["tool"], "status": "running", "started": now_iso(), "finished": None, "steps": steps,
                     "clients": list(plan["settings"].get("clients") or []),
                     "results": [{"goal_id": g["id"], "name": g["name"], "protocol": g["protocol"], "area": g["area"],
@@ -606,6 +658,7 @@ class PlanRunner:
         self._stop = False
         self._cur = None
         self._stop_stage = {}
+        self._log_all = []
         self.task = asyncio.create_task(self._flow(plan, goals))
         return self.view()
 
@@ -628,10 +681,15 @@ class PlanRunner:
         await self.stop_current()
 
     def _say(self, msg: str) -> None:
-        """A line for the live run screen (kept short: the last 300 lines)."""
+        """A line for the live run screen (kept short: the last 300 lines). 2.1.26: every line also goes to the
+        run's whole log (bounded at 50,000 lines), which is saved with the run when it ends."""
         log = self.run.setdefault("log", [])
-        log.append({"t": now_iso(), "msg": msg})
+        line = {"t": now_iso(), "msg": msg}
+        log.append(line)
         del log[:-300]
+        full = self.__dict__.setdefault("_log_all", [])
+        full.append(line)
+        del full[:-50000]
 
     def _note(self, msg: str) -> None:
         """Something the tester should know about the figures (shown with the results), also in the log."""
@@ -641,6 +699,12 @@ class PlanRunner:
         self._say(msg)
 
     def _step(self, key: str, status: str, detail: str = "") -> None:
+        if key.startswith("vpc_") or key == "vperfcheck":
+            # 2.1.26: the commands of vperfcheck's set-up steps carry the step's name (Results groups them by it)
+            from . import journal
+            base = f"Test plan: {self.run.get('plan_name', '')}"
+            name = next((s["name"] for s in self.run["steps"] if s["key"] == key), "")
+            journal.SOURCE.set(f"{base} · {name}" if status == "running" and name else base)
         for s in self.run["steps"]:
             if s["key"] == key:
                 if s["status"] != status or (detail and detail != s["detail"]):
@@ -702,6 +766,7 @@ class PlanRunner:
                     r["reached"] = None
             elif r["status"] == "pending":
                 r["status"] = "skipped"
+                r["not_started"] = True
 
     async def _flow(self, plan: dict, goals: list[dict]) -> None:
         from . import journal
@@ -733,39 +798,16 @@ class PlanRunner:
                            f"{len(wb.checks)} checks, {len(warns)} warning(s)" if wb.checks else "passed")
             if self._stop:
                 raise Stopped()
-            if plan["steps"].get("vperfcheck"):
-                self._step("vperfcheck", "running")
-                sessions, missing = self.d["sessions_for"](plan["settings"]["clients"])
-                if missing or not sessions:
-                    self._step("vperfcheck", "failed", f"not connected: {', '.join(missing)}")
-                    raise RuntimeError(f"Open the consoles of {', '.join(missing)} first (Machines and software)")
-                coord, hosts = sessions[0].id, [x.id for x in sessions]
-                r = await self.d["vperfcheck"](coord, hosts)
-                rid = r["run_id"]
-                for s in self.run["steps"]:
-                    if s["key"] == "vperfcheck":
-                        s["run_id"] = rid
-                self._cur = {"kind": "vperfcheck", "run_id": rid, "sids": [coord], "coord": coord, "hosts": hosts}
-                try:
-                    if self._stop:
-                        await self.stop_current()
-                    self._step("vperfcheck", "running", f"run {rid}")
-                    await self._wait(lambda: self.d["runs"]().get(rid, {}).get("status") != "running")
-                finally:
-                    self._cur = None
-                if self._stop:
-                    self._step("vperfcheck", "stopped", f"see Results for run {rid}")
-                    raise Stopped()
-                vr = self.d["runs"]().get(rid) or {}
-                self._step("vperfcheck", "ok" if vr.get("status") == "done" else "failed",
-                           f"{vr.get('status', '?')} · see Results for run {rid}")
+            if plan["steps"].get("vperfcheck") and plan["tool"] != "vperfcheck":
+                await self._health_check(plan, goals, settings)
             if self._stop:
                 raise Stopped()
-            self._step("goals", "running")
+            if plan["tool"] != "vperfcheck":       # vperfcheck sets itself up first: _vpc marks the goals running
+                self._step("goals", "running")
             if plan["tool"] == "elbencho":
                 await self._elbencho(settings)
             elif plan["tool"] == "vperfcheck":
-                await self._vpc(plan, goals)
+                await self._vpc(plan, goals, settings)
             else:
                 await self._fio(plan, goals, settings)
             if self._stop:
@@ -797,6 +839,15 @@ class PlanRunner:
                 self.d["store"]().put_run(plan["id"], self.run)
             except Exception:  # noqa: BLE001 - the run stays in memory
                 pass
+            # 2.1.26: keep more with each run (full log, its command log rows, the tuner's reasons): Results reads it
+            snap = self.d.get("snapshot")
+            if snap:
+                try:
+                    res = snap(plan, self.run, list(self.__dict__.get("_log_all") or []))
+                    if asyncio.iscoroutine(res) or isinstance(res, asyncio.Future):
+                        await res
+                except Exception:  # noqa: BLE001 - the run is saved; only its extra record is missing
+                    pass
 
     async def stop_current(self) -> None:
         cur = getattr(self, "_cur", None) or {}
@@ -1020,76 +1071,217 @@ class PlanRunner:
 
     # ------------------------------------------------------------ vperfcheck as the plan's tool (2.1.25)
 
-    async def _vpc(self, plan: dict, goals: list[dict]) -> None:
-        """vperfcheck goals: check that vperfcheck is ready (installed, jq, SSH trust), then protocol by protocol:
-        NFS mounts the view with the plan's settings (as fio does), then each goal is one vperfcheck run of the
-        goal's profile for the goal's minutes, on every machine at once (vperfcheck's own distributed elbencho).
-        The first run of a protocol lays the dataset out (--prep auto); the next ones reuse it (--prep keep).
-        NFS test files are deleted and the clients restored at the end; S3 objects stay under vperfcheck's prefix."""
-        wb = self.d["wb"]()
+    async def _vpc(self, plan: dict, goals: list[dict], settings: dict) -> None:
+        """vperfcheck goals (2.1.26, Alex's design): the run sets itself up first - makes /mnt/<tenant>_vperf on every
+        machine, checks it is empty or already holds this test area, mounts the view there with the plan's settings,
+        installs vperfcheck on the view if it is missing and sets up SSH sign-in from the first machine if it can't
+        yet. Then each goal is one vperfcheck run of the goal's profile on every machine at once. At the end (also
+        after Stop or a failure) the test files are deleted and the folder unmounted; vperfcheck stays installed on
+        the view for next time. S3 goals use the same mount for vperfcheck itself."""
         names = plan["settings"]["clients"]
         sessions, missing = self.d["sessions_for"](names)
         if missing or not sessions:
             raise RuntimeError(f"Open the consoles of {', '.join(missing) or 'the clients'} first (Machines and software)")
         coord, hosts = sessions[0].id, [x.id for x in sessions]
         protos = list(dict.fromkeys(g["protocol"] for g in goals))
-        self._say(f"vperfcheck: checking that it is ready on {names[0]} (installed, jq, SSH trust to every machine)")
-        problems = await self.d["vpc_ready"](coord, hosts, "s3" in protos)
-        if problems:
-            for r in self.run["results"]:
-                r.update(status="failed", error="vperfcheck is not ready")
-            raise RuntimeError("vperfcheck is not ready: " + "; ".join(problems)
-                               + ". Set it up on Live run > VAST health check (vperfcheck): Install vperfcheck and "
-                                 "Set up SSH trust, then run the plan again")
-        self._say("vperfcheck: ready")
+        mp = self.run["vpc_mount_point"]
+        opts = plan["settings"].get("vperfcheck") or {}
         cd = plan["settings"].get("cooldown") or {}
         ordered = [g for p in protos for a in FIO_ORDER for g in goals if g["protocol"] == p and g["area"] == a]
-        first = True
-        for pi, proto in enumerate(protos):
-            if self._stop:
-                break
-            if pi:
-                await self._cool(cd.get("proto"), "between protocols")
-            mp = folder = ""
-            try:
-                if proto != "s3":
-                    mp = plan["settings"][proto]["path"]
-                    folder = f"{tf.data_dir(mp, proto)}/vperfcheck"
-                    self._say(f"{PROTOS[proto]}: mounting {mp} on {len(sessions)} client(s) with the plan's settings")
-                    await wb._prepare_nfs(proto, sessions)
-                prep = "auto"
-                for g in [x for x in ordered if x["protocol"] == proto]:
-                    if self._stop:
-                        break
-                    if not first:
-                        await self._cool(cd.get("round"), "between goals")
-                    first = False
-                    r = next(x for x in self.run["results"] if x["goal_id"] == g["id"])
-                    await self._vpc_goal(g, r, proto, folder, prep, coord, hosts)
-                    if r.get("status") == "done":
-                        prep = "keep"         # the dataset is laid out: the next profiles reuse it
-            except Stopped:
-                raise
-            except Exception as e:  # noqa: BLE001 - one protocol failing doesn't stop the others
-                for r in self.run["results"]:
-                    if r["protocol"] == proto and r["status"] in ("pending", "running"):
-                        r.update(status="failed", error=str(e))
-                self._note(f"{PROTOS[proto]}: {e}")
-            finally:
-                if proto != "s3" and mp:
-                    await self._fio_cleanup(proto, mp, folder, [coord], what="vperfcheck")
+        first, mounted, folder = True, None, ""
+        try:
+            for pi, proto in enumerate(protos):
+                if self._stop:
+                    break
+                if pi:
+                    await self._cool(cd.get("proto"), "between protocols")
+                want = proto if proto != "s3" else (mounted or next((p for p in protos if p != "s3"), "nfs3"))
+                if mounted and mounted != want:
+                    await self._vpc_cleanup(mounted, folder, coord, final=False)
+                    mounted = None
+                if not mounted:
+                    mounted = want            # set first: a set-up that fails half way is cleaned up too
+                    await self._vpc_setup(settings, sessions, want, first)
+                folder = f"{tf.data_dir(mp, proto)}/vperfcheck" if proto != "s3" else folder
+                self._step("goals", "running")
+                prep = {"keep": "keep", "size": "size"}.get(opts.get("prep"), "auto")
+                try:
+                    for g in [x for x in ordered if x["protocol"] == proto]:
+                        if self._stop:
+                            break
+                        if not first:
+                            await self._cool(cd.get("round"), "between goals")
+                        first = False
+                        r = next(x for x in self.run["results"] if x["goal_id"] == g["id"])
+                        await self._vpc_goal(g, r, proto, folder if proto != "s3" else "", prep, coord, hosts, opts)
+                        if r.get("status") == "done":
+                            prep = "keep"         # the dataset is laid out: the next profiles reuse it
+                except Stopped:
+                    raise
+                except Exception as e:  # noqa: BLE001 - one protocol failing doesn't stop the others
+                    for r in self.run["results"]:
+                        if r["protocol"] == proto and r["status"] in ("pending", "running"):
+                            r.update(status="failed", error=str(e))
+                    self._note(f"{PROTOS[proto]}: {e}")
+        finally:
+            if mounted:
+                await self._vpc_cleanup(mounted, folder, coord)
+            else:
+                self._step("vpc_cleanup", "ok", "nothing was mounted, nothing to clean up")
         if "s3" in protos:
             self._note("S3: vperfcheck's test objects stay in the bucket under its prefix (vperfcheck by default), "
                        "so the next vperfcheck S3 run can reuse them")
 
-    async def _vpc_goal(self, g: dict, r: dict, proto: str, folder: str, prep: str, coord: str, hosts: list[str]) -> None:
+    async def _health_check(self, plan: dict, goals: list[dict], settings: dict) -> None:
+        """The VAST health check step on an elbencho or fio plan (2.1.26): the same automatic set-up as a vperfcheck
+        plan, vperfcheck's default profiles once, then delete its test files and unmount, before the plan's goals."""
+        wb = self.d["wb"]()
+        sessions, missing = self.d["sessions_for"](plan["settings"]["clients"])
+        if missing or not sessions:
+            self._step("vperfcheck", "failed", f"not connected: {', '.join(missing)}")
+            raise RuntimeError(f"Open the consoles of {', '.join(missing)} first (Machines and software)")
+        coord, hosts = sessions[0].id, [x.id for x in sessions]
+        mp = self.run["vpc_mount_point"]
+        proto = next((g["protocol"] for g in goals if g["protocol"] != "s3"), "nfs3")
+        prev = getattr(wb, "settings", None)
+        folder = f"{tf.data_dir(mp, proto)}/vperfcheck"
+        try:
+            await self._vpc_setup(settings, sessions, proto, True)
+            self._step("vperfcheck", "running")
+            r = await self.d["vperfcheck"](coord, hosts, folder, mp.rstrip("/") + "/vperfcheck", mp)
+            rid = r["run_id"]
+            for s in self.run["steps"]:
+                if s["key"] == "vperfcheck":
+                    s["run_id"] = rid
+            self._cur = {"kind": "vperfcheck", "run_id": rid, "sids": [coord], "coord": coord, "hosts": hosts}
+            try:
+                if self._stop:
+                    await self.stop_current()
+                self._step("vperfcheck", "running", f"run {rid}")
+                await self._wait(lambda: self.d["runs"]().get(rid, {}).get("status") != "running")
+            finally:
+                self._cur = None
+            if self._stop:
+                self._step("vperfcheck", "stopped", f"see Results for run {rid}")
+                raise Stopped()
+            vr = self.d["runs"]().get(rid) or {}
+            self._step("vperfcheck", "ok" if vr.get("status") == "done" else "failed",
+                       f"{vr.get('status', '?')} · see Results for run {rid}")
+        finally:
+            await self._vpc_cleanup(proto, folder, coord)
+            if prev is not None:
+                wb.settings = prev
+
+    def _vpc_fail(self, key: str, detail: str, msg: str) -> None:
+        self._step(key, "failed", detail)
+        raise RuntimeError(msg)
+
+    async def _vpc_setup(self, settings: dict, sessions: list, proto: str, first: bool) -> None:
+        """Make the folder, check it, mount it (with `proto`'s plan settings), and on the first call install
+        vperfcheck and set up SSH sign-in, each only where needed. Each is a step of the run with its state."""
+        wb = self.d["wb"]()
+        mp = self.run["vpc_mount_point"]
+        q = shlex.quote(mp)
+        export = self.d["vpc_export"]() if "vpc_export" in self.d else ""
+        if self._stop:
+            raise Stopped()
+        # check
+        self._step("vpc_check", "running")
+        check = (f'if mountpoint -q {q}; then echo "MOUNTED $(findmnt -n -o SOURCE -M {q})"; '
+                 f'elif [ -d {q} ]; then if [ -z "$(ls -A {q} 2>/dev/null)" ]; then echo EMPTY; else echo FILES; fi; '
+                 f'else echo MISSING; fi')
+        existed, found = {}, []
+        for x in sessions:
+            n = x.client["name"]
+            rc, out = await wb._run(x, check, display=f"check {mp}")
+            line = (out.strip().splitlines() or [""])[-1].strip()
+            if line.startswith("MOUNTED"):
+                src = line[len("MOUNTED"):].strip()
+                if export and src.split(":", 1)[-1].rstrip("/") == export.rstrip("/"):
+                    await wb._must(x, f"umount {q}", f"unmounting {mp} (left mounted by an earlier run)", sudo=True,
+                                   timeout=120)
+                    existed[n] = True
+                    found.append(f"{n}: already mounted with this test area (mounted again with this plan's settings)")
+                    continue
+                self._vpc_fail("vpc_check", f"{mp} is mounted with another view on {n}: {src}",
+                               f"{mp} is mounted with another view ({src}) on {n}, so the test won't use it. Unmount "
+                               f"it on {n} (or rename this site's test area), then run the plan again")
+            elif line == "FILES":
+                self._vpc_fail("vpc_check", f"{mp} on {n} holds other files",
+                               f"{mp} on {n} holds other files, so the test won't use it. Empty it or remove it on "
+                               f"{n}, then run the plan again")
+            elif line == "EMPTY":
+                existed[n] = True
+            elif line != "MISSING":
+                self._vpc_fail("vpc_check", f"could not check {mp} on {n}: {out.strip()[-200:]}",
+                               f"Could not check {mp} on {n}: {out.strip()[-200:]}")
+        made = [x.client["name"] for x in sessions if not existed.get(x.client["name"])]
+        self._step("vpc_check", "ok", "; ".join(found) or ("empty and not mounted" + (" on every machine" if len(sessions) > 1 else "")))
+        # folder and mount (the workbench's mount: plan options, nconnect, ports, read-ahead; undone by Restore)
+        for x in sessions:
+            f = wb.facts.setdefault(x.client["name"], {})
+            mps = f.setdefault("mps", {})
+            mps[mp] = {"exists": "1"} if existed.get(x.client["name"]) else {}
+        self._step("vpc_folder", "running")
+        self._step("vpc_mount", "running", f"{PROTOS[proto]} on {len(sessions)} machine(s)")
+        settings = copy.deepcopy(settings)
+        settings["protocols"][proto]["path"] = mp       # one mount point for vperfcheck, whatever the protocol
+        wb.save_settings(settings)
+        try:
+            await wb._prepare_nfs(proto, sessions)
+        except Exception as e:  # noqa: BLE001
+            self._step("vpc_folder", "ok", ("made on " + ", ".join(made)) if made else "already there")
+            self._vpc_fail("vpc_mount", str(e), f"Mounting {mp} failed: {e}")
+        nc = ((settings.get("protocols") or {}).get(proto) or {}).get("nconnect")
+        self._step("vpc_folder", "ok", ("made on " + ", ".join(made)) if made else "already there on every machine")
+        self._step("vpc_mount", "ok", f"{len(sessions)} of {len(sessions)} · {PROTOS[proto]}"
+                   + (f" · {nc} connections per mount" if nc else ""))
+        if not first:
+            return
+        coord = sessions[0]
+        install = mp.rstrip("/") + "/vperfcheck"
+        if self._stop:
+            raise Stopped()
+        self._step("vpc_install", "running", f"in {install} on {coord.client['name']}")
+        ok, detail = await self.d["vpc_install"](coord.id, install, mp)
+        if not ok:
+            self._vpc_fail("vpc_install", detail, f"Installing vperfcheck failed: {detail}")
+        self._step("vpc_install", "ok", detail)
+        if self._stop:
+            raise Stopped()
+        self._step("vpc_trust", "running")
+        ok, detail = await self.d["vpc_trust"](coord.id, [x.id for x in sessions])
+        if not ok:
+            self._vpc_fail("vpc_trust", detail, f"SSH sign-in between the machines failed: {detail}")
+        self._step("vpc_trust", "ok", detail)
+
+    async def _vpc_cleanup(self, proto: str, folder: str, coord: str, final: bool = True) -> None:
+        """Delete the test files and unmount the folder (and remove it where the run made it)."""
+        mp = self.run["vpc_mount_point"]
+        wb = self.d["wb"]()
+        if not any(e.get("proto") == proto for e in getattr(wb, "ledger", None) or []):
+            if final:
+                self._step("vpc_cleanup", "ok", "nothing was mounted or made, so nothing to clean up")
+            return
+        self._step("vpc_cleanup", "running")
+        await self._fio_cleanup(proto, mp, folder or f"{tf.data_dir(mp, proto)}/vperfcheck", [coord], what="vperfcheck")
+        left = bool(getattr(wb, "ledger", None))
+        if final or left:
+            self._step("vpc_cleanup", "warn" if left else "ok",
+                       "some changes could not be undone: use Restore clients" if left
+                       else f"test files deleted, {mp} unmounted; vperfcheck stays installed on the view")
+
+    async def _vpc_goal(self, g: dict, r: dict, proto: str, folder: str, prep: str, coord: str, hosts: list[str],
+                        opts: dict | None = None) -> None:
         prof = vpc_profile(proto, g["area"])
         minutes = max(0.5, float(g["minutes"]))
         tm = f"{int(round(minutes * 60))}s"
         r.update(status="running", started=now_iso(), profile=prof)
         self._say(f"vperfcheck: {g['name']} - profile {prof} for {tm} on {len(hosts)} machine(s)"
                   + (", laying the dataset out first" if prep == "auto" else ""))
-        run = await self.d["vpc_goal"](coord, hosts, "s3" if proto == "s3" else "file", folder, prof, tm, prep)
+        mp = self.run.get("vpc_mount_point") or ""
+        run = await self.d["vpc_goal"](coord, hosts, "s3" if proto == "s3" else "file", folder, prof, tm, prep,
+                                       mp.rstrip("/") + "/vperfcheck" if mp else None, mp or None, opts or {})
         rid = run["run_id"]
         r["run_id"] = rid
         self._cur = {"kind": "vperfcheck", "run_id": rid, "sids": [coord], "coord": coord, "hosts": hosts}
