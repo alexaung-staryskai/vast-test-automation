@@ -3373,6 +3373,58 @@ async def _plan_vperfcheck(coord_sid: str, host_sids: list[str]) -> dict:
     return await _vperfcheck_run(VpcIn(coordinator=coord_sid, hosts=host_sids))
 
 
+async def _plan_vpc_ready(coord_sid: str, host_sids: list[str], s3: bool) -> list[str]:
+    """vperfcheck as a plan's tool (2.1.25): what stops it from running, in plain words (empty = ready).
+    The same checks as the Pre-check, in short: installed, jq (and aws-cli for S3), the install folder mounted on
+    every machine, and SSH from the coordinator to every machine with no password."""
+    coord = state.sessions.sessions.get(coord_sid)
+    hosts = [state.sessions.sessions[h] for h in host_sids if h in state.sessions.sessions]
+    if coord is None or coord.status != "connected":
+        return ["the first machine's console is not connected"]
+    st, ctx, problems = _vpc_settings(coord)
+    install = str(st["install_dir"])
+    if "${" in install:
+        return [f"its install folder is not set ({'; '.join(problems) or install})"]
+    out: list[str] = []
+    q = vpc.q
+    rc, txt = await vpc._sh(coord, f"cat {q(install)}/.version && ls {q(install)}/profiles")
+    lines = [ln.strip() for ln in txt.splitlines() if ln.strip()]
+    if rc != 0 or not lines:
+        out.append(f"it is not installed in {install} on {coord.client['name']}")
+    else:
+        _vpc_state_update(version=lines[0], profiles=lines[1:], install_dir=install)
+    rc, _ = await vpc._sh(coord, "command -v jq")
+    if rc != 0:
+        out.append(f"jq is missing on {coord.client['name']} (Machines > Missing packages)")
+    if s3:
+        rc, _ = await vpc._sh(coord, "command -v aws")
+        if rc != 0:
+            out.append(f"the AWS CLI (aws) is missing on {coord.client['name']}; vperfcheck needs it for S3")
+    mp = str((ctx.get("mount") or {}).get("mount_point") or "")
+    if mp and "${" not in mp and install.startswith(mp.rstrip("/") + "/"):
+        for h in hosts:
+            if h.status != "connected":
+                out.append(f"{h.client['name']}'s console is not connected")
+                continue
+            rc, _ = await vpc._sh(h, f"mountpoint -q {q(mp)}")
+            if rc != 0:
+                out.append(f"{h.client['name']} has not mounted {mp}, where vperfcheck is installed (Network and mounts)")
+    async for e in vpc.trust_test(coord, hosts):
+        if e.get("status") == "failed":
+            out.append(f"{e.get('label', 'a machine')}: no SSH sign-in without a password (Set up SSH trust)")
+    return out
+
+
+async def _plan_vpc_goal(coord_sid: str, host_sids: list[str], mode: str, folder: str, profile: str, tm: str,
+                         prep: str) -> dict:
+    """One vperfcheck run for one plan goal: one profile, the goal's time, the plan's folder on the mount."""
+    try:
+        return await _vperfcheck_run(VpcIn(coordinator=coord_sid, hosts=host_sids, mode=mode, dir=folder or None,
+                                           tests=[profile], prep_mode=prep, time=tm, noloop=False))
+    except HTTPException as e:
+        raise RuntimeError(str(e.detail)) from None
+
+
 async def _plan_stop_vperfcheck(coord_sid: str, host_sids: list[str]) -> dict:
     return await vperfcheck_stop(VpcIn(coordinator=coord_sid, hosts=host_sids))
 
@@ -3408,6 +3460,7 @@ def _runner() -> plansm.PlanRunner:
             "start_group": lambda g, sids: state.sessions.start_run(
                 state.cfg, g, sids, _ctx_for, _masked_vars(state.provisioner.effective_vars(state.cfg, state.vars))),
             "vperfcheck": _plan_vperfcheck, "sessions_for": lambda names: _wb()._sessions_for(names),
+            "vpc_ready": _plan_vpc_ready, "vpc_goal": _plan_vpc_goal,
             "stop_run": _plan_stop_run, "stop_vperfcheck": _plan_stop_vperfcheck,
             "mount_point": lambda sec: (lambda v: v if v and "${" not in v else "")(
                 str((state.cfg.get(sec) or {}).get("mount_point") or ""))})
@@ -3741,14 +3794,14 @@ def v2_runbook(run_id: str = "", best: bool = False, format: str = "json"):
                              if f["mount_src"] == "log" or f["setup_src"] == "log"}),
             "not_recorded": sorted({f"{rbm.PROTOS.get(g['protocol'])} {rbm.AREAS.get(g['area'])}" for _, g, f in items
                                     if (g["protocol"] in ("nfs3", "nfs4") and (not f["mounts"] or not f["ra"]))
-                                    or (f["tool"] != "fio" and not f["port"])})}
+                                    or (f["tool"] == "elbencho" and not f["port"])})}
 
 
 @app.get("/api/v2/plans")
 def v2_plans() -> dict:
     store = _plan_store()
     return {"plans": store.load(), "deleted_plans": store.load_deleted(), "starters": plansm.STARTERS,
-            "running": _runner().view(), "ignored_settings": {"fio": plansm.FIO_IGNORES, "elbencho": []},
+            "running": _runner().view(), "ignored_settings": {"fio": plansm.FIO_IGNORES, "elbencho": [], "vperfcheck": plansm.VPC_IGNORES},
             "tools": list(plansm.TOOLS), "areas": {k: {"label": v[0], "unit": v[1]} for k, v in wbm.AREAS.items()},
             "protocols": wbm.PROTOS, "clients": [c.get("name") for c in state.cfg.get("clients") or []],
             "expected": get_expected()}

@@ -130,6 +130,16 @@ fio_plan = {"name": "E2E fio", "tool": "fio", "steps": {"env_check": False, "vpe
             "settings": {"clients": ["client-01", "client-02"]}}
 if not args.manual:
     plans.append(("fio", fio_plan, 400))
+# 2.1.25: vperfcheck as the plan's tool: one run of VAST's profile per goal, NFS and S3
+vpc_plan = {"name": "E2E vperfcheck", "tool": "vperfcheck", "steps": {"env_check": False, "vperfcheck": True},
+            "goals": [{"protocol": "nfs3", "area": "write_tp", "target": 8, "minutes": 1},
+                      {"protocol": "nfs3", "area": "read_iops", "target": 200000, "minutes": 1},
+                      {"protocol": "s3", "area": "read_tp", "target": 10, "minutes": 1}],
+            "settings": {"clients": ["client-01", "client-02"], "cooldown": {"round": 0, "rw": 0, "proto": 0}}}
+if not args.manual:
+    plans.append(("vperfcheck", vpc_plan, 400))
+bad = c.post("/api/v2/plans", json={"plan": {**vpc_plan, "goals": [{"protocol": "s3", "area": "write_iops", "target": 1, "minutes": 1}]}})
+ok(bad.status_code == 400 and "vperfcheck has no profile" in bad.text, "vperfcheck: a goal it has no profile for is refused")
 if not args.quick:
     elb_plan = {"name": "E2E elbencho", "tool": "elbencho", "steps": {"env_check": True, "vperfcheck": False},
                 "goals": [{"protocol": "nfs3", "area": "write_tp", "target": 8, "minutes": 2},
@@ -223,6 +233,15 @@ for tool, plan, limit in plans:
     ok(any(p["id"] == pid and p.get("runs") for p in stored), f"{tool} run kept in the plan's history")
     # 2.1.19: the runbook of this run: mounts, read-ahead and the kept commands, recorded with the run
     nfs_goals = [g for g in run.get("results") or [] if g["protocol"] in ("nfs3", "nfs4")]
+    if tool == "vperfcheck":
+        res = run.get("results") or []
+        ok([g.get("profile") for g in res] == ["file-write-bw", "file-read-iops", "s3-read-bw"]
+           and all("./vperfcheck.sh" in (g.get("command") or "") for g in res) and all(g.get("steady_rounds") == 1 for g in res),
+           f"vperfcheck: each goal is one run of its profile: {[(g.get('profile'), g.get('value')) for g in res]}")
+        ok(not any(s_["key"] == "vperfcheck" for s_ in run.get("steps") or []),
+           "vperfcheck: no separate health check step when vperfcheck is the tool")
+        ok(not c.get("/api/workbench", params={"since": 999999999}).json().get("ledger"),
+           "vperfcheck: the clients are restored after the run (nothing left in the ledger)")
     ok(nfs_goals and all(g.get("mounts") and all((m.get("command") or "").strip() and m.get("read_ahead_kb")
                                                  for m in g["mounts"].values()) for g in nfs_goals),
        f"{tool}: every NFS goal records each machine's mount command and read-ahead")
@@ -233,6 +252,22 @@ for tool, plan, limit in plans:
        and "read_ahead_kb" in txt and not rb.get("not_recorded") and not rb.get("older"),
        f"{tool}: the runbook has the recorded mount, read-ahead and commands ({rbr.status_code}, "
        f"not recorded: {rb.get('not_recorded')}, older: {rb.get('older')})")
+    if tool == "vperfcheck":
+        secs = txt.split("\n## ")[1:]
+        ok(all("./vperfcheck.sh" in x and "--prep auto" in x for x in secs if not x.startswith("Clean up"))
+           and "vperfcheck-s3.env" not in txt and "AWS_ENDPOINT_URL_S3" in txt and "elbencho --service" not in txt,
+           f"vperfcheck: every runbook section runs vperfcheck on its own, laying its files out first ({len(secs)} sections)")
+        rep_ = c.post("/api/reports/performance", json={"plan_runs": [run["run_id"]], "formats": ["pptx", "docx"],
+                                                        "cluster_metrics": False})
+        ok(rep_.status_code == 200 and len((rep_.json() or {}).get("files") or []) == 2,
+           f"vperfcheck: the PowerPoint and Word reports are made from its run ({rep_.status_code})")
+        # Stop during a goal: the run ends as stopped and the clients are restored
+        st2 = c.post(f"/api/v2/plans/{pid}/run", json={})
+        time.sleep(9)
+        c.post("/api/v2/plan-run/stop")
+        run2 = wait_run(200)
+        ok(run2.get("status") == "stopped" and not c.get("/api/workbench", params={"since": 999999999}).json().get("ledger"),
+           f"vperfcheck: Stop ends the run as stopped and restores the clients ({st2.status_code}, {run2.get('status')})")
     if tool.startswith("elbencho"):
         kept = [g.get("command") for g in run.get("results") or [] if g.get("command")]
         ok(kept and all(k in txt for k in kept) and "elbencho --service --port" in txt and "workbench.hosts" in txt

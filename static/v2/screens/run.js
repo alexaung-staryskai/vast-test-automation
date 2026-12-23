@@ -206,6 +206,8 @@
         ${active && cur.key === 'vperfcheck' ? h`<div class="tile"><b>${t('VAST\'s health check is running.')}</b> <a href="#/site/vperfcheck">${t('See its progress')}</a></div>` : ''}
         ${active && curRes && run.tool === 'fio' ? h`<div class="tile"><b>${t('fio runs for {0} on each machine at the same time.', V2.fmt.mins(curRes.minutes))}</b>
           <span class="small muted">${t('The result is added up over the machines when the run ends. Open "Watch a machine" to see fio working.')}</span></div>` : ''}
+        ${active && curRes && run.tool === 'vperfcheck' ? h`<div class="tile"><b>${t('vperfcheck runs its {0} profile for {1} on all machines at once.', curRes.profile || '', V2.fmt.mins(curRes.minutes))}</b>
+          <span class="small muted">${t('The first goal of each protocol lays the test files out first, which takes longer. The result shows when the run ends. Open "Watch a machine" and pick the first machine to see vperfcheck working.')}</span></div>` : ''}
         ${active && curRes && run.tool === 'elbencho' ? h`<section class="grid" aria-label="${t('Now')}">
           <div class="card"><span class="h">${t('Last round')}</span><span class="big">${lastDone ? V2.value(curRes.area, lastDone.value) : '–'}</span>
             <span class="small muted">${lastDone && curRes.target ? t('{0} % of the {1} goal', Math.round(lastDone.value / curRes.target * 100), V2.value(curRes.area, curRes.target)) : t('goal {0}', V2.value(curRes.area, curRes.target))}</span></div>
@@ -222,13 +224,16 @@
             <td class="small">${r.lat && r.lat.avg != null ? h`${V2.fmt.lat(r.lat.avg)} <span class="muted">${t('average')}</span><br>${V2.fmt.lat(r.lat.p99)} <span class="muted">p99</span>` : '–'}</td>
             <td>${r.best != null ? V2.value(r.area, r.best) : '–'}</td><td>${goalPill(r)}${r.error ? h`<div class="small" style="color:var(--red)">${V2.errorHtml(r.error)}</div>` : ''}</td><td class="small">${V2.tmsg(r.limit || '')}</td>
             <td>${r.status === 'done' ? h`<a href="${goalLink(run, r)}">${t('Result')}</a>` : ''}</td></tr>`)}</tbody></table>
-          <p class="small muted">${run.tool === 'fio' ? t('fio result: the timed fio run of each machine, added up over the machines.') : t('Steady result: the middle (median) of the rounds that used the best settings, so one lucky round does not decide the outcome.')}</p></section>` : ''}
+          <p class="small muted">${run.tool === 'fio' ? t('fio result: the timed fio run of each machine, added up over the machines.')
+            : run.tool === 'vperfcheck' ? t('vperfcheck result: one run of VAST\'s standard profile, the total of all machines as vperfcheck reports it.')
+            : t('Steady result: the middle (median) of the rounds that used the best settings, so one lucky round does not decide the outcome.')}</p></section>` : ''}
         ${goalsStep.detail && !active ? h`<p class="small muted">${goalsStep.detail}</p>` : ''}`);
 
       // why lines and rounds
       const why = st.events.filter((e) => e.t >= started - 5 && /^Why · /.test(e.msg)).slice(-60).reverse();
       V2.set($('#rwhy', main), why.length ? h`${why.map((e) => h`<div class="why"><span class="small muted mono">${timeOf(e.t)}</span> ${V2.tmsg(e.msg.replace(/^Why · /, ''))}</div>`)}`
-        : h`<div class="small muted">${run.tool === 'fio' ? t('fio goals run with fixed settings, so there are no tuning steps to explain.') : t('The reasons appear here as the tuner changes threads, queue depth and block size.')}</div>`);
+        : h`<div class="small muted">${run.tool === 'fio' ? t('fio goals run with fixed settings, so there are no tuning steps to explain.')
+          : run.tool === 'vperfcheck' ? t('vperfcheck runs VAST\'s profiles as they are, so there are no tuning steps to explain.') : t('The reasons appear here as the tuner changes threads, queue depth and block size.')}</div>`);
       $('#rnrounds', main).textContent = rounds.length ? '· ' + rounds.length : '';
       V2.set($('#rrounds', main), rounds.length ? h`<table><thead><tr><th>#</th><th>${t('Protocol')}</th><th>${t('Area')}</th><th>${t('Threads')}</th><th>${t('Queue depth')}</th><th>${t('Block')}</th><th>${t('Result')}</th><th>${t('Latency average')}</th><th>p99</th><th>${t('vs goal')}</th><th>${t('Limited by')}</th></tr></thead><tbody>
         ${rounds.map((r) => { const pct = r.value != null && r.target ? Math.round(r.value / r.target * 100) : null; const c = r.cfg || {}; return h`<tr class="${r.kind === 'baseline' ? 'rd-base' : ''}"><td class="muted">${r.n}</td><td>${V2.protoLabel(r.proto)}${V2.roundMarks(r)}</td><td>${r.area === 'dataset' ? t('dataset (write)') : t(V2.areaLabel(r.area))}</td>
@@ -364,7 +369,7 @@
             <div class="small muted">${t('Limited by the {0}.', V2.tmsg(r.limit) || '–')} ${(r.caps || []).map((c) => c.name + ' ' + V2.fmt.gbs(c.gbs)).join(' · ')}</div></span></div>`)}
           <p class="small muted">${t('Realistic = the lowest ceiling: the machines\' network cards, the cluster\'s front-end network, the expected performance and any QoS limit. To show the cluster\'s own limit, add machines.')}</p>
           <button class="btn" data-act="realistic">${t('Use realistic goals')}</button></section>` : ''}
-        ${wb.plan && (wb.plan.steps || []).length && plan && plan.tool !== 'fio' ? h`<details class="tile"><summary class="h" style="cursor:pointer">${t('What the test will do')}</summary>
+        ${wb.plan && (wb.plan.steps || []).length && plan && plan.tool === 'elbencho' ? h`<details class="tile"><summary class="h" style="cursor:pointer">${t('What the test will do')}</summary>
           <table><tbody>${wb.plan.steps.map((s, i) => h`<tr><td class="muted">${i + 1}</td><td>${s.what}</td><td class="mono small adv-only">${s.detail || ''}</td></tr>`)}</tbody></table>
           <ul class="small muted">${(wb.plan.notes || []).map((n) => h`<li>${n}</li>`)}</ul></details>` : ''}` : (!checking ? h`<div class="empty">${t('No check has run yet for this site.')} <div style="margin-top:12px"><button class="btn" data-act="check" ${busyNow ? V2.raw('disabled') : ''}>${t('Run environment check')}</button></div></div>` : '')}
         <div class="tile"><h2 class="h">${t('After the plan')}</h2><p class="small" style="margin:0">${t('The app puts the machines back the way it found them: test data removed, read-ahead restored, its own mounts removed. You can stop at any time and the same clean-up runs.')}</p></div>

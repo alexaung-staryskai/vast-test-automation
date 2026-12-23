@@ -31,11 +31,13 @@ from typing import Any, Callable
 import yaml
 
 from . import fio as fiom
+from . import testfiles as tf
 from . import workbench as wbm
 
 AREAS = wbm.AREAS
 PROTOS = wbm.PROTOS
-TOOLS = ("elbencho", "fio")
+TOOLS = ("elbencho", "fio", "vperfcheck")
+FIXED_TOOLS = ("fio", "vperfcheck")   # no tuning and no rounds: one figure per goal
 MAX_RUNS_KEPT = 20
 MAX_DELETED_KEPT = 50          # deleted plans whose runs stay for Results
 NAME_RE = re.compile(r"^[^\x00-\x1f<>]{1,80}$")
@@ -44,6 +46,11 @@ RUNNING_MSG = "A test plan is running. Stop it on the Live run screen first."
 # writes fragment the files that the big reads use)
 FIO_ORDER = ("write_tp", "read_tp", "read_iops", "write_iops")
 FIO_IGNORES = [f"settings.{k}" for k in fiom.IGNORED_SETTINGS]   # plan settings a fio plan does not use
+# vperfcheck (2.1.25): VAST's own standard profiles, one per goal. S3 has no write IOPS profile.
+VPC_PROFILE = {("file", "write_tp"): "file-write-bw", ("file", "read_tp"): "file-read-bw",
+               ("file", "write_iops"): "file-write-iops", ("file", "read_iops"): "file-read-iops",
+               ("s3", "write_tp"): "s3-write-bw", ("s3", "read_tp"): "s3-read-bw", ("s3", "read_iops"): "s3-read-iops"}
+VPC_IGNORES = ["settings.round_seconds", "settings.elbencho", "settings.nfs3.spread_ab", "settings.s3.bucket"]
 FIO_ROUNDS = 3                 # fio: each goal's time is split into this many timed runs; the figure is their median
 START_LEAD_S = 8               # fio: every client waits for the same start second, this far ahead
 
@@ -54,6 +61,11 @@ class Stopped(Exception):
 
 _TRUE = {"true", "yes", "on", "1"}
 _FALSE = {"false", "no", "off", "0", ""}
+
+
+def vpc_profile(proto: str, area: str) -> str | None:
+    """The vperfcheck profile that measures this goal, or None when vperfcheck has none."""
+    return VPC_PROFILE.get(("s3" if proto == "s3" else "file", area))
 
 
 def strict_bool(v: Any, what: str) -> bool:
@@ -112,7 +124,7 @@ def validate(raw: dict, expected: dict | None = None) -> dict:
     p["note"] = str(raw.get("note") or "").strip()[:300]
     tool = str(raw.get("tool") or "elbencho")
     if tool not in TOOLS:
-        errs.append("Tool: elbencho or fio")
+        errs.append("Tool: elbencho, fio or vperfcheck")
     p["tool"] = tool
     st = raw.get("steps") or {}
     if not isinstance(st, dict):
@@ -125,6 +137,8 @@ def validate(raw: dict, expected: dict | None = None) -> dict:
         except ValueError as e:
             errs.append(str(e))
             p["steps"][k] = dflt
+    if tool == "vperfcheck":
+        p["steps"]["vperfcheck"] = False     # the goals are vperfcheck runs: no separate health check step
     if not isinstance(raw.get("goals") or [], list):
         errs.append("Goals: a list of goals")
         raw = {**raw, "goals": []}
@@ -147,6 +161,8 @@ def validate(raw: dict, expected: dict | None = None) -> dict:
         seen.add((proto, area))
         if tool == "fio" and proto == "s3":
             errs.append(f"{where}: fio does not test S3 - use elbencho for S3 goals")
+        if tool == "vperfcheck" and not vpc_profile(proto, area):
+            errs.append(f"{where}: vperfcheck has no profile for {goal_name(g)} - use elbencho for that goal")
         label, u = AREAS[area]
         tgt = g.get("target")
         if tgt in (None, "") and expected and area in ("read_tp", "write_tp"):
@@ -298,7 +314,7 @@ def check_advice_input(plan: Any) -> dict:
                 except ValueError as e:
                     errs.append(str(e))
     if plan.get("tool") not in (None, "") and plan.get("tool") not in TOOLS:
-        errs.append("plan.tool: elbencho or fio")
+        errs.append("plan.tool: elbencho, fio or vperfcheck")
     if errs:
         raise ValueError("\n".join(errs))
     return plan
@@ -585,6 +601,8 @@ class PlanRunner:
                     "error": "", "log": [], "notes": []}
         if plan["tool"] == "fio":
             self.run["ignored_settings"] = list(FIO_IGNORES)
+        elif plan["tool"] == "vperfcheck":
+            self.run["ignored_settings"] = list(VPC_IGNORES)
         self._stop = False
         self._cur = None
         self._stop_stage = {}
@@ -746,6 +764,8 @@ class PlanRunner:
             self._step("goals", "running")
             if plan["tool"] == "elbencho":
                 await self._elbencho(settings)
+            elif plan["tool"] == "vperfcheck":
+                await self._vpc(plan, goals)
             else:
                 await self._fio(plan, goals, settings)
             if self._stop:
@@ -998,21 +1018,131 @@ class PlanRunner:
                                           + (" - target reached" if r["reached"] else " - below target")
                                           if got else f"gave no figure: {r.get('error', '')}"))
 
-    async def _fio_cleanup(self, proto: str, mp: str, folder: str, sids: list[str]) -> None:
+    # ------------------------------------------------------------ vperfcheck as the plan's tool (2.1.25)
+
+    async def _vpc(self, plan: dict, goals: list[dict]) -> None:
+        """vperfcheck goals: check that vperfcheck is ready (installed, jq, SSH trust), then protocol by protocol:
+        NFS mounts the view with the plan's settings (as fio does), then each goal is one vperfcheck run of the
+        goal's profile for the goal's minutes, on every machine at once (vperfcheck's own distributed elbencho).
+        The first run of a protocol lays the dataset out (--prep auto); the next ones reuse it (--prep keep).
+        NFS test files are deleted and the clients restored at the end; S3 objects stay under vperfcheck's prefix."""
+        wb = self.d["wb"]()
+        names = plan["settings"]["clients"]
+        sessions, missing = self.d["sessions_for"](names)
+        if missing or not sessions:
+            raise RuntimeError(f"Open the consoles of {', '.join(missing) or 'the clients'} first (Machines and software)")
+        coord, hosts = sessions[0].id, [x.id for x in sessions]
+        protos = list(dict.fromkeys(g["protocol"] for g in goals))
+        self._say(f"vperfcheck: checking that it is ready on {names[0]} (installed, jq, SSH trust to every machine)")
+        problems = await self.d["vpc_ready"](coord, hosts, "s3" in protos)
+        if problems:
+            for r in self.run["results"]:
+                r.update(status="failed", error="vperfcheck is not ready")
+            raise RuntimeError("vperfcheck is not ready: " + "; ".join(problems)
+                               + ". Set it up on Live run > VAST health check (vperfcheck): Install vperfcheck and "
+                                 "Set up SSH trust, then run the plan again")
+        self._say("vperfcheck: ready")
+        cd = plan["settings"].get("cooldown") or {}
+        ordered = [g for p in protos for a in FIO_ORDER for g in goals if g["protocol"] == p and g["area"] == a]
+        first = True
+        for pi, proto in enumerate(protos):
+            if self._stop:
+                break
+            if pi:
+                await self._cool(cd.get("proto"), "between protocols")
+            mp = folder = ""
+            try:
+                if proto != "s3":
+                    mp = plan["settings"][proto]["path"]
+                    folder = f"{tf.data_dir(mp, proto)}/vperfcheck"
+                    self._say(f"{PROTOS[proto]}: mounting {mp} on {len(sessions)} client(s) with the plan's settings")
+                    await wb._prepare_nfs(proto, sessions)
+                prep = "auto"
+                for g in [x for x in ordered if x["protocol"] == proto]:
+                    if self._stop:
+                        break
+                    if not first:
+                        await self._cool(cd.get("round"), "between goals")
+                    first = False
+                    r = next(x for x in self.run["results"] if x["goal_id"] == g["id"])
+                    await self._vpc_goal(g, r, proto, folder, prep, coord, hosts)
+                    if r.get("status") == "done":
+                        prep = "keep"         # the dataset is laid out: the next profiles reuse it
+            except Stopped:
+                raise
+            except Exception as e:  # noqa: BLE001 - one protocol failing doesn't stop the others
+                for r in self.run["results"]:
+                    if r["protocol"] == proto and r["status"] in ("pending", "running"):
+                        r.update(status="failed", error=str(e))
+                self._note(f"{PROTOS[proto]}: {e}")
+            finally:
+                if proto != "s3" and mp:
+                    await self._fio_cleanup(proto, mp, folder, [coord], what="vperfcheck")
+        if "s3" in protos:
+            self._note("S3: vperfcheck's test objects stay in the bucket under its prefix (vperfcheck by default), "
+                       "so the next vperfcheck S3 run can reuse them")
+
+    async def _vpc_goal(self, g: dict, r: dict, proto: str, folder: str, prep: str, coord: str, hosts: list[str]) -> None:
+        prof = vpc_profile(proto, g["area"])
+        minutes = max(0.5, float(g["minutes"]))
+        tm = f"{int(round(minutes * 60))}s"
+        r.update(status="running", started=now_iso(), profile=prof)
+        self._say(f"vperfcheck: {g['name']} - profile {prof} for {tm} on {len(hosts)} machine(s)"
+                  + (", laying the dataset out first" if prep == "auto" else ""))
+        run = await self.d["vpc_goal"](coord, hosts, "s3" if proto == "s3" else "file", folder, prof, tm, prep)
+        rid = run["run_id"]
+        r["run_id"] = rid
+        self._cur = {"kind": "vperfcheck", "run_id": rid, "sids": [coord], "coord": coord, "hosts": hosts}
+        try:
+            if self._stop:
+                await self.stop_current()
+            await self._wait(lambda: self.d["runs"]().get(rid, {}).get("status") != "running")
+        finally:
+            self._cur = None
+        if self._stop:
+            raise Stopped()
+        vr = self.d["runs"]().get(rid) or {}
+        info = vr.get("vperfcheck") or {}
+        r["command"] = info.get("command") or ""
+        rows = [x for x in vr.get("summary") or [] if x.get("profile") == prof]
+        row = rows[-1] if rows else None
+        tot = (row or {}).get("totals_last_done") or {}
+        val = None
+        if g["area"].endswith("_tp") and tot.get("Throughput MiB/s") is not None:
+            val = round(float(tot["Throughput MiB/s"]) * 1048576 / 1e9, 2)
+        elif g["area"].endswith("_iops") and tot.get("IOPS") is not None:
+            val = round(float(tot["IOPS"]))
+        if val is None:
+            err = next((c.get("error") or (c.get("output") or "")[-300:] for cl in vr.get("clients") or []
+                        for c in cl.get("commands") or [] if c.get("exit_code") not in (0, None) or c.get("error")), "")
+            r.update(status="failed", error=f"vperfcheck gave no result for {prof}" + (f": {err.strip()}" if err else
+                                                                                      " - see Logs for its output"))
+            self._say(f"vperfcheck: {g['name']} not measured: {r['error']}")
+            return
+        if proto != "s3":
+            r["mounts"] = copy.deepcopy((getattr(self.d["wb"](), "mounts", None) or {}).get(proto)) or None
+        bs = (row or {}).get("block_size")
+        r.update(status="done", value=val, best=None, steady_rounds=1, finished=now_iso(),
+                 reached=(val >= float(r["target"])) if r.get("target") else None,
+                 settings={"threads": int((row or {}).get("threads") or 0) or None, "block": _bytes_txt(bs)},
+                 lat=(row or {}).get("lat"))
+        self._say(f"vperfcheck: {g['name']}: {val:g} {r['unit']}")
+
+    async def _fio_cleanup(self, proto: str, mp: str, folder: str, sids: list[str], what: str = "fio") -> None:
         """Always: delete the fio files, then undo the mount and read-ahead (also after a failure or Stop)."""
         wb = self.d["wb"]()
-        self._say(f"{PROTOS[proto]}: deleting the fio test files and restoring the clients")
+        self._say(f"{PROTOS[proto]}: deleting the {what} test files and restoring the clients")
         try:
-            run = self.d["start_group"]({"id": "fio-cleanup", "label": "fio delete the test files", "sudo": True,
+            run = self.d["start_group"]({"id": f"{what}-cleanup", "label": f"{what} delete the test files", "sudo": True,
                                          "commands": [{"run": self._mounted(mp) + fiom.cleanup_command(folder),
-                                                       "display": f"fio: delete the test files ({folder})"}],
+                                                       "display": f"{what}: delete the test files ({folder})"}],
                                          "delay_between_commands_seconds": 0, "command_timeout_seconds": 3600}, sids)
             rid = run["run_id"]
             await self._wait(lambda: self.d["runs"]().get(rid, {}).get("status") != "running", 3700)
             if (self.d["runs"]().get(rid) or {}).get("status") != "done":
-                self._note(f"{PROTOS[proto]}: some fio test files may be left in {folder} - see the console")
+                self._note(f"{PROTOS[proto]}: some {what} test files may be left in {folder} - see the console")
         except Exception as e:  # noqa: BLE001
-            self._note(f"{PROTOS[proto]}: the fio test files were not deleted ({e}) - the restore below deletes the "
+            self._note(f"{PROTOS[proto]}: the {what} test files were not deleted ({e}) - the restore below deletes the "
                        f"test folder")
         try:
             await wb._restore(lambda e, p=proto: e.get("proto") == p)
@@ -1023,6 +1153,18 @@ class PlanRunner:
 
 
 # ---------------------------------------------------------------- reports
+
+def _bytes_txt(b: Any) -> str | None:
+    """1048576 -> "1m", 4096 -> "4k" (the way elbencho writes block sizes)."""
+    try:
+        n = int(float(b))
+    except (TypeError, ValueError):
+        return None
+    for unit, size in (("g", 1024 ** 3), ("m", 1024 ** 2), ("k", 1024)):
+        if n and n % size == 0:
+            return f"{n // size}{unit}"
+    return str(n) if n else None
+
 
 def _block_bytes(b: Any, default: int) -> int:
     m = re.fullmatch(r"(\d+)([kmg]?)", str(b or "").strip().lower())

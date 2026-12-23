@@ -684,9 +684,10 @@ tr.rs-steady td:first-child{box-shadow:inset 3px 0 0 var(--cyan)}
           <dt>${t('Tool')}</dt><dd>${run.tool || '–'}</dd>
           <dt>${t('Machines')}</dt><dd id="grClients">${(plan && plan.settings && plan.settings.clients || []).join(', ') || '–'}</dd>
           <dt>${t('Protocol')}</dt><dd>${V2.protoLabel(r.protocol)}</dd>
+          ${r.profile ? h`<dt>${t('vperfcheck profile')}</dt><dd class="mono">${r.profile}</dd>` : ''}
           ${plan && plan.settings && plan.settings[r.protocol] && r.protocol !== 's3' && run.tool !== 'fio' ? h`<dt>${t('Connections per mount (nconnect)')}</dt><dd>${plan.settings[r.protocol].nconnect != null && plan.settings[r.protocol].nconnect !== '' ? plan.settings[r.protocol].nconnect : t('as in the mount settings')}</dd>
             <dt>${t('Read-ahead')}</dt><dd>${plan.settings[r.protocol].read_ahead_kb != null && plan.settings[r.protocol].read_ahead_kb !== '' ? t('{0} KiB', plan.settings[r.protocol].read_ahead_kb) : t('as in the mount settings')}</dd>` : ''}
-          <dt>${t('Best settings found')}</dt><dd>${cfgText(r.settings)}</dd>
+          <dt>${run.tool === 'vperfcheck' ? t('Settings of the profile') : t('Best settings found')}</dt><dd>${cfgText(r.settings)}</dd>
           <dt>${t('Time for the goal')}</dt><dd>${V2.fmt.mins(r.minutes)}${plan && plan.settings && run.tool === 'elbencho' ? ' · ' + t('rounds of {0} s', plan.settings.round_seconds) : ''}</dd>
           <dt>${t('Run')}</dt><dd>${when(run.started)}<span class="mono small adv-only"> · ${run.run_id}</span></dd>
           ${r.run_id ? h`<dt>${t('Result file')}</dt><dd><a href="/api/results/${encodeURIComponent(r.run_id + '.json')}" download>${r.run_id}.json</a> · <a href="/api/results/${encodeURIComponent(r.run_id + '.txt')}" download>${r.run_id}.txt</a></dd>` : ''}
@@ -726,6 +727,7 @@ tr.rs-steady td:first-child{box-shadow:inset 3px 0 0 var(--cyan)}
     } else {
       V2.set(box, h`<p class="muted" style="margin:0">${run.tool === 'fio'
         ? t('fio runs each goal once with fixed settings, so there are no tuning rounds. The figure is the fio result summed over the machines.')
+        : run.tool === 'vperfcheck' ? t('vperfcheck runs VAST\'s standard profile once for each goal, so there are no tuning rounds. The figure is the total of all machines, as vperfcheck reports it.')
         : r.status === 'done' ? (r.rounds == null ? t('The single rounds of this run are no longer kept (they are in the results folder only until the logs are cleaned up). The plan record keeps the summary above.') : V2.plural(r.rounds, 'The single rounds of this run are no longer kept (they are in the results folder only until the logs are cleaned up). The plan record keeps the summary above: {0} round was run.', 'The single rounds of this run are no longer kept (they are in the results folder only until the logs are cleaned up). The plan record keeps the summary above: {0} rounds were run.'))
           : t('No rounds were run for this goal.')}</p>`);
     }
@@ -734,6 +736,7 @@ tr.rs-steady td:first-child{box-shadow:inset 3px 0 0 var(--cyan)}
     V2.set(why, rd.whys.length ? h`<div class="rs-why">${rd.whys.map((w) => h`<div class="why"><b>${t('After round {0}:', w.n)}</b> ${V2.tmsg(w.msg)}</div>`)}</div>
         <p class="small muted">${t('A setting is kept only when it gives at least 3% more; smaller gains are not worth the extra load.')}</p>`
       : h`<p style="margin:0" class="muted">${run.tool === 'fio' ? t('fio does not tune, so there are no reasons to show.')
+        : run.tool === 'vperfcheck' ? t('vperfcheck does not tune, so there are no reasons to show.')
         : t('The tuner keeps its reasons only for its latest run. Run the goal again to see them here.')}</p>`);
     /* latency, machines */
     const ff = fileFacts(file, r);
@@ -784,11 +787,12 @@ tr.rs-steady td:first-child{box-shadow:inset 3px 0 0 var(--cyan)}
         <section class="tile" aria-labelledby="rpInH"><h2 id="rpInH" style="margin-bottom:6px">${t('1 · What goes in')}</h2>
           <p class="small muted" style="margin-top:0">${t('Each plan run adds the round with the best settings for each goal it measured. The newest run of each plan is ticked.')}</p>
           <div id="rpRuns">${runs.length ? runs.map((x) => { const res = (x.run.results || []).filter((r) => r.status === 'done'), ids = filesOf(x, false);
-            const fio = x.run.tool === 'fio';
+            const fio = x.run.tool === 'fio', vpcRun = x.run.tool === 'vperfcheck';
             return h`<label class="rs-pick"><input type="checkbox" data-run="${x.run.run_id}" ${latestIds.has(x.run.run_id) ? 'checked' : ''}>
               <span><b>${planName(x)}</b> ${runPill(x.run.status)} <span class="small muted">${when(x.run.started)}</span>
               <span class="small muted" style="display:block">${V2.plural((x.run.results || []).length, '{1} of {0} goal met', '{1} of {0} goals met', res.filter((r) => r.reached).length)} · ${res.map(gname).join(', ')}</span>
-              ${!ids.length ? h`<span class="small muted" style="display:block">${fio ? t('fio run: the report shows its result for each goal, without tuning rounds or round charts.') : t('The result files of this run are no longer in the results folder: the report shows its steady figures only.')}</span>` : ''}</span></label>`; })
+              ${!ids.length ? h`<span class="small muted" style="display:block">${fio ? t('fio run: the report shows its result for each goal, without tuning rounds or round charts.')
+                : vpcRun ? t('vperfcheck run: the report shows its result for each goal, without tuning rounds or round charts.') : t('The result files of this run are no longer in the results folder: the report shows its steady figures only.')}</span>` : ''}</span></label>`; })
             : h`<div class="empty">${t('No plan has measured a goal yet.')} <a class="btn sm" href="#/site/plans">${t('Open test plans')}</a></div>`}</div>
           <label class="rs-pick"><input type="checkbox" id="rpEvery"><span>${t('Also add every tuning round of these runs')}<span class="small muted" style="display:block">${t('Many more pages; useful as an appendix for engineers.')}</span></span></label>
           ${others.length ? h`<details style="margin-top:10px"><summary>${t('Other runs ({0}): consoles and vperfcheck', others.length)}</summary>

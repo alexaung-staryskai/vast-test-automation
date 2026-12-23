@@ -1,4 +1,4 @@
-/* VAST Test Bench v2: test plans. A site keeps several plans; a plan picks a tool (elbencho or fio), optional steps
+/* VAST Test Bench v2: test plans. A site keeps several plans; a plan picks a tool (elbencho, fio or vperfcheck), optional steps
    (environment check, vperfcheck) and goals (protocol + test area + target + minutes).
    Routes: /site/plans, /site/plans/new, /site/plan/:id, /site/plan/:id/suggest */
 (function () {
@@ -16,22 +16,38 @@
   const FIO_IN_REPORTS = true;   // POST /api/reports/performance takes plan_runs (fio and elbencho)
   /* plan settings fio does not use: from GET /api/v2/plans (ignored_settings.fio), else app/fio.py IGNORED_SETTINGS */
   let fioIgnores = ['settings.round_seconds', 'settings.s3.bucket'];
-  const fioIgnored = (path) => fioIgnores.some((x) => path === x || path.startsWith(x + '.'));
+  /* 2.1.25: vperfcheck runs VAST's profiles as they are: no rounds, no elbencho settings */
+  let vpcIgnores = ['settings.round_seconds', 'settings.elbencho', 'settings.nfs3.spread_ab', 'settings.s3.bucket'];
+  const fioIgnored = (path, tool) => (tool === 'vperfcheck' ? vpcIgnores : fioIgnores).some((x) => path === x || path.startsWith(x + '.'));
+  /* fio and vperfcheck don't tune: one figure per goal, no rounds */
+  const FIXED = (tool) => tool === 'fio' || tool === 'vperfcheck';
+  const VPC_PROFILE = { 'file:write_tp': 'file-write-bw', 'file:read_tp': 'file-read-bw', 'file:write_iops': 'file-write-iops', 'file:read_iops': 'file-read-iops',
+    's3:write_tp': 's3-write-bw', 's3:read_tp': 's3-read-bw', 's3:read_iops': 's3-read-iops' };
+  const vpcProfile = (g) => VPC_PROFILE[(g.protocol === 's3' ? 's3' : 'file') + ':' + g.area] || '';
   const fioFacts = () => h`<div class="why" style="margin-top:10px"><b>${t('What fio results can and cannot do')}</b>
     <ul class="small" style="margin:6px 0 0;padding-left:18px">
       <li>${t('fio runs each goal once with fixed settings. It does not tune, so there are no rounds, no spread and no "what held it back".')}</li>
       <li>${t('The figure is the sum of every machine\'s fio result. It shows in Results and on the Goal result screen.')}</li>
       <li>${FIO_IN_REPORTS ? t('fio results go in the PowerPoint and Word report as one figure per goal, without round charts.') : t('fio results cannot go in the PowerPoint or Word report yet. Use elbencho for goals you need in the report.')}</li>
       <li>${t('fio cannot test S3.')}</li></ul></div>`;
+  const vpcFacts = () => h`<div class="why" style="margin-top:10px"><b>${t('What vperfcheck results can and cannot do')}</b>
+    <ul class="small" style="margin:6px 0 0;padding-left:18px">
+      <li>${t('vperfcheck is VAST\'s own test. Each goal runs one of its standard profiles: file-write-bw, file-read-bw, file-write-iops and file-read-iops for NFS, and s3-write-bw, s3-read-bw and s3-read-iops for S3.')}</li>
+      <li>${t('It does not tune, so there are no rounds, no spread and no "what held it back". The figure is the total of all machines, as vperfcheck reports it.')}</li>
+      <li>${t('Each goal\'s minutes become vperfcheck\'s run time for that profile. The first goal of each protocol also lays the test files out first, which adds time that the estimate does not show.')}</li>
+      <li>${t('The profile sets the threads and block size, so the plan\'s round length and elbencho settings are not used.')}</li>
+      <li>${t('It needs vperfcheck installed and SSH trust from the first machine to the others. The plan checks both first and says what is missing. Set them up on the VAST health check screen.')}</li>
+      <li>${t('Results go in Results, on the Goal result screen and in the reports as one figure per goal.')}</li></ul></div>`;
   /* tuning rounds a goal's minutes buy: the workbench's clock stops during cool-downs, so they add time outside the minutes */
   const roundsFor = (plan, g) => Math.max(1, Math.floor((+g.minutes || 0) * 60 / Math.max(15, +(plan.settings && plan.settings.round_seconds) || 60)));
-  const toolHint = () => t('elbencho runs every machine as one test, tunes itself round by round and also tests S3. fio is the widely known Linux tool: each machine runs a fixed fio job on its mount at the same time and the results are added up. fio cannot test S3.');
+  const toolHint = () => t('elbencho runs every machine as one test, tunes itself round by round and also tests S3. fio is the widely known Linux tool: each machine runs a fixed fio job on its mount at the same time and the results are added up. fio cannot test S3. vperfcheck is VAST\'s own health check: it runs VAST\'s standard profiles on every machine at once, with no tuning.');
   const areaHint = (a) => ({ read_tp: t('big files, 1 MiB and larger, read back'), write_tp: t('big files written in large blocks'),
     read_iops: t('small 4 KiB random reads'), write_iops: t('small 4 KiB random writes') })[a] || '';
 
   /* Why a goal can't run, or '' when it can. */
   function goalProblem(tool, g, all) {
     if (tool === 'fio' && g.protocol === 's3') return t('fio cannot test S3: use elbencho for S3 goals.');
+    if (tool === 'vperfcheck' && !vpcProfile(g)) return t('vperfcheck has no profile for this goal: use elbencho for it.');
     if (all && all.filter((x) => x.protocol === g.protocol && x.area === g.area).length > 1) return t('This goal is in the plan twice.');
     if (g.target === '' || g.target == null || !(+g.target > 0)) return t('Set a target.');
     const m = +g.minutes; if (!(m >= 1 && m <= 1440) || Math.round(m) !== m) return t('Time: 1 to 1440 whole minutes.');
@@ -41,7 +57,7 @@
   function estimate(plan) {
     let m = (plan.goals || []).reduce((a, g) => a + (+g.minutes || 0), 0);
     if (plan.steps && plan.steps.env_check) m += STEP_MIN.env_check;
-    if (plan.steps && plan.steps.vperfcheck) m += STEP_MIN.vperfcheck;
+    if (plan.steps && plan.steps.vperfcheck && plan.tool !== 'vperfcheck') m += STEP_MIN.vperfcheck;
     const cd = (plan.settings && plan.settings.cooldown) || { round: 0, rw: 30, proto: 30 };
     const goals = plan.goals || [];
     const protos = [...new Set(goals.map((g) => g.protocol))];
@@ -49,7 +65,7 @@
     for (const p of protos) {
       const gs = goals.filter((g) => g.protocol === p);
       if (gs.some((g) => /^write/.test(g.area)) && gs.some((g) => /^read/.test(g.area))) cool += +cd.rw || 0;
-      cool += (plan.tool === 'fio' ? Math.max(0, gs.length - 1) : gs.reduce((a, g) => a + roundsFor(plan, g), 0)) * (+cd.round || 0);
+      cool += (FIXED(plan.tool) ? Math.max(0, gs.length - 1) : gs.reduce((a, g) => a + roundsFor(plan, g), 0)) * (+cd.round || 0);
     }
     return Math.round(m + cool / 60 + abMinutes(plan));
   }
@@ -61,16 +77,17 @@
   /* the minutes the NFSv3 spread comparison adds (it does not use the goals' time) */
   function abMinutes(plan) {
     const s = plan.settings || {};
-    if (plan.tool === 'fio' || !(s.nfs3 && s.nfs3.spread_ab)) return 0;
+    if (FIXED(plan.tool) || !(s.nfs3 && s.nfs3.spread_ab)) return 0;
     const n = (plan.goals || []).filter((g) => g.protocol === 'nfs3').length;
     return n * AB_ROUNDS * ((+s.round_seconds || 60) + 10) / 60;
   }
   /* "One check first, then 3 goals. ..." without joining sentence parts */
   function planLead(plan) {
-    const checks = (plan.steps.env_check ? 1 : 0) + (plan.steps.vperfcheck ? 1 : 0), n = plan.goals.length;
+    const checks = (plan.steps.env_check ? 1 : 0) + (plan.steps.vperfcheck && plan.tool !== 'vperfcheck' ? 1 : 0), n = plan.goals.length;
     const first = checks === 2 ? V2.plural(n, 'Two checks first, then {0} goal.', 'Two checks first, then {0} goals.')
       : checks === 1 ? V2.plural(n, 'One check first, then {0} goal.', 'One check first, then {0} goals.') : V2.plural(n, '{0} goal.', '{0} goals.');
-    return first + ' ' + (plan.tool === 'fio' ? t('Each result is one timed fio run, added up over the machines.') : t('Each result is the steady middle of the rounds with the best settings.'));
+    return first + ' ' + (plan.tool === 'fio' ? t('Each result is one timed fio run, added up over the machines.')
+      : plan.tool === 'vperfcheck' ? t('Each result is one vperfcheck run of VAST\'s standard profile, for all machines together.') : t('Each result is the steady middle of the rounds with the best settings.'));
   }
   function lastRun(plan) { const r = plan.runs || []; return r.length ? r[r.length - 1] : null; }
   function goalOutcome(run, g) {
@@ -164,8 +181,9 @@
           <td><span style="display:flex;gap:6px;align-items:center"><input class="in" type="number" min="0" step="${u === 'IOPS' ? 1000 : 0.1}" data-g="target" value="${g.target == null ? '' : g.target}"
             style="width:120px" aria-label="${t('Target of goal {0} in {1}', i + 1, u)}" placeholder="${u === 'IOPS' ? '500000' : '20'}"><span class="muted">${u}</span></span></td>
           <td><input class="in" type="number" min="1" max="1440" step="1" data-g="minutes" value="${g.minutes}" style="width:80px" aria-label="${t('Minutes for goal {0}', i + 1)}">
-            ${plan.tool !== 'fio' && +g.minutes >= 1 ? h`<div class="small muted" data-rounds="${i}">${V2.plural(roundsFor(plan, g), 'about {0} round', 'about {0} rounds')}</div>` : ''}</td>
+            ${!FIXED(plan.tool) && +g.minutes >= 1 ? h`<div class="small muted" data-rounds="${i}">${V2.plural(roundsFor(plan, g), 'about {0} round', 'about {0} rounds')}</div>` : ''}</td>
           <td><button class="btn sm" data-act="del-goal" aria-label="${t('Remove goal {0}', i + 1)}">${t('Remove')}</button></td></tr>
+          ${plan.tool === 'vperfcheck' && vpcProfile(g) && !prob ? h`<tr><td colspan="5" style="border-top:0;padding-top:0" class="small muted">${t('vperfcheck profile: {0}', vpcProfile(g))}</td></tr>` : ''}
           ${prob ? h`<tr class="prob"><td colspan="5" style="border-top:0;padding-top:0"><span class="pill bad">${t('Fix')}</span> <span class="small">${prob}</span></td></tr>` : ''}`;
       })}</tbody></table>
       <div style="margin-top:10px"><button class="btn sm" data-act="add-goal">${t('Add a goal')}</button></div>`;
@@ -191,10 +209,11 @@
   function toolPicker(tool, name) {
     return h`<fieldset class="tool" style="border:0;padding:0;margin:0"><legend class="h">${t('Test tool')}</legend>
       <div class="grid2">${[['elbencho', t('Runs all machines as one test and tunes itself to reach the goal. Also tests S3. Recommended for newcomers.')],
-        ['fio', t('The widely known Linux tool. Each machine runs a fixed fio job at the same time; the results are added up. Cannot test S3.')]].map(([k, d]) =>
+        ['fio', t('The widely known Linux tool. Each machine runs a fixed fio job at the same time; the results are added up. Cannot test S3.')],
+        ['vperfcheck', t('VAST\'s own health check. Runs VAST\'s standard profile for each goal on all machines at once, with no tuning. Also tests S3.')]].map(([k, d]) =>
         h`<label class="card" style="flex-direction:row;gap:12px;cursor:pointer"><input type="radio" name="${name}" value="${k}" ${tool === k ? V2.raw('checked') : ''}>
           <span><b class="mono">${k}</b><br><span class="small muted">${d}</span></span></label>`)}</div>
-      <p class="small muted" style="margin:8px 0 0">${toolHint()}</p>${fioFacts()}</fieldset>`;
+      <p class="small muted" style="margin:8px 0 0">${toolHint()}</p>${tool === 'fio' ? fioFacts() : tool === 'vperfcheck' ? vpcFacts() : ''}</fieldset>`;
   }
   /* "A 10-minute goal gives about 10 rounds of 60 s" and what a steady figure needs */
   function roundsNote(plan) {
@@ -308,13 +327,14 @@
               : h`<div class="empty">${t('No machines on this site yet.')} <a href="#/site/machines">${t('Add machines')}</a></div>`}</fieldset>
           <fieldset style="border:0;padding:0;margin:14px 0 0"><legend class="h">${t('Checks at the start of the plan')}</legend>
             <label class="row" style="border:0"><input type="checkbox" id="penv" ${plan.steps.env_check ? V2.raw('checked') : ''}> ${t('Environment check')} <span class="small muted">${t('machines, network, mounts, space and tools; recommended so the results can be trusted')}</span></label>
-            <label class="row"><input type="checkbox" id="pvpc" ${plan.steps.vperfcheck ? V2.raw('checked') : ''}> ${t('VAST health check (vperfcheck)')} <span class="small muted">${t('VAST\'s own standard test, about 5 minutes; a baseline VAST support recognises')}</span></label></fieldset></section>
+            ${plan.tool !== 'vperfcheck' ? h`<label class="row"><input type="checkbox" id="pvpc" ${plan.steps.vperfcheck ? V2.raw('checked') : ''}> ${t('VAST health check (vperfcheck)')} <span class="small muted">${t('VAST\'s own standard test, about 5 minutes; a baseline VAST support recognises')}</span></label>`
+              : h`<p class="small muted" style="margin:6px 0 0">${t('vperfcheck is the test tool, so the separate VAST health check step is off.')}</p>`}</fieldset></section>
         <section class="tile"><h2 class="h">${t('3 · Goals')}</h2>
           <p class="small muted" style="margin-top:0">${t('A goal is met when the steady result (the middle of the rounds with the best settings) reaches the target. Throughput targets come from the expected figures of this site when set.')} ${V2.glossaryButton()}</p>
-          ${plan.tool !== 'fio' ? h`<p class="small muted">${roundsNote(plan)}</p>` : ''}
+          ${!FIXED(plan.tool) ? h`<p class="small muted">${roundsNote(plan)}</p>` : ''}
           <div id="goals">${goalsTable(plan)}</div></section>
         <div class="tile" style="display:flex;flex-wrap:wrap;gap:12px;align-items:center">
-          <span>${V2.plural((plan.steps.env_check ? 1 : 0) + (plan.steps.vperfcheck ? 1 : 0), '{0} check', '{0} checks')} · ${V2.plural(plan.goals.length, '{0} goal', '{0} goals')} · <b id="nestimate">${t('about {0}', V2.fmt.mins(estimate(plan)))}</b> <span class="small muted">${t('(estimate)')}</span></span>
+          <span>${V2.plural((plan.steps.env_check ? 1 : 0) + (plan.steps.vperfcheck && plan.tool !== 'vperfcheck' ? 1 : 0), '{0} check', '{0} checks')} · ${V2.plural(plan.goals.length, '{0} goal', '{0} goals')} · <b id="nestimate">${t('about {0}', V2.fmt.mins(estimate(plan)))}</b> <span class="small muted">${t('(estimate)')}</span></span>
           ${probs.length ? h`<span class="pill warn">${V2.plural(probs.length, '{0} goal to fix', '{0} goals to fix')}</span>` : ''}
           <span style="margin-left:auto;display:flex;gap:10px"><a class="btn" href="#/site/plans">${t('Cancel')}</a><button class="pri" id="create">${t('Create plan')}</button></span></div>` : ''}`);
     };
@@ -323,7 +343,7 @@
       plan.name = $('#pname', main).value.trim(); plan.note = $('#pnote', main).value.trim();
       const tl = $('input[name=ptool]:checked', main); if (tl) plan.tool = tl.value;
       plan.settings.clients = $$('.pcl:checked', main).map((x) => x.value);
-      plan.steps = { env_check: $('#penv', main).checked, vperfcheck: $('#pvpc', main).checked };
+      plan.steps = { env_check: $('#penv', main).checked, vperfcheck: plan.tool !== 'vperfcheck' && !!($('#pvpc', main) || {}).checked };
       readGoals(main, plan);
     };
     const draw2 = () => { const est = $('#nestimate', main); if (est) est.textContent = t('about {0}', V2.fmt.mins(estimate(plan))); };
@@ -358,6 +378,8 @@
       V2.get('/api/workbench?since=999999999&ssince=999999999', { quiet: true }).catch(() => null)]);
     const ign = (data.ignored_settings && data.ignored_settings.fio) || data.fio_ignores;
     if (Array.isArray(ign)) fioIgnores = ign.map((x) => (/^settings\./.test(x) ? x : 'settings.' + x));
+    const vign = data.ignored_settings && data.ignored_settings.vperfcheck;
+    if (Array.isArray(vign)) vpcIgnores = vign.map((x) => (/^settings\./.test(x) ? x : 'settings.' + x));
     const orig = data.plans.find((p) => p.id === params.id);
     if (!orig) { V2.set(main, h`<div class="empty"><h2>${t('This plan is not on this site')}</h2><a class="pri" href="#/site/plans">${t('Back to test plans')}</a></div>`); return; }
     lastPlan(orig.id);
@@ -508,8 +530,9 @@
         <section class="tile"><h2 class="h">${t('Steps before the goals')}</h2>
           <label class="row" style="border:0"><input type="checkbox" data-f="steps.env_check" ${plan.steps.env_check ? V2.raw('checked') : ''}> <b>${t('Environment check')}</b>
             <span class="small muted">${t('machines, network, mounts, space and tools; a failed check stops the plan before any test data is written')}</span> <a class="small" href="#/site/preflight">${t('Open')}</a></label>
-          <label class="row"><input type="checkbox" data-f="steps.vperfcheck" ${plan.steps.vperfcheck ? V2.raw('checked') : ''}> <b>${t('VAST health check (vperfcheck)')}</b>
-            <span class="small muted">${t('VAST\'s standard test from the first machine; about 5 minutes; needs SSH trust between the machines')}</span> <a class="small" href="#/site/vperfcheck">${t('Open')}</a></label></section>
+          ${plan.tool !== 'vperfcheck' ? h`<label class="row"><input type="checkbox" data-f="steps.vperfcheck" ${plan.steps.vperfcheck ? V2.raw('checked') : ''}> <b>${t('VAST health check (vperfcheck)')}</b>
+            <span class="small muted">${t('VAST\'s standard test from the first machine; about 5 minutes; needs SSH trust between the machines')}</span> <a class="small" href="#/site/vperfcheck">${t('Open')}</a></label>`
+            : h`<p class="small muted" style="margin:8px 0 0">${t('vperfcheck is the test tool, so the separate VAST health check step is off.')} <a href="#/site/vperfcheck">${t('Set up vperfcheck')}</a></p>`}</section>
         <section class="tile"><h2 class="h">${t('Goals')}</h2><div id="goals">${goalsTable(plan)}</div>
           ${lr ? h`<div class="small muted" style="margin-top:10px">${t('Last run {0}:', V2.fmt.when(lr.started))} ${plan.goals.map((g) => { const r = goalOutcome(lr, g); return r ? h`<span style="margin-right:12px">${V2.goalName(g)} ${outcomePill(r)}${r.value != null ? ' ' + V2.value(g.area, r.value) : ''} <a href="#/site/goal/${encodeURIComponent(plan.id)}/${encodeURIComponent(lr.run_id)}/${encodeURIComponent(r.goal_id)}">${t('Result')}</a></span>` : ''; })}</div>` : ''}
           ${plan.goals.length > 1 ? h`<div class="small muted" style="margin-top:10px">${t('Run one goal only:')} ${plan.goals.map((g, i) => g.id ? h`<button class="btn sm" data-act="run-one" data-gid="${g.id}" ${running ? V2.raw('disabled') : ''}>${V2.goalName(g)}</button> ` : '')}</div>` : ''}</section>
@@ -522,10 +545,10 @@
         <details class="tile" ${sessionStorage.getItem('vtb.v2.more') === '1' ? V2.raw('open') : ''} id="more"><summary class="h" style="cursor:pointer">${t('More settings')}</summary>
           <div class="form" style="margin-top:12px">
             <label class="fld" data-opt="settings.round_seconds">${t('Round length (seconds)')}<input class="in" type="number" min="15" max="3600" data-f="settings.round_seconds" value="${s.round_seconds}"><span class="hint">${t('Each tuning round runs this long; 60 s or more gives steady figures.')}</span><span class="hint" id="roundsNote">${roundsNote(plan)}</span></label>
-            <label class="fld" data-opt="settings.cooldown.round">${plan.tool === 'fio' ? t('Cool-down between goals (s)') : t('Cool-down between rounds (s)')}<input class="in" type="number" min="0" data-f="settings.cooldown.round" value="${num(s.cooldown && s.cooldown.round)}"></label>
+            <label class="fld" data-opt="settings.cooldown.round">${FIXED(plan.tool) ? t('Cool-down between goals (s)') : t('Cool-down between rounds (s)')}<input class="in" type="number" min="0" data-f="settings.cooldown.round" value="${num(s.cooldown && s.cooldown.round)}"></label>
             <label class="fld" data-opt="settings.cooldown.rw">${t('Cool-down from write to read (s)')}<input class="in" type="number" min="0" data-f="settings.cooldown.rw" value="${num(s.cooldown && s.cooldown.rw)}"><span class="hint">${t('Lets the cluster finish writing before reads are measured.')}</span></label>
             <label class="fld" data-opt="settings.cooldown.proto">${t('Cool-down between protocols (s)')}<input class="in" type="number" min="0" data-f="settings.cooldown.proto" value="${num(s.cooldown && s.cooldown.proto)}"></label>
-            ${plan.tool !== 'fio' ? h`<label class="fld" data-opt="settings.cooldown.settle_max">${t('Longest wait for the cluster to settle before reads (s)')}<input class="in" type="number" min="0" max="3600" data-f="settings.cooldown.settle_max" value="${num(s.cooldown && s.cooldown.settle_max != null ? s.cooldown.settle_max : 600)}">
+            ${!FIXED(plan.tool) ? h`<label class="fld" data-opt="settings.cooldown.settle_max">${t('Longest wait for the cluster to settle before reads (s)')}<input class="in" type="number" min="0" max="3600" data-f="settings.cooldown.settle_max" value="${num(s.cooldown && s.cooldown.settle_max != null ? s.cooldown.settle_max : 600)}">
               <span class="hint">${t('Before reads that follow writes, the run waits at least 30 s per TB written (the cluster moves new writes to flash in the background), then until VMS shows the cluster near idle, at most this long. 0: only the cool-down above.')}</span></label>` : ''}</div>
           ${['nfs3', 'nfs4'].map((p) => h`<h3 class="h" style="margin-top:18px">${V2.protoLabel(p)}</h3><div class="form">
             <label class="fld" data-opt="settings.${p}.path">${t('Mount point on the machines')}<input class="in mono" data-f="settings.${p}.path" value="${(s[p] || {}).path || ''}"><span class="hint">${t('An empty folder the test mounts and removes again.')}</span></label>
@@ -535,6 +558,7 @@
           <div data-opt="settings.s3.bucket"><h3 class="h" style="margin-top:18px">S3</h3><div class="form">
             <label class="fld">${t('Bucket')}<input class="in mono" data-f="settings.s3.bucket" value="${(s.s3 || {}).bucket || ''}" placeholder="${t('the view\'s bucket')}"><span class="hint">${t('Empty uses the bucket of the test area.')}</span></label></div></div>
           ${plan.tool === 'fio' ? h`<p class="small muted" style="margin:12px 0 0">${t('Settings that fio does not use are hidden while fio is the tool.')}</p>` : ''}
+          ${plan.tool === 'vperfcheck' ? h`<p class="small muted" style="margin:12px 0 0">${t('Settings that vperfcheck does not use are hidden while vperfcheck is the tool.')}</p>` : ''}
         </details>
         <div class="tile" style="display:flex;flex-wrap:wrap;gap:12px;align-items:center">
           <span>${t('Estimated total time:')} <b id="est">${V2.fmt.mins(estimate(plan))}</b> <span class="small muted">${t('(goals, checks and cool-downs; an estimate)')}</span></span>
@@ -548,7 +572,7 @@
       hideForFio();
     };
     /* fio does not use some plan settings (the round length, the S3 bucket): hide them while fio is picked */
-    const hideForFio = () => $$('[data-opt]', main).forEach((el) => { el.style.display = plan.tool === 'fio' && fioIgnored(el.dataset.opt) ? 'none' : ''; });
+    const hideForFio = () => $$('[data-opt]', main).forEach((el) => { el.style.display = FIXED(plan.tool) && fioIgnored(el.dataset.opt, plan.tool) ? 'none' : ''; });
     const read = () => {
       $$('[data-f]', main).forEach((el) => {
         const k = el.dataset.f;
@@ -558,6 +582,7 @@
         setPath(plan, k, v);
       });
       const tl = $('input[name=tool]:checked', main); if (tl) plan.tool = tl.value;
+      if (plan.tool === 'vperfcheck') plan.steps.vperfcheck = false;
       const em = $('input[name=elbmode]:checked', main); if (em) s.elbencho.mode = em.value;
       if (s.nfs3.spread_rw === 'true' || s.nfs3.spread_rw === 'false') s.nfs3.spread_rw = s.nfs3.spread_rw === 'true';
       else if (s.nfs3.spread_rw === '') s.nfs3.spread_rw = null;

@@ -4,6 +4,36 @@ The app's version is in [`VERSION`](VERSION) and shows next to the title in the 
 Bump it with every change you push: **major** for changes that break existing sites or configs,
 **minor** for new features, **patch** for fixes and docs.
 
+## 2.1.25
+**vperfcheck as a third Test tool**, as Alex asked: a plan can now run its goals with elbencho, fio or vperfcheck
+(VAST's own health check).
+
+- Each goal runs one of VAST's standard profiles, picked from the goal: file-write-bw, file-read-bw, file-write-iops,
+  file-read-iops for NFSv3 and NFSv4; s3-write-bw, s3-read-bw, s3-read-iops for S3. S3 write IOPS has no profile, so
+  such a goal is refused with a reason.
+- No tuning and no rounds: one vperfcheck run per goal on all ticked machines at once (vperfcheck's own distributed
+  elbencho, started from the first machine). The goal's minutes become vperfcheck's `--time`. Goals run write before
+  read; the first goal of each protocol lays the test files out (`--prep auto`), the next ones reuse them.
+- Before anything runs, the plan checks that vperfcheck is ready: installed, jq (and the AWS CLI for S3), its install
+  folder mounted on every machine, and SSH from the first machine to every machine with no password. If not, it stops
+  and says what is missing and where to set it up (the VAST health check screen).
+- NFS: the view is mounted with the plan's settings (as fio does); the test files go in
+  `<mount point>/benchmark-test-files/<protocol>/vperfcheck` and are deleted, and the clients restored, at the end, also
+  after Stop or a failure. S3 objects stay under vperfcheck's prefix in the bucket.
+- The separate **VAST health check** tick hides while vperfcheck is the tool (it would run twice), with a line saying
+  why. A "What vperfcheck results can and cannot do" box explains the rest, as fio has. Settings vperfcheck does not
+  use (round length, elbencho settings, spread comparison) are hidden.
+- Live run, Results, the Goal result screen, the reports and the runbook know the tool: the goal shows its profile,
+  the runbook has a "Check that vperfcheck is ready" step and the vperfcheck command as a person runs it by hand (S3
+  keys as export lines, `--prep auto` so each section works alone), with a parameter table for vperfcheck's options.
+- The "What fio results can and cannot do" box now shows only when fio is picked.
+- The runbook's clean-up removes the emptied folders above the test files (benchmark-test-files and its protocol
+  folder) only when empty.
+- Mock lab: a mock vperfcheck (install check, SSH trust test, runs that leave results.json).
+- Tests: `tests/test_v2125_vperfcheck_tool.py` (7), `tests/ui_vperfcheck_tool.js`, and a vperfcheck plan in
+  `tests/e2e_mock.py` (NFS and S3 goals, runbook, reports, Stop).
+- 23 new English labels, held for translation. The manual's section 4.3 text for vperfcheck is held with the other documentation changes.
+
 ## 2.1.24
 Fix for Alex's report: **Check all** and **Install all** on the Missing packages card (Machines screen) did not work.
 

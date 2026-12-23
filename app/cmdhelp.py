@@ -170,6 +170,62 @@ def _words(cmd: str) -> list[str]:
         return cmd.split()
 
 
+VPC: dict[str, str] = {
+    "cd": "Go to the folder where vperfcheck is installed (on the shared VAST view, so every machine sees it).",
+    "./vperfcheck.sh": "VAST's health check. It starts elbencho on every machine named at the end and runs VAST's standard "
+                       "test profiles on all of them at once.",
+    "--dir": "Where the test files go: a folder on the mounted VAST view, or s3://bucket/prefix/ for S3.",
+    "--prep": "Lay the test files out before the test. auto: vperfcheck picks the size. Without --prep it reuses the files "
+              "an earlier vperfcheck run laid out in the same place.",
+    "--test": "The profile to run: VAST's standard test for one kind of load (for example file-read-bw).",
+    "--time": "How long the profile runs.",
+    "--threads": "I/O threads per machine (otherwise the profile's own number).",
+    "--verbose": "Print more of what vperfcheck does.",
+    "--resdir": "The folder for this run's results (results.json, results.csv, results.txt).",
+    "--stop": "Stop the elbencho services on the machines when the run ends.",
+    "--noloop": "Run each test once instead of looping until the time is up.",
+    "--lat": "Also report latency.",
+    "hosts": "The machines that make the load (their addresses). The machine you run this on must sign in to each of "
+             "them over SSH with no password.",
+    "--": "What follows goes straight to elbencho.",
+    "--nolive": "elbencho: no live figures on the screen while the test runs.",
+}
+
+
+def vperfcheck_rows(cmd: str) -> list[tuple[str, str, str]]:
+    """Rows for "cd <install> && ./vperfcheck.sh ...": each option, the machines, and what goes to elbencho."""
+    import shlex as _sh
+    rows: list[tuple[str, str, str]] = []
+    pre, _, body = cmd.partition("./vperfcheck.sh")
+    m = re.match(r"\s*cd (\S+) &&", pre)
+    if m:
+        rows.append(("cd", m.group(1).strip("'"), VPC["cd"]))
+    rows.append(("./vperfcheck.sh", "", VPC["./vperfcheck.sh"]))
+    try:
+        args = _sh.split(body)
+    except ValueError:
+        args = body.split()
+    i, hosts = 0, []
+    while i < len(args):
+        a = args[i]
+        if a == "--":
+            rest = args[i + 1:]
+            rows.append(("--", " ".join(rest), VPC["--"] + (" " + VPC["--nolive"] if rest == ["--nolive"] else "")))
+            break
+        if a.startswith("--"):
+            takes = a in ("--dir", "--prep", "--test", "--time", "--threads", "--resdir", "--block", "--filesize",
+                          "--iodepth", "--direct", "--rand", "--autosize", "--autotime")
+            v = args[i + 1] if takes and i + 1 < len(args) else ""
+            rows.append((a, v, VPC.get(a, UNKNOWN)))
+            i += 2 if takes else 1
+            continue
+        hosts.append(a)
+        i += 1
+    if hosts:
+        rows.append(("machines", " ".join(hosts), VPC["hosts"]))
+    return rows
+
+
 def _note(meaning: str, key: str, ctx: dict | None) -> str:
     ctx = ctx or {}
     extra = []
@@ -299,6 +355,8 @@ def explain(cmd: str, ctx: dict | None = None) -> list[tuple[str, str, str]]:
         return mount_rows(c, ctx)
     if core.startswith("elbencho"):
         return ([("sudo", "", SHELL["sudo"])] if c != core else []) + elbencho_rows(core, ctx)
+    if "./vperfcheck.sh" in c:
+        return vperfcheck_rows(c)
     if "fio " in c and "--rw=" in c:
         return fio_rows(c, ctx)
     m = re.match(r"mountpoint (\S+) && (.+)$", c)
@@ -322,6 +380,8 @@ def explain(cmd: str, ctx: dict | None = None) -> list[tuple[str, str, str]]:
     m = re.match(r"export (\w+)=(.*)$", c)
     if m:
         what = {"AWS_ACCESS_KEY_ID": "The S3 access key elbencho uses.",
-                "AWS_SECRET_ACCESS_KEY": "The S3 secret key elbencho uses."}.get(m.group(1), "A variable.")
+                "AWS_SECRET_ACCESS_KEY": "The S3 secret key elbencho uses.",
+                "AWS_ENDPOINT_URL_S3": "The cluster's S3 addresses vperfcheck spreads the load over, for example "
+                                       "http://10.20.0.[11-14]."}.get(m.group(1), "A variable.")
         return [("export", m.group(1), f"{SHELL['export']} {what} Put your own value between the quotes.")]
     return [(c.split()[0] if c.split() else c, "", UNKNOWN)]

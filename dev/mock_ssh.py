@@ -323,6 +323,60 @@ async def readline(process) -> str:
             continue
 
 
+VPC_RESULTS: dict[str, str] = {}     # resdir -> results.json text of a mock vperfcheck run
+VPC_FIGS = {"file-write-bw": ("WRITE", 25.0e9, None), "file-read-bw": ("READ", 31.0e9, None),
+            "file-write-iops": ("WRITE", None, 210000), "file-read-iops": ("READ", None, 420000),
+            "s3-write-bw": ("WRITE", 9.0e9, None), "s3-read-bw": ("READ", 29.0e9, None), "s3-read-iops": ("READ", None, 150000)}
+
+
+def mock_vperfcheck(cmd: str, user: str):
+    """2.1.25: just enough of vperfcheck for the plan tool: install check, jq/aws, SSH trust test, a run that
+    leaves results.json in its --resdir, and reading those results back. None: not a vperfcheck command."""
+    import json as _json
+    from datetime import datetime as _dt, timezone as _tz
+    if "/.version && ls " in cmd and "/profiles" in cmd:
+        return ("out", "2.4.0-mock\n" + "\n".join(VPC_FIGS) + "\nfile-read-lat\nfile-write-lat\ns3-read-lat\n", 0)
+    if cmd.strip() in ("command -v jq", "command -v aws"):
+        return ("out", "/usr/bin/" + cmd.split()[-1] + "\n", 0)
+    if cmd.startswith("ssh -n -o BatchMode=yes"):
+        return ("out", f"{user}@mock-client\n", 0)
+    m = re.search(r"cat '?([^' ]+)'?/results\.(json|csv|txt)$", cmd)
+    if m and m.group(1) in VPC_RESULTS:
+        body = VPC_RESULTS[m.group(1)]
+        if m.group(2) == "json":
+            return ("out", body, 0)
+        return ("out", "profile,operation,MiB/s,IOPS\n" if m.group(2) == "csv" else "mock vperfcheck summary\n", 0)
+    if "./vperfcheck.sh" in cmd and "--resdir" in cmd:
+        args = shlex.split(cmd.split("&&")[-1])
+        get = lambda k: args[args.index(k) + 1] if k in args else ""   # noqa: E731
+        resdir, tests = get("--resdir"), [t for t in get("--test").split(",") if t]
+        tail = args[args.index(resdir) + 1:]
+        hosts = [a for a in (tail[:tail.index("--")] if "--" in tail else tail) if not a.startswith("-")]
+        n = max(1, len(hosts))
+        recs = []
+        now = _dt.now(_tz.utc).strftime("%Y-%m-%dT%H:%M:%S.%f+0000")
+        if get("--prep") == "auto":
+            recs.append({"label": "prep", "phase_type": "WRITE", "iso_start_date": now,
+                         "config": {"hosts": n, "threads": 16, "block_size": 1048576},
+                         "last_done": {"bytes/s": 20e9, "bytes": 2e12, "elapsed_time_ms": 100000}})
+        for t in tests:
+            op, bps, iops = VPC_FIGS.get(t, ("READ", 1e9, None))
+            done = {"elapsed_time_ms": 60000}
+            if bps:
+                done.update({"bytes/s": bps, "bytes": bps * 60, "iops": bps / 1048576})
+            else:
+                done.update({"bytes/s": iops * 4096, "bytes": iops * 4096 * 60, "iops": iops})
+            recs.append({"label": t, "phase_type": op, "iso_start_date": now,
+                         "config": {"hosts": n, "threads": 32, "block_size": 1048576 if bps else 4096},
+                         "first_done": done, "last_done": done})
+        VPC_RESULTS[resdir] = "\n".join(_json.dumps(r) for r in recs)
+        out = "".join(f"[mock vperfcheck] {t}: done on {n} host(s)\n" for t in tests)
+        tm = get("--time") or "60s"
+        secs = int(tm[:-1]) * {"s": 1, "m": 60, "h": 3600}.get(tm[-1], 1) if tm[-1] in "smh" else int(tm)
+        return ("run", out, min(8.0, max(1.0, secs / 10)))
+    return None
+
+
 async def handle(process: asyncssh.SSHServerProcess):
     user = process.get_extra_info("username")
     if process.command is None:  # interactive shell
@@ -380,6 +434,16 @@ async def handle(process: asyncssh.SSHServerProcess):
     if wb is not None:
         process.stdout.write(wb)
         process.exit(0)
+        return
+    vpc = mock_vperfcheck(cmd, user)
+    if vpc is not None:
+        if vpc[0] == "run":
+            await asyncio.sleep(vpc[2])
+            process.stdout.write(vpc[1])
+            process.exit(0)
+        else:
+            process.stdout.write(vpc[1])
+            process.exit(vpc[2])
         return
     if "@@PM" in cmd:  # package check script
         process.stdout.write("@@PM|apt\n")

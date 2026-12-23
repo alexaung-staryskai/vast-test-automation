@@ -29,6 +29,8 @@ HOSTS = "$HOME/.vast-test-bench/workbench.hosts"
 DATA_DIR = tf.S3_PREFIX                     # S3 objects' prefix; NFS test folders come from app/testfiles.py
 FILES_RE = re.compile(r"""(?:^|\s)'?(/[^\s'"]+)/[A-Za-z_]*(?:\{1\.\.\d+\}|\d+)'?(?:\s|$)""")
 FIO_DIR_RE = re.compile(r"--directory='?(/[^\s']+)/fio-")
+VPC_DIR_RE = re.compile(r"--dir '?(/[^\s']+?)/?'?(?:\s|$)")
+VPC_ENV_RE = re.compile(r"\. \S*vperfcheck-s3\.env && rm -f \S*vperfcheck-s3\.env && ")
 
 RA_RE = re.compile(r"echo\s+(\d+)\s*>\s*/sys/class/bdi/\$DEV/read_ahead_kb")
 MOUNT_RE = re.compile(r"(?:^|[\s;&(])(?:sudo\s+)?mount\s+(?:-t\s+nfs|-o\s)")
@@ -120,10 +122,19 @@ def _plain(cmd: str) -> str:
 
 # ---------------------------------------------------------------- what ran (recorded, or from the command log)
 
+def vpc_hand_command(cmd: str) -> str:
+    """A recorded vperfcheck run as a person runs it by hand: the S3 keys come from the export lines (not the app's
+    short-lived file), and the test files are laid out first (--prep auto), so the section works on its own."""
+    cmd = VPC_ENV_RE.sub("", cmd or "")
+    if cmd and "./vperfcheck.sh" in cmd and " --prep " not in cmd:
+        cmd = re.sub(r"(--dir \S+)", r"\1 --prep auto", cmd, count=1)
+    return cmd
+
+
 def test_dir(cmd: str, mp: str, proto: str) -> str:
     """The folder the goal's files are in: taken from its recorded command, so an older run keeps its own folder
     (vast-bench-<protocol> before 2.1.23); otherwise where the app puts them today."""
-    for rx in (FIO_DIR_RE, FILES_RE):
+    for rx in (FIO_DIR_RE, VPC_DIR_RE, FILES_RE):
         m = rx.search(cmd or "")
         if m and (not mp or m.group(1).startswith(mp.rstrip("/") + "/")):
             return m.group(1)
@@ -203,7 +214,7 @@ def facts(run: dict, r: dict, log_rows: Iterable[dict], round_file: Callable[[st
             if m and x.get("client") and mine(x, x.get("command") or ""):
                 out["ra"][x["client"]] = int(m.group(1))
                 out["ra_src"] = "log"
-    if out["tool"] != "fio" and not out["port"]:
+    if out["tool"] == "elbencho" and not out["port"]:
         svc = [x for x in win if SERVICE_RE.search(x.get("command") or "")]
         if svc:
             port = int(SERVICE_RE.search(svc[-1]["command"]).group(1))
@@ -214,7 +225,7 @@ def facts(run: dict, r: dict, log_rows: Iterable[dict], round_file: Callable[[st
             out.update(port=port, hosts=[f"{hosts.get(n, n)}:{port}" for n in names], setup_src="log")
             coord = next((x.get("client") for x in rows if rid and x.get("run_id") == rid), "")
             out["coordinator"] = coord or (names[0] if names else "")
-    if area and area.startswith("read") and not out["dataset"] and out["tool"] != "fio":
+    if area and area.startswith("read") and not out["dataset"] and out["tool"] == "elbencho":
         lab = f"Workbench {pname} dataset (write)"
         ds = [x for x in win if lab in (x.get("source") or "") and "elbencho" in (x.get("command") or "")]
         if ds:
@@ -222,6 +233,8 @@ def facts(run: dict, r: dict, log_rows: Iterable[dict], round_file: Callable[[st
             f = round_file(ds[-1]["run_id"]) if round_file and ds[-1].get("run_id") else None
             cmds = [c.get("command") for cl in (f or {}).get("clients") or [] for c in cl.get("commands") or [] if c.get("command")]
             out["dataset"], out["dataset_src"] = mask(cmds[0] if cmds else ds[-1]["command"]), "log"
+    if out["tool"] == "vperfcheck":
+        out["command"] = vpc_hand_command(out["command"])
     if p == "s3":
         out["command"] = S3_NOTE_RE.sub("", out["command"])
         out["dataset"] = S3_NOTE_RE.sub("", out["dataset"])
@@ -291,7 +304,7 @@ TUNED = ("-t", "-b", "--iodepth", "--direct", "--rand", "rw", "bs", "iodepth", "
 def _ctx(r: dict, f: dict) -> dict:
     """What the tables say about where values came from: the tuner, the plan's manual settings, or each machine."""
     mode = r.get("elbencho_mode") or f.get("mode") or ""
-    if f["tool"] == "fio":
+    if f["tool"] in ("fio", "vperfcheck"):
         return {"s3": f["proto"] == "s3"}
     note = {"auto": "The tuner picked this value (the settings it kept gave the steady figure).",
             "manual": "From the plan's manual elbencho settings (no tuning)."}.get(
@@ -341,12 +354,15 @@ def _goal_md(k: int, run: dict, r: dict, f: dict) -> list[str]:
     spread = f", rounds varied by {_num(r.get('spread_pct'), 1)} %" if r.get("spread_pct") is not None else ""
     if f["tool"] == "fio":
         facts_l.append(f"- **Steady figure:** {fig(area, r['value'])}, the median of {sr or 1} fio run(s) of the same command{spread.replace('rounds', 'runs')}")
+    elif f["tool"] == "vperfcheck":
+        facts_l.append(f"- **Result:** {fig(area, r['value'])}, one vperfcheck run of VAST's `{r.get('profile') or 'standard'}` "
+                       "profile, the total of all machines")
     else:
         facts_l.append(f"- **Steady figure:** {fig(area, r['value'])}, the median of {sr or 1} round(s) at the kept settings{spread}")
     if r.get("best") is not None:
         facts_l.append(f"- **Best single {'run' if f['tool'] == 'fio' else 'round'}:** {fig(area, r['best'])} "
                        f"(for information only; one {'run' if f['tool'] == 'fio' else 'round'} can be lucky)")
-    if f["tool"] != "fio":
+    if f["tool"] == "elbencho":
         facts_l.append(f"- **elbencho settings kept:** {cfg_words(r.get('settings'))}")
     who = ", ".join(f"{m['name']}" + (f" ({m['host']})" if m["host"] else "") for m in f["machines"]) or "not recorded"
     facts_l.append(f"- **Machines:** {who}" + (f"; {f['coordinator']} is the coordinator" if f["tool"] != "fio" and f["coordinator"] else ""))
@@ -409,17 +425,39 @@ def _goal_md(k: int, run: dict, r: dict, f: dict) -> list[str]:
             out += ["The last line prints the read-ahead in KB. It goes back to the system's own value when you "
                     "unmount.", ""]
     if p == "s3":
-        head("Give elbencho the S3 keys (on the coordinator)")
+        head(f"Give {'vperfcheck' if f['tool'] == 'vperfcheck' else 'elbencho'} the S3 keys (on the coordinator)")
         out += ["Use the access key and secret key of the S3 user the app onboarded. They are not written in this "
                 "runbook on purpose.", ""]
         ex = ["export AWS_ACCESS_KEY_ID='<your S3 access key>'", "export AWS_SECRET_ACCESS_KEY='<your S3 secret key>'"]
-        out += _code(ex, ch.explain(ex[0]) + ch.explain(ex[1]))
+        if f["tool"] == "vperfcheck":
+            ex.append("export AWS_ENDPOINT_URL_S3='<the cluster S3 addresses>'")
+        out += _code(ex, [row for x in ex for row in ch.explain(x)])
         bk = re.search(r"(?:^|\s)'?([a-z0-9][a-z0-9.-]{1,61}[a-z0-9])/" + re.escape(DATA_DIR.format(proto="s3")) + "/",
                        f["command"] or f["dataset"] or "")
         out += [(f"The bucket `{bk.group(1)}`" if bk else "The bucket") + " must already exist. The app made it when it "
                 "set up the site's S3 user; elbencho writes into it but does not make it. The objects go under "
                 f"`{DATA_DIR.format(proto='s3')}/` in the bucket, which needs no step of its own.", ""]
 
+    if f["tool"] == "vperfcheck":
+        head(f"Check that vperfcheck is ready (on {f['coordinator'] or 'the first machine'})")
+        out += ["vperfcheck has to be installed on the shared VAST view (the folder after `cd` below), and this machine "
+                "has to sign in to every other machine over SSH with no password, because vperfcheck starts the test "
+                "on them itself. In the app, the VAST health check screen does both: Install vperfcheck, then Set up "
+                "SSH trust, then Pre-check.", ""]
+        head(f"Run vperfcheck (on {f['coordinator'] or 'the first machine'})")
+        if not f["command"]:
+            out += ["vperfcheck command: **not recorded** for this run.", ""]
+        else:
+            out += [f"It runs the `{r.get('profile') or 'profile'}` profile on every machine at once and lays the test "
+                    "files out first (`--prep auto`), so it takes longer than its `--time`.", ""]
+            out += _code([f["command"]], ch.explain(f["command"]))
+            if not area.endswith("iops"):
+                mib = float(r["value"]) * 1e9 / 1048576
+                out += [f"Expect about **{fig(area, r['value'])}** in total: vperfcheck's summary shows throughput in "
+                        f"MiB/s, so look for about {_num(mib, 0)} MiB/s.", ""]
+            else:
+                out += [f"Expect about **{fig(area, r['value'])}** in vperfcheck's summary.", ""]
+        return out
     if f["tool"] == "fio":
         if reading:
             out += ["fio lays the read files down in the same command (it writes them first when they are missing).", ""]
@@ -492,8 +530,12 @@ def _cleanup_md(items: list[tuple[dict, dict, dict]]) -> list[str]:
         out += [f"When you no longer need the test files ({PROTOS[proto]}), delete them on one machine, then unmount "
                 f"on every machine. Only the test folder is deleted, never the rest of the view:", ""]
         cl = [f"mountpoint {shlex.quote(mp)} && rm -rf {shlex.quote(d)}" for d in ds]
-        if any(f"/{tf.TEST_DIR}/" in d for d in ds):
-            cl.append(f"rmdir --ignore-fail-on-non-empty {shlex.quote(tf.root(mp))}")
+        ups: list[str] = []
+        for d in ds:               # the folders above the test files, deepest first, while empty (benchmark-test-files)
+            for x in reversed(_below(mp, d)[:-1]):
+                if f"/{tf.TEST_DIR}" in x and x not in ups:
+                    ups.append(x)
+        cl += [f"rmdir --ignore-fail-on-non-empty {shlex.quote(x)}" for x in sorted(ups, key=len, reverse=True)]
         cl.append(f"sudo umount {shlex.quote(mp)}")
         rows = []
         for c in cl:
