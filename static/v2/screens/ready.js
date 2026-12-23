@@ -74,7 +74,10 @@
     const doneSteps = steps.filter((s) => res[s.id] && ['passed', 'reused'].includes(res[s.id].status)).length;
     const vms = store.get('vms');
     const clients = (cfg && cfg.clients) || [];
-    const sess = (n) => sessions.find((s) => s.origin === n || s.name === n);
+    /* 2.1.24: look in out.sessions, not the list loaded here: screens replace S.sessions after connecting, and a
+       console opened since (Check all, Install all) was otherwise not found, so its check result was not seen */
+    const sess = (n) => (out.sessions || sessions).find((s) => s.origin === n || s.name === n);
+    const out = {};
     const live = clients.filter((c) => { const s = sess(c.name); return s && s.status === 'connected'; }).length;
     const mounts = store.get('mounts') || {};
     const mountedOk = ['nfs3', 'nfs4'].some((p) => mounts[p] && mounts[p].ok && mounts[p].mounted);
@@ -85,7 +88,7 @@
       machines: !clients.length ? 'todo' : live === clients.length ? 'ok' : live ? 'warn' : 'todo',
       network: mountedOk ? 'ok' : Object.keys(mounts).length ? 'warn' : 'todo',
     };
-    return { cfg, prov, tenants, active, sessions, steps, res, doneSteps, clients, sess, live, st, vms };
+    return Object.assign(out, { cfg, prov, tenants, active, sessions, steps, res, doneSteps, clients, sess, live, st, vms });
   }
   const STEP_TEXT = { ok: 'done', warn: 'partly done', bad: 'needs attention', todo: 'not done yet' };
   function stepper(cur, st) {
@@ -751,6 +754,7 @@
     const facts = (wb && wb.facts) || {};
     const plans = await V2.get('/api/v2/plans', { quiet: true }).catch(() => null);
     let picked = null;
+    let pkgNote = null;     /* 2.1.24: the last result of a check or install started on the card, kept over redraws */
 
     V2.set(main, h`${V2.header({ crumb: crumb(3), title: t('Machines'),
       lead: t("The Linux machines that make the load. The app signs in to each one, checks its software and installs what's missing."),
@@ -877,7 +881,7 @@
       const allDone = !unchecked.length && !total;
       V2.set(box, h`<div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center"><h2 style="flex:1">${t('Missing packages')}</h2>
           ${state}
-          <button class="btn sm" id="checkAll">${t('Check all')}</button>
+          <button class="btn sm" id="pkgCheckAll">${t('Check all')}</button>
           <button class="${total ? 'pri' : 'btn'} sm" id="installAll"${allDone ? raw(' disabled') : ''}>${total ? t(need.length === 1 ? 'Install all missing ({0} on {1} machine)' : 'Install all missing ({0} on {1} machines)', total, need.length) : t('Install all')}</button></div>
         <div style="overflow-x:auto"><table style="margin-top:10px"><thead><tr><th scope="col">${t('Machine')}</th>${cols.map(([, l]) => h`<th scope="col">${t(l)}</th>`)}
           ${others.length ? h`<th scope="col">${t('Others')}</th>` : ''}<th scope="col"><span class="skip">${t('Actions')}</span></th></tr></thead>
@@ -886,28 +890,35 @@
           <td style="white-space:nowrap">${!r.up ? h`<button class="btn sm" data-pconnect="${r.c.name}">${t('Connect')}</button>`
             : !r.m ? h`<button class="btn sm" data-pcheck="${r.c.name}">${t('Check')}</button>`
             : r.m.length ? h`<button class="btn sm" data-pinst="${r.c.name}">${V2.plural(r.m.length, 'Install {0} missing', 'Install {0} missing')}</button>` : pill('ok', t('ready'))}</td></tr>`)}</tbody></table></div>
+        <div id="pkgMsg" aria-live="polite">${pkgNote || ''}</div>
         ${rdma && !names.includes('rdma-core') ? h`<p class="why" style="margin-top:10px">${t('A mount uses RDMA, but rdma-core is not in the package list. Add it under Site settings › Packages so the app can check and install it.')}</p>` : ''}
         <p class="small muted" style="margin-top:10px">${t("Installing the VAST NFS driver builds it for the machine's kernel. It takes a few minutes. Restart the machine afterwards to load it; the app never restarts a machine for you.")}</p>`);
-      V2.$$('[data-pconnect]', box).forEach((b) => { b.onclick = () => busy(b, t('Connecting…'), async () => { const ids = await connect([b.dataset.pconnect]); await check(ids); await refresh(); }); });
-      V2.$$('[data-pcheck]', box).forEach((b) => { b.onclick = () => busy(b, t('Checking…'), async () => { await check([name2sid(b.dataset.pcheck)]); await refresh(); }); });
+      V2.$$('[data-pconnect]', box).forEach((b) => { b.onclick = () => busy(b, t('Connecting…'), async () => { const ids = await connect([b.dataset.pconnect]); await check(ids, '#pkgMsg'); await refresh(); }); });
+      V2.$$('[data-pcheck]', box).forEach((b) => { b.onclick = () => busy(b, t('Checking…'), async () => { await check([name2sid(b.dataset.pcheck)], '#pkgMsg'); await refresh(); }); });
       V2.$$('[data-pinst]', box).forEach((b) => { b.onclick = () => busy(b, t('Installing…'), async () => {
         const n = b.dataset.pinst, sid = name2sid(n);
-        await runMsg(t('Installing missing software on {0}', n), '/api/packages/install', { session_ids: [sid], mode: 'missing' }); await check([sid]); await refresh(); }); });
-      /* Check all: connect the machines that are not connected yet, then check every one at once */
-      const checkAll = async () => { const ids = await connect(S.clients.map((c) => c.name)); await check(ids); return ids; };
-      $('#checkAll').onclick = (e) => busy(e.currentTarget, t('Checking…'), async () => { await checkAll(); await refresh(); });
+        await runMsg(t('Installing missing software on {0}', n), '/api/packages/install', { session_ids: [sid], mode: 'missing' }, '#pkgMsg'); await check([sid], '#pkgMsg'); await refresh(); }); });
+      /* Check all: connect the machines that are not connected yet, then check every one at once.
+         2.1.24: the card's own button. It shared its id with the header's Check all again, so it had no click handler. */
+      const checkAll = async () => { const ids = await connect(S.clients.map((c) => c.name)); await check(ids, '#pkgMsg'); return ids; };
+      $('#pkgCheckAll').onclick = (e) => busy(e.currentTarget, t('Checking…'), async () => { await checkAll(); await refresh(); });
       /* Install all: check first where needed, then confirm what will be installed where, then install on all at once */
       const ia = $('#installAll');
       if (ia) ia.onclick = () => busy(ia, t('Installing…'), async () => {
         if (rows.some((r) => !r.m || !r.up)) await checkAll();
         const todo = S.clients.map((c) => ({ c, m: missingOf(c.name) })).filter((r) => r.m && r.m.length && isUp(r.c.name));
+        /* 2.1.24: a machine that could not be connected or checked is not "nothing missing" */
+        const notChecked = S.clients.filter((c) => !missingOf(c.name) || !isUp(c.name)).map((c) => c.name);
+        const notCheckedMsg = () => { pkgNote = h`<p class="lead">${pill('bad', t('not checked'))} ${t('Could not check {0}, so nothing was installed there. Connect it with its Connect button, or see Logs for the output of the check.', notChecked.join(', '))}</p>`; V2.set($('#pkgMsg'), pkgNote); };
+        if (notChecked.length && !todo.length) { await refresh(); notCheckedMsg(); return; }
         if (!todo.length) { V2.toast(t('Nothing is missing on the connected machines.'), 'ok'); await refresh(); return; }
         const driver = todo.some((r) => r.m.includes('vastnfs'));
         if (!(await V2.ask({ title: t('Install the missing packages?'), ok: t('Install'),
           body: todo.map((r) => r.c.name + ': ' + r.m.map((k) => (k === 'vastnfs' ? t('VAST NFS driver') : k)).join(', ')).join(' · ')
             + (driver ? ' ' + t("Installing the VAST NFS driver builds it for the machine's kernel. It takes a few minutes. Restart the machine afterwards to load it; the app never restarts a machine for you.") : '') }))) { await refresh(); return; }
         const ids = todo.map((r) => name2sid(r.c.name));
-        await runMsg(t('Installing missing software'), '/api/packages/install', { session_ids: ids, mode: 'missing' }); await check(ids); await refresh();
+        await runMsg(t('Installing missing software'), '/api/packages/install', { session_ids: ids, mode: 'missing' }, '#pkgMsg'); await check(ids, '#pkgMsg'); await refresh();
+        if (notChecked.length) notCheckedMsg();
       });
     }
     /* Open (or reconnect) a console for each named machine; returns the session ids that are connected. */
@@ -938,8 +949,8 @@
       else V2.toast(V2.plural(names.length, 'Disconnected {0} machine.', 'Disconnected {0} machines.'), 'ok');
       S.sessions = await V2.get('/api/sessions', { quiet: true }).catch(() => S.sessions);
     }
-    async function runMsg(label, url, body) {
-      const box = $('#runMsg');
+    async function runMsg(label, url, body, where) {
+      const box = $(where || '#runMsg');
       if (!body.session_ids || !body.session_ids.filter(Boolean).length) { V2.toast(t('No connected machine to run this on.'), 'bad'); return null; }
       V2.set(box, h`<p class="lead">${pill('run', t('running'))} ${label}…</p>`);
       try {
@@ -949,14 +960,15 @@
             ${pr.length > 1 ? h`<div class="bar" style="margin:8px 0" role="progressbar" aria-valuemin="0" aria-valuemax="${pr.length}" aria-valuenow="${fin}"><i style="width:${Math.round(fin / pr.length * 100)}%"></i></div>
             <p class="small" id="runProg">${pr.map(([n, st]) => h`<span style="margin-right:14px">${dot(st === 'ok' ? 'ok' : st === 'failed' ? 'bad' : st === 'running' ? 'run' : '')} ${n}: ${t(PROG_TEXT[st] || st)}</span>`)}</p>` : ''}`); });
         const bad = run.clients.filter((c) => c.status !== 'ok');
-        V2.set(box, h`<p class="lead">${pill(bad.length ? 'bad' : 'ok', bad.length ? t('problems') : t('done'))} ${bad.length ? t('{0}: {1} failed. See Logs for the output.', label, bad.map((c) => c.client).join(', ')) : label}</p>`);
+        const end = h`<p class="lead">${pill(bad.length ? 'bad' : 'ok', bad.length ? t('problems') : t('done'))} ${bad.length ? t('{0}: {1} failed. See Logs for the output.', label, bad.map((c) => c.client).join(', ')) : label}</p>`;
+        V2.set(box, end); if (where) pkgNote = end;
         return run;
-      } catch (e) { V2.set(box, h`<p class="lead">${pill('bad', t('failed'))} ${V2.errorHtml(e.raw || errText(e))}</p>`); return null; }
+      } catch (e) { const end = h`<p class="lead">${pill('bad', t('failed'))} ${V2.errorHtml(e.raw || errText(e))}</p>`; V2.set(box, end); if (where) pkgNote = end; return null; }
     }
-    async function check(ids) {
+    async function check(ids, where) {
       ids = (ids || []).filter(Boolean);
       if (!ids.length) return;
-      await runMsg(t('Checking software'), '/api/packages/check', { session_ids: ids });
+      await runMsg(t('Checking software'), '/api/packages/check', { session_ids: ids }, where);
       pkg = await V2.get('/api/packages/status', { quiet: true }).catch(() => pkg);
     }
     $('#checkAll').onclick = (e) => busy(e.currentTarget, t('Checking…'), async () => { const ids = await connect(S.clients.map((c) => c.name)); await check(ids); await refresh(); });

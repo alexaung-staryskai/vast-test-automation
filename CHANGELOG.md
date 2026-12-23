@@ -4,6 +4,23 @@ The app's version is in [`VERSION`](VERSION) and shows next to the title in the 
 Bump it with every change you push: **major** for changes that break existing sites or configs,
 **minor** for new features, **patch** for fixes and docs.
 
+## 2.1.24
+Fix for Alex's report: **Check all** and **Install all** on the Missing packages card (Machines screen) did not work.
+
+- **Check all** on the card did nothing. It had the same id as the header's **Check all again**, so only the header
+  button got a click handler. The card's button has its own id and handler now.
+- **Install all** said "Nothing is missing on the connected machines" and installed nothing when the consoles were
+  closed (for example after the app closes idle consoles after 60 minutes, or after a restart). It opened the
+  consoles and checked them, but then looked the machines up in the list of consoles loaded with the screen, which did
+  not have the new ones, so it saw no check result. The screen now always looks in the current list.
+- Install all never says "Nothing is missing" for a machine it could not reach or check: the card names that machine
+  and says nothing was installed there.
+- A check or an install started on the card shows its progress, "waiting for an answer" and its result on the card
+  itself (before, only in the machine list above it), and the result stays after the card redraws.
+- Test: `tests/ui_packages_card.js` clicks the card's own buttons: each machine's Check, Check all, Install all with
+  consoles open, with every console closed, and with one machine unreachable. On 2.1.23 it fails the way Alex saw.
+- 1 new English label, held for translation.
+
 ## 2.1.23
 Fix for a bug Alex found on real hardware: the runbook's **write** section had no step that makes the test folder,
 so its elbencho command stopped with an error on a fresh mount. Only the read section made the folder (in its dataset

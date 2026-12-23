@@ -2670,5 +2670,6 @@
 "{1} – {2} ({0} address, not created yet)",
 "{1} – {2} ({0} addresses)",
 "{1} – {2} ({0} addresses, not created yet)",
-"≈ {0} together (estimate)"
+"≈ {0} together (estimate)",
+"Could not check {0}, so nothing was installed there. Connect it with its Connect button, or see Logs for the output of the check."
 ]
